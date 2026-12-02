@@ -706,6 +706,8 @@ def _avisar_video(s, musica, qual) -> bool:
     """E-mail para quem comprou: 'pronto' (o videoclipe ficou pronto) ou 'fotos' (o vídeo está esperando as fotos
     dela). Uma vez cada (video_avisado_em / video_lembrete_em). O link leva direto ao vídeo da área da compra."""
     marca = 'video_avisado_em' if qual == 'pronto' else 'video_lembrete_em'
+    if not s.notificador.cota_livre():
+        return False   # cota do Gmail estourada: não marca; o lembrete das fotos sai numa rodada seguinte
     pedido = s.repositorio.pedido_pago(musica['pedido_id']) if musica.get('pedido_id') else None
     if not pedido:   # devolvido, por exemplo: marca e não manda (não volta toda rodada)
         s.repositorio.atualizar(musica['id'], **{marca: _agora()})
@@ -724,6 +726,7 @@ def _avisar_video(s, musica, qual) -> bool:
         return True
     except Exception:
         logger.exception(f"[MUSICA] Aviso do videoclipe ({qual}) da música #{musica['id']} não saiu")
+        s.repositorio.atualizar(musica['id'], **{marca: None})   # não saiu: tenta numa rodada seguinte
         return False
 
 
@@ -828,9 +831,14 @@ def enviar_lembretes(s) -> int:
         acao, numero = regras.proximo_lembrete(serie, ultimo, agora, config.LEMBRETES_MINUTOS, config.LEMBRETES_JANELA,
                                                config.LEMBRETES_DIAS, config.LEMBRETES_INTERVALO_EMAIL,
                                                _hora_local(idioma, agora))
+        email_livre = False
         if acao == 'enviar':
             if na_rodada >= config.LEMBRETES_POR_RODADA:
                 break   # o resto fica para a próxima rodada (nada foi gravado para eles)
+            email_livre = (s.notificador.cota_livre()
+                           and s.notificador.lembrete_cabe_no_dia(config.LEMBRETES_EMAIL_POR_DIA))
+            if not email_livre and not (etapa in ETAPAS_SMS and regras.celular_br(musica.get('whatsapp'))):
+                continue   # sem e-mail agora e sem SMS possível: não gasta a série, sai depois
             na_rodada += 1
         if acao == 'zerar':
             s.repositorio.salvar_serie(chave, etapa, inicio=agora, desde=agora, enviados=0, ultimo_em=None,
@@ -850,7 +858,7 @@ def enviar_lembretes(s) -> int:
         destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
         assunto, corpo = mensagens.lembrete(etapa, numero, de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
                                             destino, links.sem_lembretes(musica), idioma)
-        if not s.notificador.cota_livre() or not s.notificador.lembrete_cabe_no_dia(config.LEMBRETES_EMAIL_POR_DIA):
+        if not email_livre:
             logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS (cota/teto do e-mail)")
         else:
             try:

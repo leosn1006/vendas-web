@@ -877,7 +877,8 @@ def enviar_email_entrega(self, pedido_id: int):
     logger.info("=" * 120)
     logger.info(f"[TASK-EMAIL] 📧 Iniciando entrega por e-mail para pedido #{pedido_id}")
     try:
-        _entregar_pedido(pedido_id)
+        if not _entregar_pedido(pedido_id):
+            return   # outra execução (a varredura) está entregando este pedido agora
         logger.info(f"[TASK-EMAIL] ✅ E-mail entregue para pedido #{pedido_id}")
         logger.info("=" * 120)
     except Exception as exc:

@@ -31,7 +31,10 @@ def _hoje() -> str:
 def e_limite_do_gmail(erro) -> bool:
     """O erro é a recusa do Gmail por limite de envio (HttpError 429 / rateLimitExceeded)?"""
     status = getattr(getattr(erro, 'resp', None), 'status', None)
-    return status == 429 or 'rateLimitExceeded' in str(erro) or 'User-rate limit exceeded' in str(erro)
+    texto = str(erro).lower()
+    limite = ('ratelimitexceeded' in texto or 'user-rate limit exceeded' in texto or 'dailylimitexceeded' in texto
+              or 'sending limit' in texto)
+    return status == 429 or (status in (403, None) and limite)
 
 
 def marcar_estourada(segundos: int = 3600) -> None:
@@ -72,7 +75,7 @@ def contar(tipo: str) -> None:
         pass
 
 
-def travar(chave: str, segundos: int = 300) -> bool:
+def travar(chave: str, segundos: int = 1800) -> bool:
     """Trava curta (ex.: a entrega de um pedido, entre a tentativa da tarefa e a varredura). Redis fora: segue."""
     try:
         return bool(_redis().set(f'trava:{chave}', '1', ex=segundos, nx=True))

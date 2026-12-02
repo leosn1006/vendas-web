@@ -312,3 +312,12 @@ def test_teto_por_rodada_espalha_o_pico(s, monkeypatch):
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 2
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=20)) == 2
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=25)) == 1
+
+
+def test_sem_email_e_sem_sms_possivel_o_lembrete_espera(s, monkeypatch):
+    _na_etapa(s, 'letra')                       # etapa letra: não tem SMS
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.cota = False
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 0
+    s.notificador.cota = True
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=20)) == 1   # o 1º não se perdeu

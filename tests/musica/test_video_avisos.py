@@ -120,3 +120,15 @@ def test_refazer_pelo_admin_nao_manda_video_pronto(s):
     antes = len(s.notificador.emails)
     uc.fazer_video(s, musica['id'])
     assert len(s.notificador.emails) == antes                              # o admin escolheu não avisar
+
+
+def test_aviso_do_video_espera_a_cota_e_nao_se_perde(s, monkeypatch):
+    monkeypatch.setattr(uc, '_agora', lambda: datetime(2026, 12, 2, 10, 0))
+    musica = _com_previa(s)
+    _pagar(s, musica, recursos=('musica', 'videoclipe'))
+    s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=25))
+    s.notificador.cota = False
+    assert uc.lembrar_fotos_do_video(s) == 0
+    assert s.repositorio.por_id(musica['id'])['video_lembrete_em'] is None      # não marcou: sai depois
+    s.notificador.cota = True
+    assert uc.lembrar_fotos_do_video(s) == 1
