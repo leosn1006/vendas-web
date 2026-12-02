@@ -82,7 +82,13 @@ def enviar(destinatario: str, remetente: str, nome_remetente: str,
     body = {'raw': raw}
     if thread_id:
         body['threadId'] = thread_id
-    resultado = service.users().messages().send(userId='me', body=body).execute()
+    try:
+        resultado = service.users().messages().send(userId='me', body=body).execute()
+    except Exception as erro:
+        import cota_email
+        if cota_email.e_limite_do_gmail(erro):
+            cota_email.marcar_estourada()   # follow-ups param por 1 h; a entrega de quem pagou continua tentando
+        raise
     resultado['rfcMessageId'] = message_id
     return resultado
 

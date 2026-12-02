@@ -56,6 +56,21 @@ Quem parou numa etapa recebe **3 e-mails: 15 min, 3 h e 24 h** depois de entrar 
 das **8h às 22h** (fora disso espera a manhã e, se venceram dois, sai só o mais recente), por até 3 dias.
 Regras em `regras.escolher_lembretes` / `proximo_lembrete`; textos em `mensagens._LEMBRETES`.
 
+**Venda primeiro (desde 02/12/2026, `app/cota_email.py`).** Todos os e-mails do sistema saem pelo Gmail do `admin@`
+(os endereços dos produtos, como `musica@`, são apelidos da mesma caixa, com a mesma cota). Em 01/12 os lembretes eram
+~89% dos ~560 e-mails por dia, esgotavam a cota e o Gmail passava a recusar **tudo**: 19 compras pagas ficaram sem
+o e-mail de entrega. Agora:
+- recusa por limite (HTTP 429) liga o sinal por 1 h: com ele, os lembretes da Contribuição e o e-mail de PIX não pago
+  esperam, e os **lembretes da Música saem só por SMS** (Comtele, fora da cota do Gmail);
+- teto de lembretes da Música **por e-mail** por dia (`MUSICA_LEMBRETES_EMAIL_POR_DIA`, padrão 300; passou dele, só
+  SMS; **0 = só SMS**) e por rodada de 5 min (`MUSICA_LEMBRETES_POR_RODADA`, padrão 20: o resto, e-mail e SMS, fica
+  para a rodada seguinte — espalha o pico das 8h);
+- a **entrega de quem pagou** insiste de 30 em 30 min por até 24 h quando a recusa é de cota, e a varredura
+  `tasks.reenviar_entregas_pendentes` (a cada 30 min) reenvia toda compra paga do site (`fluxo_inicial = 'web'`) dos
+  últimos 3 dias sem o e-mail de entrega, pelo mesmo caminho da tarefa (`tasks._entregar_pedido`: libera apps e
+  música, trava curta por pedido contra envio duplo); pedido que falhou 6 vezes por outro motivo é pulado.
+A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou outra conta).
+
 | Etapa | Quando | Link do botão |
 |---|---|---|
 | `letra` | viu a letra e não criou a música | página da música (`/musica/p/<token>`) |

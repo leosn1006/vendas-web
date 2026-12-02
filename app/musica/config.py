@@ -48,6 +48,10 @@ DIAS_GUARDAR_NAO_PAGAS = 90     # promessa da política de privacidade
 LEMBRETES_MINUTOS = (15, 180, 1440)
 LEMBRETES_JANELA = (8, 22)
 LEMBRETES_DIAS = 3
+# Venda primeiro (dez/2026: os lembretes esgotavam a cota do Gmail e a entrega de quem pagou falhava — cota_email.py):
+# teto de lembretes por e-mail por dia (0 = desligados) e por rodada de 5 min (espalha o pico das 8h).
+LEMBRETES_EMAIL_POR_DIA = _int('MUSICA_LEMBRETES_EMAIL_POR_DIA', 300)
+LEMBRETES_POR_RODADA = _int('MUSICA_LEMBRETES_POR_RODADA', 20)
 LEMBRETES_INTERVALO_EMAIL = 120   # minutos mínimos entre dois lembretes para o mesmo e-mail (de qualquer música)
 
 # Presente por e-mail que não chegou (erro no envio ou devolução, quase sempre caixa lotada): até 4 envios no mesmo

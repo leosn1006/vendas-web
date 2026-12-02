@@ -27,6 +27,12 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(minute='*/5', hour='7-22'),  # a cada 5min das 7h às 22h55
         'options': {'queue': 'normal'},
     },
+    # Rede de segurança da entrega: compra paga sem o e-mail de entrega (ex.: Gmail recusou por cota) — reenvia.
+    'reenviar-entregas-pendentes': {
+        'task': 'tasks.reenviar_entregas_pendentes',
+        'schedule': crontab(minute='10,40'),
+        'options': {'queue': 'normal'},
+    },
     'followup-pagamento-web': {
         'task': 'tasks.followup_pagamento_web',
         'schedule': crontab(minute='5,35'),  # a cada 30min, nos minutos :05 e :35

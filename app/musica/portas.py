@@ -140,6 +140,15 @@ class Notificador(Protocol):
     def whatsapp_texto(self, telefone: str, texto: str, produto_id: int | None = None) -> str | None:
         """Texto livre (só dentro da janela de 24 h aberta pela pessoa, ex.: depois de tocar num botão)."""
 
+    def cota_livre(self) -> bool:
+        """A cota de envio do Gmail não estourou na última hora? (Follow-ups esperam; a entrega tem prioridade.)"""
+
+    def lembrete_cabe_no_dia(self, maximo: int) -> bool:
+        """Ainda cabe mais um lembrete por e-mail hoje? (0 = lembretes por e-mail desligados.)"""
+
+    def contar_lembrete(self) -> None:
+        """Mais um lembrete por e-mail que saiu hoje (conta para o teto do dia)."""
+
     def sms(self, produto_id: int, telefone: str, montar_texto, url_destino: str, dominio_base: str, etapa: str,
             musica_id: int) -> int | None:
         """SMS pelo módulo do sistema (sms.servico): `montar_texto(link_curto)` devolve o texto com o link. Devolve o

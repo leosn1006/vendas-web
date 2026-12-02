@@ -732,6 +732,8 @@ def lembrar_fotos_do_video(s) -> int:
     está esperando as suas fotos" — dentro da janela dos lembretes, no horário do país dela."""
     enviados = 0
     agora = _agora()
+    if not s.notificador.cota_livre():
+        return 0
     for musica in s.repositorio.videos_esperando_fotos(24):
         hora = _hora_local(_idioma(musica), agora)
         if not config.LEMBRETES_JANELA[0] <= (agora.hour if hora is None else hora) < config.LEMBRETES_JANELA[1]:
@@ -808,8 +810,11 @@ def enviar_lembretes(s) -> int:
     """Tarefa (a cada 5 min): e-mails para quem parou na letra, na prévia ou no checkout, 15 min, 3 h e 24 h depois
     de a pessoa entrar na etapa — uma série por pessoa e etapa, de uma música só, no mínimo 2 h entre dois
     (regras.escolher_lembretes / proximo_lembrete; docs/MUSICA.md "Lembretes"). Grava antes de enviar: uma falha no
-    Gmail não vira e-mail repetido na próxima rodada."""
-    agora, enviados = _agora(), 0
+    Gmail não vira e-mail repetido na próxima rodada.
+    Venda primeiro (cota_email.py): com a cota do Gmail estourada na última hora ou o teto do dia atingido, o
+    lembrete sai só por SMS (o e-mail fica de fora; o SMS é pela Comtele). O teto por rodada adia o resto para a
+    rodada seguinte (5 min), sem gravar nada — espalha o pico das 8h."""
+    agora, enviados, na_rodada = _agora(), 0, 0
     # Fora do Brasil o pagamento é na Hotmart (que tem a própria recuperação): lá não existe a etapa checkout — a
     # música conta como prévia (o lembrete leva à prévia, nunca ao nosso checkout em reais). Idioma que ainda não
     # vende (idiomas.py, 'vende'): nenhum lembrete.
@@ -823,6 +828,10 @@ def enviar_lembretes(s) -> int:
         acao, numero = regras.proximo_lembrete(serie, ultimo, agora, config.LEMBRETES_MINUTOS, config.LEMBRETES_JANELA,
                                                config.LEMBRETES_DIAS, config.LEMBRETES_INTERVALO_EMAIL,
                                                _hora_local(idioma, agora))
+        if acao == 'enviar':
+            if na_rodada >= config.LEMBRETES_POR_RODADA:
+                break   # o resto fica para a próxima rodada (nada foi gravado para eles)
+            na_rodada += 1
         if acao == 'zerar':
             s.repositorio.salvar_serie(chave, etapa, inicio=agora, desde=agora, enviados=0, ultimo_em=None,
                                        musica_id=musica['id'])
@@ -841,11 +850,15 @@ def enviar_lembretes(s) -> int:
         destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
         assunto, corpo = mensagens.lembrete(etapa, numero, de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
                                             destino, links.sem_lembretes(musica), idioma)
-        try:
-            s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo)
-            enviados += 1
-        except Exception:
-            logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
+        if not s.notificador.cota_livre() or not s.notificador.lembrete_cabe_no_dia(config.LEMBRETES_EMAIL_POR_DIA):
+            logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS (cota/teto do e-mail)")
+        else:
+            try:
+                s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo)
+                s.notificador.contar_lembrete()
+                enviados += 1
+            except Exception:
+                logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
         _lembrete_sms(s, musica, etapa, numero, de, destino)
     return enviados
 

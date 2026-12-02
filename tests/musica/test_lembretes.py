@@ -284,3 +284,31 @@ def test_email_da_musica_ja_gravado_na_chave_dos_lembretes(s):
     from tests.musica.conftest import RESPOSTAS
     musica = uc.criar_musica(s, 17, dict(RESPOSTAS), '  Maria@Gmail.COM ', '', '1.2.3.4')
     assert musica['email'] == 'maria@gmail.com' == regras.chave_email(' Maria@Gmail.COM')
+
+
+def test_cota_do_gmail_estourada_lembrete_sai_so_por_sms(s, monkeypatch):
+    musica = _na_etapa(s, 'previa')
+    s.repositorio.atualizar(musica['id'], whatsapp='5511912345678')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.cota = False
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 0 and s.notificador.emails == []
+    assert len(s.notificador.smss) == 1                                   # o SMS (Comtele) não depende do Gmail
+
+
+def test_teto_de_lembretes_por_e_mail_por_dia(s, monkeypatch):
+    monkeypatch.setattr(config, 'LEMBRETES_EMAIL_POR_DIA', 1)
+    for i in range(3):
+        _na_etapa(s, 'previa', email=f'p{i}@exemplo.com')
+    _rodar(s, monkeypatch, DIA)
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1   # 3 vencidos, só 1 e-mail cabe no dia
+    assert len(s.notificador.emails) == 1
+
+
+def test_teto_por_rodada_espalha_o_pico(s, monkeypatch):
+    monkeypatch.setattr(config, 'LEMBRETES_POR_RODADA', 2)
+    for i in range(5):
+        _na_etapa(s, 'previa', email=f'r{i}@exemplo.com')
+    _rodar(s, monkeypatch, DIA)
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 2
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=20)) == 2
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=25)) == 1

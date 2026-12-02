@@ -254,6 +254,16 @@ class NotificadorMemoria:
     def __init__(self):
         self.emails, self.whatsapps, self.alertas, self.smss = [], [], [], []
         self.falhar_sms = False
+        self.cota, self.lembretes_no_dia = True, 0   # cota do Gmail livre; lembretes contados no "dia"
+
+    def cota_livre(self):
+        return self.cota
+
+    def lembrete_cabe_no_dia(self, maximo):
+        return maximo > 0 and self.lembretes_no_dia < maximo
+
+    def contar_lembrete(self):
+        self.lembretes_no_dia += 1
 
     def email(self, produto_id, destino, assunto, html, cc=None):
         self.emails.append({'produto_id': produto_id, 'destino': destino, 'assunto': assunto, 'html': html, 'cc': cc})

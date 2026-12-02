@@ -89,6 +89,18 @@ class Notificador:
         except ErroTransienteWhatsApp as e:
             raise ErroPassageiro(str(e)) from e
 
+    def cota_livre(self):
+        import cota_email
+        return not cota_email.estourada()
+
+    def lembrete_cabe_no_dia(self, maximo):
+        import cota_email
+        return cota_email.cabe_no_dia('musica_lembrete', maximo)
+
+    def contar_lembrete(self):
+        import cota_email
+        cota_email.contar('musica_lembrete')
+
     def whatsapp_texto(self, telefone, texto, produto_id=None):
         """Texto livre pelo número de avisos (vale dentro da janela de 24 h que a pessoa abriu ao tocar no botão)."""
         if not self.whatsapp_ativo:

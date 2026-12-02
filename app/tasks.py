@@ -309,9 +309,46 @@ def fluxo_followup_interesse_dinamico(self):
         import traceback
         traceback.print_exc()
 
+@shared_task(name="tasks.reenviar_entregas_pendentes")
+def reenviar_entregas_pendentes():
+    """A cada 30 min: compra paga (site, últimos 3 dias, há mais de 20 min) sem o e-mail de entrega — reenvia. Rede de
+    segurança para quando o Gmail recusou por cota e as novas tentativas da tarefa acabaram (cota_email.py)."""
+    import cota_email
+    import database as db
+    if cota_email.estourada():
+        logger.info('[TASK-EMAIL] Varredura de entregas: cota do Gmail ainda estourada; tenta na próxima')
+        return 0
+    # Só pedidos do site (os do WhatsApp também chegam a 1000 e não recebem este e-mail — mesmo critério de quem
+    # enfileira a entrega: fluxo_inicial = 'web').
+    pendentes = db.db.execute_query(
+        """SELECT id FROM pedidos WHERE estado_id = 1000 AND fluxo_inicial = 'web' AND email IS NOT NULL
+             AND email <> '' AND data_envio_ebook IS NULL AND data_pagamento >= NOW() - INTERVAL 3 DAY
+             AND data_pagamento < NOW() - INTERVAL 20 MINUTE
+           ORDER BY data_pagamento LIMIT 100""", fetch_all=True) or []
+    entregues = 0
+    for linha in pendentes:
+        if cota_email.falhas(f"entrega:{linha['id']}") >= 6:
+            continue   # falhou 6 vezes por outro motivo (ex.: endereço recusado): não trava a fila; o log já avisou
+        try:
+            if _entregar_pedido(linha['id']):
+                entregues += 1
+        except Exception as exc:
+            logger.error(f"[TASK-EMAIL] Varredura: entrega do pedido #{linha['id']} falhou: {exc}")
+            if cota_email.e_limite_do_gmail(exc):
+                break   # sem cota: o resto fica para a próxima varredura
+            cota_email.falhas(f"entrega:{linha['id']}", somar=True)
+    if pendentes:
+        logger.warning(f'[TASK-EMAIL] Varredura de entregas: {entregues} de {len(pendentes)} pendente(s) enviada(s)')
+    return entregues
+
+
 @shared_task(name="tasks.followup_pagamento_web", bind=True, max_retries=0)
 def fluxo_followup_pagamento_web(self):
     from fluxos.fluxo_followup_web import executar
+    import cota_email
+    if cota_email.estourada():   # venda primeiro: o follow-up espera a cota do Gmail voltar
+        logger.info("[TASK-FOLLOWUP-WEB] Esperando: a cota do Gmail estourou há menos de 1 h")
+        return
     try:
         executar()
         logger.info(f"[TASK-FOLLOWUP-WEB] ✅ rotina executada com sucesso!")
@@ -353,6 +390,10 @@ def reenviar_email_estante(self, pedido_id: int):
 def lembretes_contribuicao(self):
     """Contribuição no site: lembretes por e-mail (2h e 24h depois da entrega, das 8h às 22h)."""
     from fluxos.fluxo_contribuicao_email import executar_lembretes
+    import cota_email
+    if cota_email.estourada():   # venda primeiro: o follow-up espera a cota do Gmail voltar
+        logger.info("[TASK-CONTRIBUICAO] Lembretes esperando: a cota do Gmail estourou há menos de 1 h")
+        return
     try:
         enviados = executar_lembretes()
         if enviados:
@@ -799,36 +840,58 @@ def verificar_cartao_pendente(self):
         traceback.print_exc()
 
 
-@shared_task(bind=True, max_retries=1)
+def _entregar_pedido(pedido_id: int) -> bool:
+    """O caminho único da entrega do site (a tarefa e a varredura): libera os apps e a música e manda o e-mail.
+    Trava curta por pedido: a tarefa e a varredura não mandam o mesmo e-mail ao mesmo tempo. False = outro processo
+    está entregando este pedido agora."""
+    import cota_email
+    from fluxos.entrega_pedido_email import executar
+    if not cota_email.travar(f'entrega:{pedido_id}'):
+        logger.info(f"[TASK-EMAIL] Pedido #{pedido_id}: outra execução está entregando agora")
+        return False
+    try:
+        # Todo caminho que confirma pagamento web passa por aqui: é o ponto único para liberar os apps
+        # (App Fatias etc.) que o produto dá — antes do e-mail, para ele já levar o botão do app.
+        # Idempotente; se falhar, a rota "abrir app" da Estante e a reconciliação de hora em hora cobrem.
+        try:
+            from apps._nucleo.licenca import liberar_licencas_do_pedido
+            liberar_licencas_do_pedido(pedido_id)
+        except Exception as exc:
+            logger.error(f"[TASK-EMAIL] ❌ Erro ao liberar apps do pedido #{pedido_id}: {exc}")
+        # Mesmo ponto para a Música (o e-mail já leva o botão "Ouvir minha música"); se falhar, a área da
+        # compra e a manutenção de 5 em 5 min (musica.manutencao) liberam.
+        try:
+            from musica import casos_de_uso as musica_uc
+            from musica.fabrica import servicos as musica_servicos
+            musica_uc.liberar_do_pedido(musica_servicos(), pedido_id)
+        except Exception as exc:
+            logger.error(f"[TASK-EMAIL] ❌ Erro ao liberar a música do pedido #{pedido_id}: {exc}")
+        executar(pedido_id)   # idempotente: não reenvia se a entrega já saiu
+        return True
+    finally:
+        cota_email.destravar(f'entrega:{pedido_id}')
+
+
+@shared_task(bind=True, max_retries=48)
 def enviar_email_entrega(self, pedido_id: int):
     logger.info("=" * 120)
     logger.info(f"[TASK-EMAIL] 📧 Iniciando entrega por e-mail para pedido #{pedido_id}")
-    from fluxos.entrega_pedido_email import executar
-    # Todo caminho que confirma pagamento web passa por aqui: é o ponto único para liberar os apps
-    # (App Fatias etc.) que o produto dá — antes do e-mail, para ele já levar o botão do app.
-    # Idempotente; se falhar, a rota "abrir app" da Estante e a reconciliação de hora em hora cobrem.
     try:
-        from apps._nucleo.licenca import liberar_licencas_do_pedido
-        liberar_licencas_do_pedido(pedido_id)
-    except Exception as exc:
-        logger.error(f"[TASK-EMAIL] ❌ Erro ao liberar apps do pedido #{pedido_id}: {exc}")
-    # Mesmo ponto para a Música (o e-mail já leva o botão "Ouvir minha música"); se falhar, a área da
-    # compra e a manutenção de 5 em 5 min (musica.manutencao) liberam.
-    try:
-        from musica import casos_de_uso as musica_uc
-        from musica.fabrica import servicos as musica_servicos
-        musica_uc.liberar_do_pedido(musica_servicos(), pedido_id)
-    except Exception as exc:
-        logger.error(f"[TASK-EMAIL] ❌ Erro ao liberar a música do pedido #{pedido_id}: {exc}")
-    try:
-        executar(pedido_id)
+        _entregar_pedido(pedido_id)
         logger.info(f"[TASK-EMAIL] ✅ E-mail entregue para pedido #{pedido_id}")
         logger.info("=" * 120)
     except Exception as exc:
-        logger.error(f"[TASK-EMAIL] ❌ Erro: {exc}. Tentativa {self.request.retries + 1} de {self.max_retries + 1}")
+        import cota_email
+        logger.error(f"[TASK-EMAIL] ❌ Erro: {exc}. Tentativa {self.request.retries + 1}")
         import traceback
         traceback.print_exc()
         logger.info("=" * 120)
+        if cota_email.e_limite_do_gmail(exc):
+            # Cota do Gmail estourada: a entrega de quem pagou insiste de 30 em 30 min por até 24 h (e a varredura
+            # reenviar_entregas_pendentes cobre o que passar disso).
+            raise self.retry(exc=exc, countdown=1800)
+        if self.request.retries >= 1:
+            raise
         raise self.retry(exc=exc, countdown=60)
 
 
