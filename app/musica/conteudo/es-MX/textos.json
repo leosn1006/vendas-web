@@ -391,7 +391,9 @@
     "baixar_video": "Descargar el video",
     "trocar_fotos": "¿Quieres cambiar las fotos? <a href=\"#\" id=\"refazer\">Hacerlo de nuevo</a>.",
     "video_fazendo": "Estamos armando tu video. Tarda de 2 a 4 minutos, puedes dejar la página abierta.",
-    "video_escolha": "Elige hasta {max} fotos. Armamos un video vertical con la canción, listo para tus estados de WhatsApp y para Instagram.",
+    "video_escolha": "Elige hasta {max} fotos y toca “Crear el video”. Queda listo aquí mismo, en 1 a 4 minutos: vertical, con la canción y la letra, listo para tus estados de WhatsApp y para Instagram.",
+    "video_falta_titulo": "📸 Solo faltas tú",
+    "video_falta_texto": "Tu videoclip se arma con TUS fotos, por eso no llega listo. Elige las fotos aquí abajo y en unos minutos aparece en esta página.",
     "video_erro": "No pudimos armar el video la última vez. Inténtalo de nuevo con otras fotos.",
     "escolher_fotos": "Elegir fotos",
     "fotos_formato": "JPG o PNG, hasta {max}",
@@ -473,7 +475,19 @@
     "atualizada_video": "El videoclip se está volviendo a hacer con las mismas fotos y queda listo en unos minutos.",
     "atualizada_links": "El enlace de la página del regalo y el código QR siguen siendo los mismos.",
     "atualizada_botao": "Escuchar la canción actualizada",
-    "atualizada_assunto": "La canción de {para} ya está actualizada 🎶"
+    "atualizada_assunto": "La canción de {para} ya está actualizada 🎶",
+    "video_bloco_titulo": "🎬 Tu videoclip: solo falta que elijas las fotos",
+    "video_bloco_texto": "El video se arma con <b>TUS</b> fotos, por eso no llega listo. Es rapidísimo:",
+    "video_passos": "1) Toca el botón de abajo.<br>2) Elige hasta {max} fotos de tu celular.<br>3) Toca “Crear el video”. En 1 a 4 minutos queda listo, con la canción y la letra.",
+    "video_botao_fazer": "🎬 Hacer mi video",
+    "video_botao_ver": "🎬 Ver mi video",
+    "video_pronto_assunto": "Tu videoclip ya quedó 🎬",
+    "video_pronto_texto": "¡Hola, {nome}! El videoclip de la canción de <b>{para}</b> ya quedó, con tus fotos, la canción y la letra. 🎬",
+    "video_pronto_texto_sem_nome": "¡Hola! El videoclip de la canción de <b>{para}</b> ya quedó, con tus fotos, la canción y la letra. 🎬",
+    "video_pronto_texto2": "Toca el botón para verlo, descargarlo y mandárselo a quien más quieres.",
+    "video_esperando_assunto": "Tu videoclip está esperando tus fotos 📸",
+    "video_esperando_texto": "¡Hola, {nome}! Compraste el videoclip de la canción de <b>{para}</b> y solo está esperando una cosa: tus fotos. 📸",
+    "video_esperando_texto_sem_nome": "¡Hola! Compraste el videoclip de la canción de <b>{para}</b> y solo está esperando una cosa: tus fotos. 📸"
   },
 
   "legal": {

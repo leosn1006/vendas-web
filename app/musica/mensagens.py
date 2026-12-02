@@ -256,11 +256,69 @@ def musica_atualizada(de, para, link, video_refeito, idioma=None):
     return f'A música de {para} foi atualizada 🎶', corpo
 
 
-def entrega(nome_cliente, titulo, para, link, pedido_num, idioma):
+def entrega(nome_cliente, titulo, para, link, pedido_num, idioma, bloco_video=''):
     """O e-mail de entrega da compra fora do Brasil (o do Brasil é o do sistema, fluxos/entrega_pedido_email.py, igual
     ao dos e-books): o link da área da compra. Devolve (assunto, corpo); a moldura é a do produto."""
     corpo = _p(_txt(idioma, 'entrega_oi', nome=nome_cliente) if nome_cliente else _txt(idioma, 'entrega_oi_sem_nome'))
     corpo += _p(_txt(idioma, 'entrega_texto', titulo=titulo, para=para))
     corpo += _botao(_txt(idioma, 'entrega_botao'), link)
+    corpo += bloco_video   # compra com videoclipe: ela faz o vídeo com as fotos (bloco_video_entrega)
     corpo += _p(f'<span style="font-size:15px; color:#555;">{_txt(idioma, "entrega_link")}</span>')
     return _txt(idioma, 'entrega_assunto', escapar=False, pedido=pedido_num, para=para), corpo
+
+
+# ---------------------------------------------------------------- videoclipe (o vídeo é montado com as fotos DELA)
+# ~1 em cada 10 compradores do vídeo escrevia "paguei e só veio o áudio" (e-mails de nov/2026): estes textos dizem
+# QUEM faz (ela, com as fotos), COMO (3 passos) e QUANDO (1 a 4 minutos, na própria página).
+
+def _passos_video(max_fotos, idioma):
+    if not _brasil(idioma):
+        return _txt(idioma, 'video_passos', max=max_fotos)
+    return ('1) Toque no botão abaixo.<br>'
+            f'2) Escolha até {int(max_fotos)} fotos do seu celular.<br>'
+            '3) Toque em "Criar o vídeo". Em 1 a 4 minutos ele fica pronto, com a música e a letra.')
+
+
+def bloco_video_entrega(link_video, max_fotos, idioma=None):
+    """Bloco do e-mail de entrega quando a compra tem o videoclipe: o vídeo não chega pronto, ela faz com as fotos."""
+    if not _brasil(idioma):
+        titulo, texto, botao = _txt(idioma, 'video_bloco_titulo'), _txt(idioma, 'video_bloco_texto'), _txt(idioma, 'video_botao_fazer', escapar=False)
+    else:
+        titulo = '🎬 Seu videoclipe: falta só você escolher as fotos'
+        texto = 'O vídeo é montado com as <b>SUAS</b> fotos, por isso ele não chega pronto. É rapidinho:'
+        botao = '🎬 Fazer o meu vídeo'
+    return ('<div style="background:#fff1f4; border-radius:14px; padding:18px 20px; margin:0 0 24px;">'
+            f'<p style="font-size:17px; font-weight:bold; color:#1e1e1c; margin:0 0 10px;">{titulo}</p>'
+            f'<p style="font-size:16px; line-height:1.5; color:#333; margin:0 0 10px;">{texto}</p>'
+            f'<p style="font-size:16px; line-height:1.6; color:#333; margin:0;">{_passos_video(max_fotos, idioma)}</p>'
+            f'{_botao(botao, link_video)}</div>')
+
+
+def video_pronto(nome_quem_comprou, para, link_video, idioma=None):
+    """Para quem comprou: o videoclipe ficou pronto (sai uma vez, quando a montagem termina)."""
+    e = html.escape
+    if not _brasil(idioma):
+        corpo = _p(_txt(idioma, 'video_pronto_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+                   else _txt(idioma, 'video_pronto_texto_sem_nome', para=para))
+        corpo += _p(_txt(idioma, 'video_pronto_texto2')) + _botao(_txt(idioma, 'video_botao_ver', escapar=False), link_video)
+        return _txt(idioma, 'video_pronto_assunto', escapar=False), corpo
+    oi = f'Oi, {e(nome_quem_comprou)}! ' if nome_quem_comprou else 'Oi! '
+    corpo = _p(f'{oi}O videoclipe da música de <b>{e(para)}</b> ficou pronto, com as suas fotos, a música e a letra. 🎬')
+    corpo += _p('Toque no botão para assistir, baixar e enviar para quem você ama.')
+    corpo += _botao('🎬 Ver o meu vídeo', link_video)
+    return 'Seu videoclipe ficou pronto 🎬', corpo
+
+
+def video_esperando_fotos(nome_quem_comprou, para, link_video, max_fotos, idioma=None):
+    """Para quem comprou o videoclipe e, um dia depois, ainda não fez: o vídeo está esperando as fotos dela."""
+    e = html.escape
+    if not _brasil(idioma):
+        corpo = _p(_txt(idioma, 'video_esperando_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+                   else _txt(idioma, 'video_esperando_texto_sem_nome', para=para))
+        corpo += _p(_passos_video(max_fotos, idioma)) + _botao(_txt(idioma, 'video_botao_fazer', escapar=False), link_video)
+        return _txt(idioma, 'video_esperando_assunto', escapar=False), corpo
+    oi = f'Oi, {e(nome_quem_comprou)}! ' if nome_quem_comprou else 'Oi! '
+    corpo = _p(f'{oi}Você comprou o videoclipe da música de <b>{e(para)}</b>, e ele está esperando só uma coisa: '
+               'as suas fotos. 📸')
+    corpo += _p(_passos_video(max_fotos, idioma)) + _botao('🎬 Fazer o meu vídeo', link_video)
+    return 'Seu videoclipe está esperando as suas fotos 📸', corpo

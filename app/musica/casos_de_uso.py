@@ -695,6 +695,52 @@ def fazer_video(s, musica_id):
         s.notificador.equipe(f'Videoclipe da música #{musica_id} falhou: {erro}')
         return
     s.repositorio.atualizar(musica_id, video_status='pronto', video_erro=None)
+    if not musica.get('video_avisado_em'):
+        try:
+            _avisar_video(s, musica, 'pronto')
+        except Exception:
+            logger.exception(f'[MUSICA] Aviso de vídeo pronto da música #{musica_id} falhou')
+
+
+def _avisar_video(s, musica, qual) -> bool:
+    """E-mail para quem comprou: 'pronto' (o videoclipe ficou pronto) ou 'fotos' (o vídeo está esperando as fotos
+    dela). Uma vez cada (video_avisado_em / video_lembrete_em). O link leva direto ao vídeo da área da compra."""
+    marca = 'video_avisado_em' if qual == 'pronto' else 'video_lembrete_em'
+    pedido = s.repositorio.pedido_pago(musica['pedido_id']) if musica.get('pedido_id') else None
+    if not pedido:   # devolvido, por exemplo: marca e não manda (não volta toda rodada)
+        s.repositorio.atualizar(musica['id'], **{marca: _agora()})
+        return False
+    idioma, respostas = _idioma(musica), musica['respostas']
+    link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], idioma) + '#video'
+    nome = regras.primeiro_nome(pedido.get('contact_name'), respostas.get('de'))
+    para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
+    if qual == 'pronto':
+        assunto, corpo = mensagens.video_pronto(nome, para, link, idioma)
+    else:
+        assunto, corpo = mensagens.video_esperando_fotos(nome, para, link, s.video.max_fotos, idioma)
+    s.repositorio.atualizar(musica['id'], **{marca: _agora()})   # antes de enviar: uma falha nunca vira e-mail repetido
+    try:
+        s.notificador.email(musica['produto_id'], _email_de_quem_comprou(s, musica), assunto, corpo)
+        return True
+    except Exception:
+        logger.exception(f"[MUSICA] Aviso do videoclipe ({qual}) da música #{musica['id']} não saiu")
+        return False
+
+
+def lembrar_fotos_do_video(s) -> int:
+    """Na manutenção: quem comprou o videoclipe há mais de 24 h e ainda não fez o vídeo recebe, uma vez, "seu vídeo
+    está esperando as suas fotos" — dentro da janela dos lembretes, no horário do país dela."""
+    enviados = 0
+    agora = _agora()
+    for musica in s.repositorio.videos_esperando_fotos(24):
+        hora = _hora_local(_idioma(musica), agora)
+        if not config.LEMBRETES_JANELA[0] <= (agora.hour if hora is None else hora) < config.LEMBRETES_JANELA[1]:
+            continue
+        try:
+            enviados += _avisar_video(s, musica, 'fotos')
+        except Exception:
+            logger.exception(f"[MUSICA] Lembrete das fotos do vídeo da música #{musica['id']} falhou")
+    return enviados
 
 
 # =================================================================== rotinas
@@ -737,7 +783,16 @@ def manutencao(s) -> dict:
     if liberadas:
         s.notificador.equipe(f'{liberadas} música(s) paga(s) só foram liberadas pela reconciliação')
     return {'letras_destravadas': letras, 'videos_destravados': videos, 'consultas': consultas, 'liberadas': liberadas,
-            'presentes': enviar_presentes(s)}
+            'presentes': enviar_presentes(s), 'lembretes_fotos': _sem_derrubar(lembrar_fotos_do_video, s)}
+
+
+def _sem_derrubar(rotina, s):
+    """Uma rotina secundária da manutenção que falhe não derruba o resto (o retorno vira None)."""
+    try:
+        return rotina(s)
+    except Exception:
+        logger.exception(f'[MUSICA] {rotina.__name__} falhou na manutenção')
+        return None
 
 
 def _hora_local(idioma, agora):
@@ -1009,7 +1064,8 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
              and VIDEOCLIPE in s.repositorio.recursos_do_pedido(original['pedido_id']))
     if video:
         versao = original['video_versao'] if original['video_versao'] in numeros else numeros[0]
-        s.repositorio.atualizar(original['id'], video_status='fazendo', video_versao=versao, video_erro=None)
+        s.repositorio.atualizar(original['id'], video_status='fazendo', video_versao=versao, video_erro=None,
+                                video_avisado_em=original.get('video_avisado_em') or _agora())   # sem "ficou pronto"
         s.agenda.fazer_video(original['id'])
     avisada = False
     pedido = s.repositorio.pedido_pago(original['pedido_id']) if avisar else None

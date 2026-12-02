@@ -252,6 +252,19 @@ e limites.
 **Videoclipe:** o navegador reduz e envia **uma foto por vez** (cada uma < 900 KB), abaixo do limite de 1 MB do nginx
 — não precisa mexer no nginx. Montagem perdida (worker reiniciado) é retomada uma vez pela manutenção.
 
+**O vídeo é feito por ela, com as fotos dela (desde 02/12/2026).** Nos e-mails de nov/2026, ~1 em cada 10
+compradores do vídeo escrevia "paguei e só veio o áudio" / "como faço?" / "é enviado quando?". Agora:
+- **e-mail de entrega** (Brasil e México): compra com videoclipe ganha o bloco "🎬 Seu videoclipe: falta só você
+  escolher as fotos", com 3 passos e o botão **"Fazer o meu vídeo"** (área da compra, `#video`) —
+  `mensagens.bloco_video_entrega`, via `integracao.bloco_video_da_entrega`;
+- **área da compra:** o bloco do vídeo vem logo depois da música (antes da entrega e do QR), com o destaque
+  "📸 Falta só você" enquanto o vídeo não foi feito;
+- **"Seu videoclipe ficou pronto 🎬"**: e-mail para quem comprou quando a montagem termina, uma vez
+  (`musicas.video_avisado_em`, migration 112; refazer o vídeo não avisa de novo);
+- **"Seu videoclipe está esperando as suas fotos 📸"**: quem comprou o vídeo há mais de 24 h (e até 7 dias) e não fez
+  recebe uma vez (`video_lembrete_em`), na janela dos lembretes, no horário do país dela (`lembrar_fotos_do_video`, na
+  manutenção de 5 em 5 min).
+
 ## Idiomas (desde 18/11/2026; Fase 1 = o site do México)
 
 Cada idioma = idioma + país (`pt-BR`, `es-MX`; depois `es-US`, `en-US`), registrado em `app/musica/idiomas.py`:

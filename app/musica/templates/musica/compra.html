@@ -44,6 +44,8 @@ details.letra-dobra summary{cursor:pointer;font-weight:700}
 .versao-escolha label{flex:1;border:1.5px solid var(--linha);border-radius:14px;padding:12px;text-align:center;font-weight:600;cursor:pointer}
 .versao-escolha input{accent-color:var(--cor);margin-right:6px}
 video{width:100%;max-height:70vh;border-radius:16px;background:#000}
+.video-falta{display:flex;flex-direction:column;gap:4px;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:14px 16px;margin:0 0 14px;color:var(--texto)}
+.video-falta b{font-size:1.1rem}
 .guardar{display:flex;gap:12px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio);padding:18px 20px;margin-top:22px;color:var(--suave)}
 .guardar i{font-size:1.4rem;color:var(--cor)}
 @media (max-width:560px){ .funil{padding:0 16px 56px} .baixar{grid-template-columns:minmax(0,1fr)} .grade-agenda{grid-template-columns:minmax(0,1fr)} }
@@ -71,6 +73,40 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <a class="botao secundario" href="{{ rota('musica_completa', token=musica.token, numero=faixa.numero, baixar=1) }}"><i class="ti ti-download" aria-hidden="true"></i> {{ t('compra.baixar_versao') }} {{ faixa.numero }}</a>
     {% endfor %}
   </div>
+
+  {% if tem_video %}
+  <section class="extra-bloco" id="video">
+    <h2>{{ t('compra.video_titulo') }}</h2>
+    {% if musica.video_status == "pronto" %}
+      <video controls playsinline preload="metadata" poster="{{ rota('capa_video', token=musica.token) }}" src="{{ rota('videoclipe', token=musica.token) }}"></video>
+      <a class="botao secundario" style="margin-top:12px" href="{{ rota('videoclipe', token=musica.token, baixar=1) }}"><i class="ti ti-download" aria-hidden="true"></i> {{ t('compra.baixar_video') }}</a>
+      <p style="margin-top:12px">{{ t('compra.trocar_fotos') }}</p>
+    {% endif %}
+    <div id="video-fazendo" style="display:{{ 'block' if musica.video_status == 'fazendo' else 'none' }}">
+      <div class="carregando"><i></i><i></i><i></i></div>
+      <p style="text-align:center">{{ t('compra.video_fazendo') }}</p>
+    </div>
+    <div id="video-form" style="display:{{ 'none' if musica.video_status in ('pronto', 'fazendo') else 'block' }}">
+      {% if not musica.video_status %}
+      <div class="video-falta"><b>{{ t('compra.video_falta_titulo') }}</b><span>{{ t('compra.video_falta_texto') }}</span></div>
+      {% endif %}
+      <p>{{ t('compra.video_escolha', max=max_fotos) }}</p>
+      {% if musica.video_status == "erro" %}<p style="color:var(--cor-forte)">{{ t('compra.video_erro') }}</p>{% endif %}
+      <label class="fotos-escolha" for="fotos"><i class="ti ti-photo-plus" aria-hidden="true"></i><br><b>{{ t('compra.escolher_fotos') }}</b><br><small class="suave">{{ t('compra.fotos_formato', max=max_fotos) }}</small></label>
+      <input id="fotos" type="file" accept="image/*" multiple hidden>
+      <div class="miniaturas" id="miniaturas"></div>
+      {% if musica.faixas|length > 1 %}
+      <div class="versao-escolha">
+        <label><input type="radio" name="versao" value="1" checked>{{ t('compra.versao') }} 1</label>
+        <label><input type="radio" name="versao" value="2">{{ t('compra.versao') }} 2</label>
+      </div>
+      {% endif %}
+      {% if legenda_video %}<label class="extra-check" style="display:flex;gap:10px;align-items:center;margin:6px 0 14px;font-weight:600;cursor:pointer"><input type="checkbox" id="video-legenda" checked style="width:20px;height:20px;accent-color:var(--cor)">{{ t('compra.legenda') }}</label>{% endif %}
+      <div class="erro" id="video-erro" role="alert"></div>
+      <button class="botao" id="video-criar" type="button" disabled>{{ t('compra.criar_video') }}</button>
+    </div>
+  </section>
+  {% endif %}
 
   <section class="extra-bloco">
     <h2>{{ t('compra.enviar_para', para=para) }}</h2>
@@ -145,36 +181,6 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
   </section>
   {% endif %}
 
-  {% if tem_video %}
-  <section class="extra-bloco" id="video">
-    <h2>{{ t('compra.video_titulo') }}</h2>
-    {% if musica.video_status == "pronto" %}
-      <video controls playsinline preload="metadata" poster="{{ rota('capa_video', token=musica.token) }}" src="{{ rota('videoclipe', token=musica.token) }}"></video>
-      <a class="botao secundario" style="margin-top:12px" href="{{ rota('videoclipe', token=musica.token, baixar=1) }}"><i class="ti ti-download" aria-hidden="true"></i> {{ t('compra.baixar_video') }}</a>
-      <p style="margin-top:12px">{{ t('compra.trocar_fotos') }}</p>
-    {% endif %}
-    <div id="video-fazendo" style="display:{{ 'block' if musica.video_status == 'fazendo' else 'none' }}">
-      <div class="carregando"><i></i><i></i><i></i></div>
-      <p style="text-align:center">{{ t('compra.video_fazendo') }}</p>
-    </div>
-    <div id="video-form" style="display:{{ 'none' if musica.video_status in ('pronto', 'fazendo') else 'block' }}">
-      <p>{{ t('compra.video_escolha', max=max_fotos) }}</p>
-      {% if musica.video_status == "erro" %}<p style="color:var(--cor-forte)">{{ t('compra.video_erro') }}</p>{% endif %}
-      <label class="fotos-escolha" for="fotos"><i class="ti ti-photo-plus" aria-hidden="true"></i><br><b>{{ t('compra.escolher_fotos') }}</b><br><small class="suave">{{ t('compra.fotos_formato', max=max_fotos) }}</small></label>
-      <input id="fotos" type="file" accept="image/*" multiple hidden>
-      <div class="miniaturas" id="miniaturas"></div>
-      {% if musica.faixas|length > 1 %}
-      <div class="versao-escolha">
-        <label><input type="radio" name="versao" value="1" checked>{{ t('compra.versao') }} 1</label>
-        <label><input type="radio" name="versao" value="2">{{ t('compra.versao') }} 2</label>
-      </div>
-      {% endif %}
-      {% if legenda_video %}<label class="extra-check" style="display:flex;gap:10px;align-items:center;margin:6px 0 14px;font-weight:600;cursor:pointer"><input type="checkbox" id="video-legenda" checked style="width:20px;height:20px;accent-color:var(--cor)">{{ t('compra.legenda') }}</label>{% endif %}
-      <div class="erro" id="video-erro" role="alert"></div>
-      <button class="botao" id="video-criar" type="button" disabled>{{ t('compra.criar_video') }}</button>
-    </div>
-  </section>
-  {% endif %}
 
   <details class="letra-dobra"><summary>{{ t('compra.ver_letra') }}</summary>
     <div class="versos">{{ letra_texto }}</div>

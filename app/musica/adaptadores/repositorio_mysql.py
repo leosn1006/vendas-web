@@ -120,6 +120,18 @@ class RepositorioMysql:
         return db.execute_query("SELECT id, guid, email, contact_name, produto_id, estado_id FROM pedidos "
                                 "WHERE guid = %s", (guid,), fetch_one=True)
 
+    def videos_esperando_fotos(self, horas):
+        """Compras com o videoclipe pagas há mais de `horas` (e há até 7 dias) cujo vídeo ainda não foi feito e que
+        ainda não receberam o lembrete das fotos."""
+        linhas = db.execute_query(
+            """SELECT DISTINCT m.* FROM musicas m
+               JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = 1000
+               JOIN pedido_itens i ON i.pedido_id = m.pedido_id AND i.recurso = 'videoclipe'
+               WHERE m.liberada_em <= NOW() - INTERVAL %s HOUR AND m.liberada_em >= NOW() - INTERVAL 7 DAY
+                 AND m.video_status IS NULL AND m.video_lembrete_em IS NULL AND m.rascunho_de IS NULL
+               ORDER BY m.liberada_em LIMIT 50""", (horas,), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
     def recursos_do_pedido(self, pedido_id):
         linhas = db.execute_query("SELECT DISTINCT recurso FROM pedido_itens WHERE pedido_id = %s AND recurso IS NOT NULL",
                                   (pedido_id,), fetch_all=True) or []

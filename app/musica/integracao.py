@@ -61,6 +61,25 @@ def musica_do_pedido_pago(pedido: dict, exigir_liberada: bool = True) -> dict | 
             'caminho': f"{idiomas.cfg(idioma)['prefixo']}/compra/{pedido['guid']}", 'idioma': idioma}
 
 
+def bloco_video_da_entrega(pedido_id: int, link_compra: str, idioma: str | None = None) -> str:
+    """Para o e-mail de entrega: o bloco "seu videoclipe: falta você escolher as fotos" (com o botão para o vídeo da
+    área da compra), se o pedido tem o videoclipe; '' se não tem. Falha aqui nunca derruba a entrega."""
+    try:
+        from musica import mensagens
+        from musica.dominio.recursos import VIDEOCLIPE
+        s = servicos()
+        if VIDEOCLIPE not in s.repositorio.recursos_do_pedido(pedido_id):
+            return ''
+        musica = s.repositorio.do_pedido(pedido_id)
+        if musica and musica.get('video_status') in ('pronto', 'fazendo'):
+            return ''   # reenvio do e-mail depois de ela já ter feito o vídeo
+        return mensagens.bloco_video_entrega(f'{link_compra}#video', s.video.max_fotos, idioma)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(f'[MUSICA] Bloco do vídeo do e-mail de entrega #{pedido_id} falhou')
+        return ''
+
+
 def email_de_entrega(pedido: dict, musica: dict, link: str, pedido_num: str, nome_remetente: str, cor_primaria: str,
                      cor_secundaria: str) -> tuple[str, str]:
     """O e-mail de entrega de uma música de FORA do Brasil (assunto, HTML completo), no idioma dela, com a moldura
@@ -70,7 +89,8 @@ def email_de_entrega(pedido: dict, musica: dict, link: str, pedido_num: str, nom
     from musica import idiomas, mensagens
     idioma = musica['idioma']
     nome = (pedido.get('contact_name') or '').split()[0] if (pedido.get('contact_name') or '').strip() else ''
-    assunto, corpo = mensagens.entrega(nome, musica['titulo'], musica['para'], link, pedido_num, idioma)
+    assunto, corpo = mensagens.entrega(nome, musica['titulo'], musica['para'], link, pedido_num, idioma,
+                                       bloco_video=bloco_video_da_entrega(pedido['id'], link, idioma) if pedido.get('id') else '')
     pagina = wrapper_html(titulo_header=html.escape(nome_remetente), corpo_interno_html=corpo,
                           nome_remetente=nome_remetente, cor_primaria=cor_primaria, cor_secundaria=cor_secundaria,
                           rodape=idiomas.texto(idioma, 'email.rodape', marca=html.escape(nome_remetente)),

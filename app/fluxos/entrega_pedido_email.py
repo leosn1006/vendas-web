@@ -94,6 +94,10 @@ def executar(pedido_id: int, reenvio: bool = False) -> None:
     if musica:
         link_estante = f"{base_url}{musica['caminho']}"
         subject = f"Pedido {pedido_num} ✅ A música de {musica['para']} está pronta 🎵"
+        if musica.get('idioma', 'pt-BR') == 'pt-BR':
+            # Compra com videoclipe: o vídeo é montado com as fotos DELA — o bloco diz isso e leva ao vídeo.
+            from musica.integracao import bloco_video_da_entrega
+            musica = {**musica, 'bloco_video': bloco_video_da_entrega(pedido_id, link_estante)}
 
     if musica and musica.get('idioma', 'pt-BR') != 'pt-BR':
         # Música de fora do Brasil (ex.: México): o e-mail no idioma dela, montado pelo módulo da Música. O Brasil
@@ -240,7 +244,7 @@ def _corpo_html(nome: str, nome_produto: str,
                 </td>
               </tr>
             </table>
-
+            {(musica or {}).get('bloco_video', '')}
             <!-- Alternativa: copiar e colar o link -->
             <table width="100%" style="background:#f8f8f8; border-left:4px solid #555;
                                         border-radius:0 12px 12px 0; margin:0 0 24px;">

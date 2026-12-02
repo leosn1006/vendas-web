@@ -38,6 +38,7 @@ class RepositorioMemoria:
             'letra_exibicao': None, 'letra_suno': None, 'modelo_letra': None, 'ajustes_letra': 0, 'provedor': None,
             'job_id': None, 'gerando_desde': None, 'geracoes': 0, 'outras_versoes': 0, 'faixas': None, 'erro': None,
             'liberada_em': None, 'video_status': None, 'video_versao': None, 'video_legenda': None, 'video_erro': None,
+            'video_avisado_em': None, 'video_lembrete_em': None,
             'presente_nome': None, 'presente_email': None, 'presente_mensagem': None, 'presente_em': None,
             'presente_enviado_em': None, 'presente_tentativas': 0, 'presente_thread_id': None,
             'presente_falhou_em': None, 'checkout_aberto_em': None,
@@ -98,6 +99,14 @@ class RepositorioMemoria:
 
     def recursos_do_pedido(self, pedido_id):
         return set(self.itens.get(pedido_id, ()))
+
+    def videos_esperando_fotos(self, horas):
+        agora = self.agora or datetime.now()
+        limite = agora - timedelta(hours=horas)
+        return [self.por_id(m['id']) for m in self.musicas.values()
+                if m['liberada_em'] and agora - timedelta(days=7) <= m['liberada_em'] <= limite
+                and not m['video_status'] and not m['video_lembrete_em']
+                and not m.get('rascunho_de') and 'videoclipe' in self.itens.get(m['pedido_id'], ())]
 
     def marcar_liberada(self, musica_id, pedido_id):
         m = self.musicas[musica_id]
