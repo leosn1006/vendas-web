@@ -58,7 +58,7 @@
 <div class="page-header">
     <div>
         <h1 class="page-title">{{ musica.titulo or 'Música' }}</h1>
-        <p class="page-subtitle">Pedido #{{ venda.pedido_id }} · para {{ para }}{% if musica.refeita_em %} · refeita em {{ musica.refeita_em.strftime('%d/%m/%Y %H:%M') }}{% endif %}</p>
+        <p class="page-subtitle">Pedido #{{ venda.pedido_id }} · para {{ para }}{% if musica.refeita_em %} · refeita em {{ musica.refeita_em.strftime('%d/%m/%Y %H:%M') }}{% endif %}{% if musica.ajuste_cliente_em %} · a cliente usou o ajuste grátis em {{ musica.ajuste_cliente_em.strftime('%d/%m/%Y %H:%M') }}{% endif %}</p>
     </div>
     <a href="{{ url_for('admin.musicas_vendidas') }}" class="btn btn-ghost btn-sm">← Músicas vendidas</a>
 </div>
@@ -99,7 +99,7 @@
     {{ escolhas(musica.respostas, url_for('admin.musica_refazer', musica_id=musica.id), 'Começar o rascunho (com a letra atual dela)') }}
     {% else %}
     {% set st = STATUS.get(rascunho.status, (rascunho.status, 'badge-blue')) %}
-    <p style="margin:0 0 16px;"><span class="badge {{ st[1] }}" id="status-rascunho" data-status="{{ rascunho.status }}">{{ st[0] }}</span>
+    <p style="margin:0 0 16px;">{% if rascunho.rascunho_cliente %}<span class="badge badge-blue" title="Começado pela cliente na página de ajuste (área da compra). Ela vê o que você mudar aqui.">Feito pela cliente</span> {% endif %}<span class="badge {{ st[1] }}" id="status-rascunho" data-status="{{ rascunho.status }}">{{ st[0] }}</span>
         {% if rascunho.erro and rascunho.status in ('erro', 'erro_letra', 'letra_pronta', 'previa_pronta') %}<small style="color:var(--muted)"> — último aviso: {{ rascunho.erro[:160] }}</small>{% endif %}</p>
 
     {% if rascunho.status in ('escrevendo', 'gerando', 'processando') %}

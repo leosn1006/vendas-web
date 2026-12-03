@@ -20,7 +20,17 @@
   "letra": {
     "respostas": "Respuestas del cuestionario:",
     "anterior": "Esta es la letra que escribiste antes:",
-    "ajuste": "El cliente pidió este cambio (conserva lo demás y cambia solo lo necesario):"
+    "ajuste": "El cliente pidió este cambio (conserva lo demás y cambia solo lo necesario):",
+    "pedido": "El cliente también pidió:",
+    "troca_nome": "El nombre de quien la recibe ahora es \"{depois}\" (antes era \"{antes}\"): cámbialo en toda la letra.",
+    "troca_apelido": "El apodo cariñoso ahora es \"{depois}\".",
+    "tira_apelido": "Quita el apodo \"{antes}\" de la letra.",
+    "troca_pronuncia": "En la letra cantada, escribe el nombre como se pronuncia: {depois}.",
+    "tira_pronuncia": "",
+    "troca_frase_obrigatoria": "Incluye esta frase en la letra: \"{depois}\".",
+    "tira_frase_obrigatoria": "La frase \"{antes}\" ya no tiene que estar en la letra.",
+    "troca_de": "Quien da el regalo ahora es \"{depois}\": cámbialo donde aparezca \"{antes}\".",
+    "tira_de": ""
   },
 
   "erros": {
@@ -42,6 +52,18 @@
 
   "recusas": {
     "_como_usar": "Mensagem dos casos de uso (em português, casos_de_uso.py) → a mesma no espanhol. Sem tradução aqui, a cliente vê o português.",
+    "Nossa equipe já está cuidando da sua música. Você recebe um e-mail quando ficar pronta.": "Nuestro equipo ya está cuidando de tu canción. Te llegará un correo cuando esté lista.",
+    "Você já começou um ajuste. Recarregue a página.": "Ya empezaste un cambio. Recarga la página.",
+    "A letra já está sendo escrita.": "La letra ya se está escribiendo.",
+    "Você já usou o ajuste grátis desta música.": "Ya usaste el cambio gratis de esta canción.",
+    "Este ajuste já terminou. Volte para a sua música.": "Este cambio ya terminó. Regresa a tu canción.",
+    "Essas escolhas não combinam entre si. Confira e tente de novo.": "Estas opciones no combinan entre sí. Revisa e intenta de nuevo.",
+    "Mude alguma escolha ou escreva o que você quer mudar na letra.": "Cambia alguna opción o escribe qué quieres cambiar en la letra.",
+    "A letra não pode mais mudar: a música nova já foi criada.": "La letra ya no puede cambiar: la canción nueva ya se creó.",
+    "Não deu para criar a música nova. Nossa equipe já foi avisada e vai cuidar dela.": "No se pudo crear la canción nueva. Nuestro equipo ya está avisado y se va a encargar.",
+    "Espere a música nova ficar pronta.": "Espera a que la canción nueva esté lista.",
+    "O seu videoclipe está sendo feito agora. Espere uns minutos e tente de novo.": "Tu videoclip se está haciendo en este momento. Espera unos minutos e intenta de nuevo.",
+    "Não deu para trocar a música agora. Tente de novo em alguns minutos.": "No se pudo cambiar la canción ahora. Inténtalo de nuevo en unos minutos.",
     "Não encontramos esta música.": "No encontramos esta canción.",
     "Confira o seu nome.": "Revisa tu nombre.",
     "Formato de áudio não aceito. Escreva na caixa.": "Ese formato de audio no funciona. Escríbelo en el cuadro de texto.",
@@ -53,6 +75,8 @@
     "Escreva o que você quer mudar na letra.": "Escribe qué quieres cambiar en la letra.",
     "Você já usou todos os ajustes desta letra.": "Ya usaste todos los cambios de esta letra.",
     "A letra já está sendo reescrita.": "La letra ya se está reescribiendo.",
+    "Você já começou o ajuste muitas vezes. Responda o e-mail da sua compra que a nossa equipe ajuda.": "Ya empezaste el ajuste muchas veces. Responde el correo de tu compra y nuestro equipo te ayuda.",
+    "Não deu para escrever a letra nova. Volte para a sua música e comece de novo.": "No se pudo escribir la letra nueva. Vuelve a tu canción y empieza de nuevo.",
     "Esta música já está sendo criada.": "Esta canción ya se está creando.",
     "Nosso estúdio está ocupado agora. Tente de novo em alguns minutos.": "Nuestro estudio está ocupado en este momento. Inténtalo de nuevo en unos minutos.",
     "Não dá para criar outra versão desta música.": "Ya no se puede crear otra versión de esta canción.",
@@ -74,7 +98,8 @@
   },
 
   "recusas_padroes": [
-    ["Escolha até (\\d+) fotos\\.", "Elige hasta {0} fotos."]
+    ["Escolha até (\\d+) fotos\\.", "Elige hasta {0} fotos."],
+    ["O ajuste grátis vale por (\\d+) dias depois da compra\\.", "El cambio gratis vale por {0} días después de la compra."]
   ],
 
   "lembretes": {
@@ -523,5 +548,94 @@
     "demorando_sub": "En cuanto se confirme el pago, te enviaremos tu canción por correo.",
     "voltar_musica": "Volver a mi canción",
     "criar_outra": "Crear otra canción"
+  },
+
+  "ajustar": {
+    "_como_usar": "A cliente ajusta a música paga: o quiz em modo ajuste (\"quiz\" = frases que trocam as do quiz.js; \"resumo\" = a tela antes de confirmar), ajustar.html (letra, criar, ouvir e escolher) e o link na área da compra. {data} = \"09/12\", {n}/{total} = números.",
+    "titulo_pagina": "Cambiar mi canción",
+    "voltar": "Regresar a mi canción",
+    "link": "¿Quieres cambiar algo de tu canción?",
+    "link_sub": "Desde el nombre hasta el estilo. Puedes rehacerla una sola vez, gratis, hasta el {data}.",
+    "link_continuar": "Continuar el cambio de tu canción",
+    "ok_usada": "¡Listo! Tu canción ahora es la nueva. El enlace del regalo sigue siendo el mismo.",
+    "ok_mantida": "Todo bien: tu canción sigue igual.",
+    "quiz": {
+      "titulo_pagina": "Cambiar mi canción",
+      "garantia": "Ya viene lleno con lo que elegiste. Cambia solo lo que quieras y toca Continuar.",
+      "criar_letra": "Ver qué va a cambiar",
+      "contato_titulo": "Por último, revisa tu nombre",
+      "contato_ajuda": "Va en la dedicatoria de la canción. Después ves todo lo que va a cambiar antes de confirmar.",
+      "contato_titulo_eu": "Todo listo para revisar",
+      "contato_ajuda_eu": "En la siguiente pantalla ves todo lo que va a cambiar antes de confirmar."
+    },
+    "resumo": {
+      "titulo": "Revisa lo que va a cambiar",
+      "nada": "No cambiaste ninguna opción. Si quieres cambiar solo la letra, escríbelo abajo.",
+      "mudou_texto": "texto cambiado",
+      "vazio": "—",
+      "pedido": "¿Quieres cambiar algo de la letra también?",
+      "pedido_so": "¿Qué quieres cambiar en la letra?",
+      "pedido_exemplo": "Ej.: cambiar “cuñada” por “cuñado” en el coro",
+      "opcional": "(si quieres)",
+      "unica_vez": "Importante: puedes rehacer tu canción <b>una sola vez</b>, gratis, hasta el {data}. Tu canción de ahora solo cambia si, al final, eliges la nueva.",
+      "presente_enviado": "¿Ya enviaste el regalo? No hay problema: el enlace es el mismo. Si te quedas con la nueva, quien la recibió va a escuchar la nueva.",
+      "ver_letra": "Ver la letra nueva",
+      "seguir": "Continuar",
+      "voltar_mudar": "Regresar y cambiar más",
+      "sair_sem_mudar": "Regresar a mi canción sin cambiar nada"
+    },
+    "campos": {
+      "para_quem": "Para quién es",
+      "nome": "Nombre",
+      "apelido": "Apodo",
+      "pronuncia": "Cómo se pronuncia",
+      "ocasiao": "Ocasión",
+      "ocasiao_outra": "Cuál ocasión",
+      "lembrancas": "Recuerdos",
+      "frase_obrigatoria": "Frase que no puede faltar",
+      "clima": "Tono",
+      "estilo": "Estilo",
+      "voz": "Voz",
+      "de": "Tu nombre"
+    },
+    "escrevendo": "Escribiendo la letra nueva",
+    "escrevendo_sub": "Tarda menos de un minuto. Puedes quedarte en esta página.",
+    "letra_titulo": "La letra nueva",
+    "letra_titulo_igual": "Tu letra",
+    "letra_explica": "Léela con calma. Si quieres cambiar algo más, pídelo abajo.",
+    "letra_igual": "La letra sigue igual: la canción nueva sale con la voz que elegiste.",
+    "pedir_outro": "¿Quieres cambiar algo más en la letra?",
+    "pedido_exemplo": "Ej.: cambiar “cuñada” por “cuñado” en el coro",
+    "contador": "Cambios de la letra: te quedan {n} de {total}.",
+    "enviar_ajuste": "Cambiar la letra",
+    "criar": "Crear la canción nueva",
+    "criar_aviso": "Esta es tu única vez: al crearla, se usa el cambio gratis y la letra ya no cambia. Después la escuchas y eliges si te quedas con la nueva o con la tuya.",
+    "confirmar_criar": "¿Crear la canción nueva ahora? Solo puedes rehacerla una vez y después la letra ya no cambia.",
+    "gerando": "Creando tu canción nueva",
+    "gerando_sub": "Tarda de 2 a 4 minutos. Puedes quedarte en esta página o regresar después con este mismo enlace.",
+    "ouvir_titulo": "Escucha y elige",
+    "ouvir_explica": "Esta es la canción nueva. La tuya sigue igual hasta que elijas.",
+    "nova": "Canción nueva",
+    "sua": "Tu canción de ahora",
+    "versao": "versión",
+    "usar": "Quedarme con la nueva",
+    "usar_explica": "La nueva toma el lugar de la tuya: el mismo enlace, el mismo código QR y el mismo regalo.",
+    "video_refeito": "El videoclip se vuelve a hacer solo, con las mismas fotos.",
+    "manter": "Quedarme con la mía",
+    "confirmar_usar": "¿Cambiar tu canción por la nueva? Después no se puede regresar a la anterior.",
+    "confirmar_manter": "¿Quedarte con tu canción y descartar la nueva? El cambio gratis ya se usó.",
+    "desistir": "Ya no quiero cambiarla",
+    "confirmar_desistir": "¿Seguro? Tu canción no cambia y puedes hacer el cambio después.",
+    "erro_letra": "No se pudo escribir la letra nueva. Cancela y empieza de nuevo: tu canción no cambia.",
+    "erro_gerar": "No se pudo crear la canción nueva en este momento.",
+    "tentar_de_novo": "Intentar de nuevo ({n} de {total})",
+    "equipe": "Nuestro equipo ya está cuidando de tu canción. Te llegará un correo cuando esté lista.",
+    "usado": "Ya usaste el cambio gratis de esta canción.",
+    "prazo": "El cambio gratis valía hasta el {data}, y ese plazo ya pasó.",
+    "outra_explica": "¿Quieres una canción diferente? Haz otra desde el principio.",
+    "fazer_outra": "Hacer otra canción",
+    "nao_deu": "No funcionó. Intenta de nuevo.",
+    "sem_internet": "Sin conexión. Revisa tu internet e intenta de nuevo.",
+    "ajuste_falhou": "No se pudo cambiar la letra en este momento: sigue como estaba y el cambio no se descontó. Intenta de nuevo."
   }
 }

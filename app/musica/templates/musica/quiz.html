@@ -1,6 +1,9 @@
 {% extends "musica/musica_base.html" %}
-{% block titulo %}{{ t('quiz.titulo_pagina') }} · {{ marca }}{% endblock %}
-{% block estilo %}
+{# ajuste_quiz (rotas.pagina_ajuste): o MESMO quiz para quem já comprou ajustar a música (docs/MUSICA.md "A cliente
+   ajusta a música"), preenchido e fora do funil — sem rascunho no navegador, sem Analytics, sem e-mail/WhatsApp, e no
+   fim um resumo do que mudou em vez de criar a música. Sem ajuste_quiz, o quiz de venda de sempre. #}
+{% block titulo %}{{ t('ajustar.quiz.titulo_pagina') if ajuste_quiz else t('quiz.titulo_pagina') }} · {{ marca }}{% endblock %}
+{% block estilo %}{% if ajuste_quiz %}<meta name="robots" content="noindex">{% endif %}
 <style>
 .funil{max-width:680px;margin:0 auto;padding:0 20px 64px}
 .funil-topo{display:flex;align-items:center;justify-content:space-between;height:68px}
@@ -40,6 +43,13 @@ label + .campo{margin-top:8px}
 .pessoa{background:var(--cartao);border:1.5px solid var(--linha);border-radius:var(--raio);padding:4px 18px 18px;margin-top:16px;position:relative}
 .pessoa .remover{position:absolute;top:10px;right:10px;background:none;border:0;color:var(--suave);font-size:1.3rem;cursor:pointer;padding:6px}
 .pessoa-titulo{font-weight:700;color:var(--suave);font-size:.95rem;margin:14px 0 0}
+.resumo-lista{list-style:none;padding:0;margin:18px 0;display:grid;gap:10px}
+.resumo-lista li{background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio-campo);padding:12px 14px}
+.resumo-lista b{display:block}
+.resumo-lista span{color:var(--suave)}
+.resumo-lista .depois{color:var(--texto);font-weight:600}
+.unica-vez{display:flex;gap:10px;align-items:flex-start;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio-campo);padding:14px 16px;margin:18px 0}
+.unica-vez i{color:var(--cor);font-size:1.3rem;margin-top:2px}
 .link-simples{background:none;border:0;color:var(--cor-forte);font:600 1rem var(--corpo);text-decoration:underline;cursor:pointer;padding:12px 0 0;display:inline-block}
 .adicionar{width:100%;margin-top:14px;border:1.5px dashed var(--linha);background:transparent;color:var(--texto);border-radius:16px;padding:16px;font:600 1.05rem var(--corpo);cursor:pointer}
 .adicionar:hover{border-color:var(--cor)}
@@ -80,19 +90,21 @@ label + .campo{margin-top:8px}
 {% block pagina %}
 <div class="funil">
   <header class="funil-topo">
-    <a class="marca" href="{{ rota('inicio') }}"><i class="ti ti-music" aria-hidden="true"></i>{{ marca }}</a>
-    <a class="sair" href="{{ rota('inicio') }}">{{ t('quiz.sair') }}</a>
+    {% set saida = ajuste_quiz.url_voltar if ajuste_quiz else rota('inicio') %}
+    <a class="marca" href="{{ saida }}"><i class="ti ti-music" aria-hidden="true"></i>{{ marca }}</a>
+    <a class="sair" href="{{ saida }}">{{ t('quiz.sair') }}</a>
   </header>
   <div id="quiz">
     <div class="status"><button class="voltar" id="voltar" type="button"><i class="ti ti-arrow-left" aria-hidden="true"></i>{{ t('quiz.voltar') }}</button><span id="contador"></span></div>
     <div class="progresso"><div id="barra"></div></div>
     <div id="passo" class="passo"></div>
     <div class="erro" id="erro" role="alert"></div>
-    {% if turnstile_site_key %}
+    {% if turnstile_site_key and not ajuste_quiz %}
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
     <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-callback="turnstileOk" style="margin-top:16px"></div>
     {% endif %}
   </div>
+  {% if ajuste_quiz %}<div id="resumo" style="display:none"></div>{% endif %}
   <div id="enviando" class="enviando" style="display:none">
     <div class="equalizador" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <h2 id="tituloEnviando">{{ t('quiz.escrevendo') }}</h2>
@@ -111,6 +123,10 @@ const URL_CRIAR = "{{ rota('api_criar') }}", URL_DITADO = "{{ rota('api_ditado')
 // As frases do idioma (conteudo/<idioma>/textos.json, quiz.js) e o país do celular (idiomas.py)
 const T = {{ textos.quiz.js|tojson }}, TEL = {{ idioma_cfg.telefone|tojson }}, URL_PRIVACIDADE = "{{ rota('privacidade') }}";
 const GUARDAR = T.chave_rascunho, GUARDAR_HORAS = 6;   // pouco tempo: o celular pode ser de outra pessoa da família
+// Modo ajuste (quem já comprou refaz a música): fora do funil — nenhuma etapa conta na Analytics e nada é guardado no
+// navegador (a chave do rascunho é a mesma do quiz de venda: misturaria os dois).
+const AJUSTE = {{ (ajuste_quiz or none)|tojson }};
+if (AJUSTE) { Object.assign(T, AJUSTE.textos); window.etapaFunil = function () {}; }
 
 let respostas = {}, pessoas = [{nome: "", apelido: "", pronuncia: ""}], lembrancas = "";
 let contato = {de: "", email: "", whatsapp: ""}, atual = PERGUNTAS[0].chave, tokenRobo = "";
@@ -156,6 +172,14 @@ const textoDe = (p, campo) => personalizar((ehEu() && p[campo + "_eu"]) || (ehGr
 const ocasioesPermitidas = () => REGRAS.ocasioes_por_relacao[respostas.para_quem] || REGRAS.ocasioes_por_relacao[REGRAS.outra_pessoa];
 const tonsPermitidos = () => ((REGRAS.tons_por_relacao[respostas.para_quem] || REGRAS.tons_por_relacao[REGRAS.outra_pessoa])[respostas.ocasiao]) || [];
 const vozesPermitidas = () => REGRAS.vozes_por_estilo[respostas.estilo] || REGRAS.vozes_padrao;
+// Ajuste: a escolha que ela já tinha vale como está enquanto o que ela depende (relação, ocasião, estilo) não mudar —
+// mesmo que hoje o quiz não a ofereça mais (o servidor só confere o que ela mexeu). Sem isso, a escolha sumiria e
+// contaria como mudança (letra nova do zero sem ela pedir).
+function escolhaOriginal(chave){
+  if (!AJUSTE || !respostas[chave] || respostas[chave] !== AJUSTE.respostas[chave]) return false;
+  if (chave === "voz") return respostas.estilo === AJUSTE.respostas.estilo;
+  return respostas.para_quem === AJUSTE.respostas.para_quem && (chave !== "clima" || respostas.ocasiao === AJUSTE.respostas.ocasiao);
+}
 function permitidas(chave){
   if (chave === "ocasiao") return ocasioesPermitidas();
   if (chave === "clima") return tonsPermitidos();
@@ -167,7 +191,7 @@ function limparIncoerentes(){
   if (ocasiaoDaUrlVale()) respostas.ocasiao = ocasiaoUrl;
   for (const chave of ["ocasiao", "clima", "voz"]) {
     const ok = permitidas(chave);
-    if (respostas[chave] && !ok.includes(respostas[chave])) delete respostas[chave];
+    if (respostas[chave] && !ok.includes(respostas[chave]) && !escolhaOriginal(chave)) delete respostas[chave];
   }
   if (!ehGrupo() && pessoas.length > 1) pessoas = pessoas.slice(0, 1);
   while (ehGrupo() && pessoas.length < 2) pessoas.push({nome: "", apelido: "", pronuncia: ""});   // grupo já abre com 2
@@ -175,15 +199,17 @@ function limparIncoerentes(){
 
 // Vindo de um cartão de ocasião da página inicial (?ocasiao=...), a ocasião já vem respondida e a tela é pulada
 // — se combinar com a relação escolhida; senão a tela aparece.
-const ocasiaoUrl = new URLSearchParams(location.search).get("ocasiao");
+const ocasiaoUrl = AJUSTE ? null : new URLSearchParams(location.search).get("ocasiao");
 const ocasiaoDaUrlVale = () => ocasiaoUrl && ocasioesPermitidas().includes(ocasiaoUrl);
 function visiveis(){ return PERGUNTAS.filter(p => !(p.chave === "ocasiao" && ocasiaoDaUrlVale())); }
 
 // ------------------------------------------------ progresso no navegador ---
 function guardar(){
+  if (AJUSTE) return;
   try { localStorage.setItem(GUARDAR, JSON.stringify({t: Date.now(), atual, respostas, pessoas, lembrancas, contato: {de: contato.de}})); } catch (e) {}
 }
 function recuperar(){
+  if (AJUSTE) return;
   try {
     const g = JSON.parse(localStorage.getItem(GUARDAR) || "null");
     if (!g || Date.now() - g.t > GUARDAR_HORAS * 3600e3 || !pergunta(g.atual)) return;
@@ -193,7 +219,7 @@ function recuperar(){
     if (REGRAS.estilos_antigos[respostas.estilo]) respostas.estilo = REGRAS.estilos_antigos[respostas.estilo];   // saiu do quiz
   } catch (e) {}
 }
-function esquecer(){ try { localStorage.removeItem(GUARDAR); } catch (e) {} }
+function esquecer(){ if (AJUSTE) return; try { localStorage.removeItem(GUARDAR); } catch (e) {} }
 
 function mostrarErro(msg){ const e = el("erro"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
 
@@ -207,7 +233,7 @@ function htmlOpcoes(p){
   const ok = permitidas(p.chave);
   let html = `<div class="opcoes">` + p.opcoes.map(o => {
     const [valor, texto] = Array.isArray(o) ? o : [o, o];
-    if (ok && !ok.includes(valor)) return "";
+    if (ok && !ok.includes(valor) && !(escolhaOriginal(p.chave) && respostas[p.chave] === valor)) return "";
     const marcada = respostas[p.chave] === valor ? "marcada" : "";
     const amostra = p.chave === "estilo" && AMOSTRAS[valor];
     if (amostra) return `<div class="opcao com-som ${marcada}" role="button" tabindex="0" data-valor="${esc(valor)}"><span>${esc(texto)}</span><button type="button" class="ouvir" data-som="${esc(amostra)}" aria-label="${esc(T.ouvir)} ${esc(texto)}"><i class="ti ti-player-play" aria-hidden="true"></i></button></div>`;
@@ -380,7 +406,7 @@ function htmlContato(){
   return (ehEu() ? "" : `<label for="de">${T.seu_nome}</label>
       <input class="campo" id="de" maxlength="80" autocomplete="given-name" placeholder="${esc(T.de_exemplo)}" value="${esc(contato.de)}">
       <p class="ajuda" style="font-size:.95rem;margin-top:6px">${esc(nomeQuemRecebe() ? personalizar(T.dedicatoria) : T.dedicatoria_sem_nome)}</p>`)
-    + `<label for="email">${T.email}</label>
+    + (AJUSTE ? `<div class="acoes"><button class="botao" id="avancar" type="button">${T.criar_letra}</button></div>` : `<label for="email">${T.email}</label>
       <input class="campo" id="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" enterkeyhint="next" placeholder="${esc(T.email_exemplo)}" value="${esc(contato.email)}">
       <p class="sugestao-email" id="sugestaoEmail" hidden></p>
       <label for="whatsapp">${T.whatsapp} <span class="suave" style="font-weight:500">${T.se_quiser}</span></label>
@@ -388,7 +414,7 @@ function htmlContato(){
       <p class="ajuda" style="font-size:.95rem;margin-top:6px">${T.whatsapp_ajuda}</p>
       ${T.aviso_sms ? `<p class="ajuda" style="font-size:.95rem;margin-top:4px"><i class="ti ti-message" aria-hidden="true"></i> ${T.aviso_sms}</p>` : ""}
       <p class="privacidade"><i class="ti ti-lock" aria-hidden="true"></i><span>${T.privacidade.replace("{link}", URL_PRIVACIDADE)}</span></p>
-      <div class="acoes"><button class="botao" id="avancar" type="button">${T.criar_letra}</button></div>`;
+      <div class="acoes"><button class="botao" id="avancar" type="button">${T.criar_letra}</button></div>`);
 }
 
 function desenhar(){
@@ -503,7 +529,9 @@ function avancarDe(p){
     // "Continuar" no meio da gravação: para e escreve o que ela falou; ela confere e toca de novo.
     if (gravador) { pararGravacao(false); return; }
     if (transcrevendo || pedindoMic) { micAviso(T.mic_escrevendo); return; }
-    if (lembrancas.trim().length < REGRAS.min_letras_lembrancas) {
+    // Ajuste: as lembranças que ela já tinha passam como estão (compra de quando o mínimo era outro).
+    const comoEstava = AJUSTE && lembrancas.trim() === AJUSTE.lembrancas.trim();
+    if (lembrancas.trim().length < REGRAS.min_letras_lembrancas && !comoEstava) {
       etapaFunil(4, "lembrancas_curta");   // funil: tentou seguir com pouco texto
       return mostrarErro(personalizar(T.erro_lembrancas));
     }
@@ -535,13 +563,14 @@ function celularOk(texto){
 }
 
 async function enviar(){
-  contato = {de: ehEu() ? "" : (el("de").value || "").trim(), email: el("email").value.trim(), whatsapp: el("whatsapp").value.trim()};
+  contato = {de: ehEu() ? "" : (el("de").value || "").trim(), email: AJUSTE ? "" : el("email").value.trim(), whatsapp: AJUSTE ? "" : el("whatsapp").value.trim()};
   if (!ehEu() && !contato.de) return mostrarErro(T.erro_de);
   // "de Rose para Rose": pôs o nome de quem recebe no "Seu nome". Avisa uma vez; tocando de novo, segue
   // (às vezes os nomes são iguais mesmo). O "de" entra na letra, então tem de estar certo antes de escrever.
   if (!ehEu() && avisadoDe !== contato.de && MesmoNome(contato.de, ...pessoas.flatMap(p => [p.nome, p.apelido]))) {
     avisadoDe = contato.de; el("de").focus(); return mostrarErro(T.aviso_mesmo_nome);
   }
+  if (AJUSTE) return verResumo();
   // Mesma regra do checkout (static/js/email-validacao.js); o servidor repete e ainda confere o domínio.
   const checagem = window.EmailValidacao ? EmailValidacao.validar(contato.email)   // reserva: o arquivo não carregou
     : {ok: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contato.email), motivo: "formato"};
@@ -565,13 +594,64 @@ async function enviar(){
   }
 }
 
+// ---------------------------------------------------- resumo (modo ajuste) ---
+// O servidor diz o que mudou (a mesma regra de quando ela confirmar); nada é gravado até "Ver a letra nova".
+const corpoAjuste = () => ({...respostas, de: contato.de, pessoas, lembrancas: lembrancas.trim()});
+async function postarAjuste(url, dados){
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(dados)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || T.erro_generico);
+  return d;
+}
+async function verResumo(){
+  const botao = el("avancar"); botao.disabled = true;
+  let d;
+  try { d = await postarAjuste(AJUSTE.url_resumo, {respostas: corpoAjuste()}); }
+  catch (e) { botao.disabled = false; return mostrarErro(e.message || T.sem_conexao); }
+  botao.disabled = false;
+  const R = AJUSTE.resumo, nada = !d.mudou.length;
+  const itens = d.mudou.map(m => `<li><b>${esc(m.campo)}</b>${m.so_mudou ? `<span>${esc(R.mudou_texto)}</span>`
+    : `<span>${esc(m.antes)}</span> → <span class="depois">${esc(m.depois)}</span>`}</li>`).join("");
+  el("resumo").innerHTML = `<h2 style="margin-top:22px">${esc(R.titulo)}</h2>`
+    + (nada ? `<p class="ajuda">${esc(R.nada)}</p>` : `<ul class="resumo-lista">${itens}</ul>`)
+    + `<label for="pedidoLetra" style="font-weight:700;display:block;margin:18px 0 6px">${esc(nada ? R.pedido_so : R.pedido)} <span class="suave" style="font-weight:500">${nada ? "" : esc(R.opcional)}</span></label>
+      <textarea class="campo" id="pedidoLetra" maxlength="800" style="min-height:110px" placeholder="${esc(R.pedido_exemplo)}"></textarea>
+      <div class="unica-vez"><i class="ti ti-alert-circle" aria-hidden="true"></i><span>${AJUSTE.unica_vez}</span></div>`
+    + (AJUSTE.presente_enviado ? `<p class="ajuda">${esc(R.presente_enviado)}</p>` : "")
+    + `<div class="erro" id="erroResumo" role="alert"></div>
+      <div class="acoes" style="display:grid;gap:10px">
+        <button class="botao" id="confirmarAjuste" type="button">${esc(d.letra === "igual" ? R.seguir : R.ver_letra)}</button>
+        <button class="botao secundario" id="voltarMudar" type="button">${esc(R.voltar_mudar)}</button>
+        <a class="link-simples" style="text-align:center" href="${esc(AJUSTE.url_voltar)}">${esc(R.sair_sem_mudar)}</a></div>`;
+  el("quiz").style.display = "none"; el("resumo").style.display = "block"; window.scrollTo({top: 0});
+  const confirmar = el("confirmarAjuste"), pedido = el("pedidoLetra");
+  const atualizarBotao = () => {
+    confirmar.disabled = nada && !pedido.value.trim();   // nada mudou e nada pedido: não há o que refazer
+    if (pedido.value.trim()) confirmar.textContent = R.ver_letra;
+  };
+  pedido.addEventListener("input", atualizarBotao); atualizarBotao();
+  el("voltarMudar").onclick = () => { el("resumo").style.display = "none"; el("quiz").style.display = "block"; window.scrollTo({top: 0}); };
+  confirmar.onclick = async () => {
+    confirmar.disabled = true; el("erroResumo").style.display = "none";
+    try { await postarAjuste(AJUSTE.url_enviar, {respostas: corpoAjuste(), pedido: pedido.value}); location.href = AJUSTE.url_pagina; }
+    catch (e) { const x = el("erroResumo"); x.textContent = e.message || T.sem_conexao; x.style.display = "block"; confirmar.disabled = false; }
+  };
+}
+
 recuperar();
+if (AJUSTE) {   // o que ela escolheu na compra; a tela de "seu nome" é a última, antes do resumo
+  respostas = {...AJUSTE.respostas}; pessoas = AJUSTE.pessoas; lembrancas = AJUSTE.lembrancas; contato.de = AJUSTE.de;
+  Object.assign(pergunta("contato"), {titulo: T.contato_titulo, titulo_eu: T.contato_titulo_eu, ajuda: T.contato_ajuda,
+                                      ajuda_eu: T.contato_ajuda_eu});
+  if (REGRAS.estilos_antigos[respostas.estilo]) respostas.estilo = REGRAS.estilos_antigos[respostas.estilo];
+  AJUSTE.respostas = {...respostas};   // a referência de escolhaOriginal (já com o estilo de hoje)
+}
 // Vindo dos botões "Pra quem é a música?" do topo da página inicial (?para_quem=...): a 1ª pergunta já vem
 // respondida e o quiz abre na 2ª ("Voltar" ainda deixa trocar). Rascunho de outra relação é descartado.
 // O parâmetro sai do endereço logo depois de usado: recarregar a página (o celular faz isso sozinho) não pode
 // trocar o que ela escolheu depois nem apagar o que já preencheu, e a 1ª tela só conta uma vez no funil.
 const enderecoQuiz = new URL(location.href), quemUrl = enderecoQuiz.searchParams.get("para_quem");
-if (quemUrl && pergunta("para_quem").opcoes.includes(quemUrl)) {
+if (!AJUSTE && quemUrl && pergunta("para_quem").opcoes.includes(quemUrl)) {
   enderecoQuiz.searchParams.delete("para_quem");
   try { history.replaceState(history.state, "", enderecoQuiz.pathname + enderecoQuiz.search + enderecoQuiz.hash); } catch (e) {}
   if (respostas.para_quem !== quemUrl) {

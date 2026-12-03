@@ -3,6 +3,7 @@
 Antes de pagar:  criar_musica → escrever_letra → (pedir_ajuste)* → gerar → consultar/tratar_resultado → prévia
 No checkout:     musica_para_checkout + vincular_ao_pedido (uma música por pedido; preço só do plano/bumps)
 Depois de pagar: liberar_do_pedido (tasks.enviar_email_entrega) → compra (QR, presente por e-mail, videoclipe)
+                 → ajuste_da_compra/cliente_* (ela refaz a música uma vez, grátis)
 Rotinas:         manutencao (destravar, reconciliar), enviar_presentes, enviar_lembretes, limpar_antigas
 """
 import logging
@@ -107,8 +108,9 @@ def criar_musica(s, produto_id, respostas, email, whatsapp, ip, pedido_origem_id
     return musica
 
 
-def escrever_letra(s, musica_id, ajuste=None):
-    """Tarefa (fila urgente: a cliente está esperando na tela)."""
+def escrever_letra(s, musica_id, ajuste=None, devolver=False):
+    """Tarefa (fila urgente: a cliente está esperando na tela). `devolver`: o ajuste contou no limite da cliente
+    (cliente_pedir_ajuste); se a IA falhar, ele volta para ela."""
     musica = s.repositorio.por_id(musica_id)
     if not musica or musica['status'] != m_.ESCREVENDO:
         return
@@ -120,7 +122,9 @@ def escrever_letra(s, musica_id, ajuste=None):
         logger.error(f"[MUSICA] Letra da música #{musica_id} falhou: {erro}")
         if anterior:
             # Ajuste que falhou: a letra anterior continua valendo (não manda a cliente refazer o quiz).
-            s.repositorio.atualizar(musica_id, status=m_.LETRA_PRONTA, erro=str(erro))
+            devolve = {'ajustes_letra': musica['ajustes_letra'] - 1} \
+                if devolver and musica['ajustes_letra'] > 0 else {}   # não gasta o pedido dela
+            s.repositorio.atualizar(musica_id, status=m_.LETRA_PRONTA, erro=str(erro), **devolve)
             s.notificador.equipe(f'Ajuste da letra da música #{musica_id} falhou: {erro}')
             return
         s.repositorio.atualizar(musica_id, status=m_.ERRO_LETRA, erro=str(erro))
@@ -974,16 +978,19 @@ def respostas_editadas(base: dict, formulario, idioma=None) -> dict:
     return respostas
 
 
-def criar_rascunho(s, musica_id, formulario, letra_nova=False):
+def criar_rascunho(s, musica_id, formulario, letra_nova=False, cliente=False, pedido=None, respostas=None):
     """"Refazer a música": rascunho com as escolhas (editadas) e, de partida, a LETRA ATUAL dela — para ajustar só o
-    que ela pediu. `letra_nova`: escreve outra do zero com as escolhas (quando mudou relação, lembranças, tom...)."""
+    que ela pediu. `letra_nova`: escreve outra do zero com as escolhas (quando mudou relação, lembranças, tom...), com
+    o `pedido` junto, se houver. `cliente`: foi ela quem começou (a página de ajuste dela; o admin vê um selo).
+    `respostas`: já conferidas (o ajuste da cliente vem do quiz, não do formulário do admin)."""
     original = _original_paga(s, musica_id)
     if s.repositorio.rascunho_ativo(original['id']):
         raise Recusa('Já existe um rascunho para esta música: use ou descarte antes de começar outro.')
-    respostas = respostas_editadas(original['respostas'], formulario, _idioma(original))
+    if respostas is None:
+        respostas = respostas_editadas(original['respostas'], formulario, _idioma(original))
     rascunho = s.repositorio.criar(original['produto_id'], respostas, None, None, None, None, original['dominio'],
                                    _idioma(original))
-    campos = {'rascunho_de': original['id']}
+    campos = {'rascunho_de': original['id'], 'rascunho_cliente': 1 if cliente else 0}
     if not letra_nova:
         campos.update(status=m_.LETRA_PRONTA, titulo=original['titulo'], letra_exibicao=original['letra_exibicao'],
                       letra_suno=original['letra_suno'], modelo_letra=original['modelo_letra'])
@@ -992,8 +999,9 @@ def criar_rascunho(s, musica_id, formulario, letra_nova=False):
         s.repositorio.apagar(rascunho['id'])   # quem vê outro desiste (no pior caso os dois: é só clicar de novo)
         raise Recusa('Outro rascunho foi criado ao mesmo tempo para esta música. Recarregue a página.')
     if letra_nova:
-        s.agenda.escrever_letra(rascunho['id'])
-    logger.info(f"[MUSICA] Rascunho #{rascunho['id']} criado para refazer a música #{original['id']}")
+        s.agenda.escrever_letra(rascunho['id'], pedido or None)
+    logger.info(f"[MUSICA] Rascunho #{rascunho['id']} criado para refazer a música #{original['id']}"
+                f"{' (pela cliente)' if cliente else ''}")
     return s.repositorio.por_id(rascunho['id'])
 
 
@@ -1008,10 +1016,16 @@ def editar_escolhas_rascunho(s, rascunho_id, formulario, letra_nova=False):
         _escrever_rascunho(s, rascunho)
 
 
-def _escrever_rascunho(s, rascunho, instrucao=None):
+def _escrever_rascunho(s, rascunho, instrucao=None, contar=False):
+    """`contar`: o ajuste é um dos LIMITE_AJUSTES_CLIENTE dela — conta ANTES de agendar (a tarefa pode falhar e
+    devolver antes de esta requisição terminar)."""
     if not s.repositorio.trocar_status(rascunho['id'], rascunho['status'], m_.ESCREVENDO):   # clique duplo
         raise Recusa('A letra já está sendo escrita.')
-    s.agenda.escrever_letra(rascunho['id'], instrucao)
+    if contar:
+        s.repositorio.atualizar(rascunho['id'], ajustes_letra=rascunho['ajustes_letra'] + 1)
+        s.agenda.escrever_letra(rascunho['id'], instrucao, devolver=True)
+    else:
+        s.agenda.escrever_letra(rascunho['id'], instrucao)
 
 
 def ajustar_rascunho(s, rascunho_id, instrucao):
@@ -1052,6 +1066,8 @@ def gerar_rascunho(s, rascunho_id):
         s.repositorio.atualizar(rascunho['id'], status=rascunho['status'], job_id=rascunho['job_id'],
                                 geracoes=rascunho['geracoes'])
         raise Recusa(f'O gerador recusou agora: {erro}. Tente de novo em alguns minutos.', 503)
+    if rascunho.get('rascunho_cliente'):   # o ajuste grátis dela é usado quando a música nova vai ao gerador
+        s.repositorio.marcar_ajuste_cliente(rascunho['rascunho_de'])   # (por ela ou pelo admin no rascunho dela)
 
 
 def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
@@ -1119,3 +1135,240 @@ def descartar_rascunho(s, rascunho_id) -> int:
     s.arquivos.apagar(rascunho['token'])
     s.repositorio.apagar(rascunho['id'])
     return rascunho['rascunho_de']
+
+
+# ============================================================ a cliente ajusta a música já paga
+# docs/MUSICA.md "A cliente ajusta a música". O mesmo rascunho do admin (rascunho_cliente=1), pela página
+# /compra/<guid>/ajustar: uma vez grátis por compra, até DIAS_AJUSTE_CLIENTE dias depois da liberação. O ajuste é
+# usado quando ela manda criar a música nova (é o que custa crédito); até lá ela pode desistir e começar de novo. No
+# fim ela escolhe entre a nova ("usar": entra na música dela, mesmo link/QR/presente) e a antiga ("manter").
+
+PODE, ANDAMENTO, EQUIPE, USADO, PRAZO = 'pode', 'andamento', 'equipe', 'usado', 'prazo'
+# O que pede letra nova (o resto ajusta a letra atual; só a voz não mexe na letra). O estilo também: um rap ou um
+# mariachi pedem outra métrica (decisão do Leo, 02/12/2026).
+_PEDEM_LETRA_NOVA = ('para_quem', 'ocasiao', 'ocasiao_outra', 'lembrancas', 'clima', 'estilo')
+NOVA, AJUSTE, IGUAL = 'nova', 'ajuste', 'igual'
+
+
+def ajuste_da_compra(s, guid) -> dict:
+    """O que a página de ajuste mostra: `situacao` = pode (começar) / andamento (o rascunho dela) / equipe (o admin
+    está refazendo) / usado / prazo; mais o pedido, a música, os recursos e o rascunho (no andamento)."""
+    pedido, musica, recursos = compra(s, guid)
+    situacao, rascunho = situacao_do_ajuste(s, musica)
+    return {'situacao': situacao, 'pedido': pedido, 'musica': musica, 'recursos': recursos,
+            'rascunho': rascunho if situacao == ANDAMENTO else None,
+            'ajustes_restantes': max(0, config.LIMITE_AJUSTES_CLIENTE - rascunho['ajustes_letra'])
+            if situacao == ANDAMENTO else config.LIMITE_AJUSTES_CLIENTE}
+
+
+def situacao_do_ajuste(s, musica) -> tuple[str, dict | None]:
+    """(situação, rascunho ativo) de uma música paga — também decide o link na área da compra."""
+    rascunho = s.repositorio.rascunho_ativo(musica['id'])
+    if rascunho and not rascunho.get('rascunho_cliente'):
+        return EQUIPE, rascunho
+    if rascunho:
+        return ANDAMENTO, rascunho
+    if musica.get('ajuste_cliente_em'):
+        return USADO, None
+    if _agora() - musica['liberada_em'] > timedelta(days=config.DIAS_AJUSTE_CLIENTE):
+        return PRAZO, None
+    return PODE, None
+
+
+def _ajuste_em_andamento(s, guid) -> dict:
+    ajuste = ajuste_da_compra(s, guid)
+    if ajuste['situacao'] != ANDAMENTO:
+        raise Recusa('Este ajuste já terminou. Volte para a sua música.', 409)
+    return ajuste
+
+
+def _pedido_de_ajuste(idioma, antes: dict, depois: dict, pedido: str) -> str:
+    """O que a IA recebe para ajustar a letra atual: as trocas de nome, apelido, pronúncia, frase e dedicatória que
+    ela fez no formulário (no idioma da letra) e o pedido escrito por ela."""
+    partes = []
+    for campo in ('nome', 'apelido', 'pronuncia', 'frase_obrigatoria', 'de'):
+        a, d = (antes.get(campo) or '').strip(), (depois.get(campo) or '').strip()
+        if a != d:
+            chave = f'letra.troca_{campo}' if d else f'letra.tira_{campo}'
+            partes.append(idiomas.texto(idioma, chave, antes=a, depois=d))
+    if pedido:
+        partes.append(pedido)
+    return ' '.join(p for p in partes if p and not p.startswith('letra.'))[:1500]
+
+
+def prazo_do_ajuste(musica) -> datetime:
+    """Até quando ela pode começar o ajuste grátis (horário de Brasília)."""
+    return musica['liberada_em'] + timedelta(days=config.DIAS_AJUSTE_CLIENTE)
+
+
+def _normal(valor) -> str:
+    return ' '.join(str(valor or '').split())
+
+
+def mudancas(antes: dict, depois: dict) -> list[str]:
+    """Os campos que mudaram (CAMPOS_EDITAVEIS, sem contar espaços e quebras de linha). A mesma regra para o resumo
+    que ela vê e para o que o servidor faz depois."""
+    return [c for c in CAMPOS_EDITAVEIS if _normal(antes.get(c)) != _normal(depois.get(c))]
+
+
+def caminho_da_letra(mudou, pedido='') -> str:
+    """nova (do zero) / ajuste (da letra atual) / igual (só a voz mudou)."""
+    if set(mudou) & set(_PEDEM_LETRA_NOVA):
+        return NOVA
+    return AJUSTE if (set(mudou) - {'voz'} or _normal(pedido)) else IGUAL
+
+
+def _pode_comecar(ajuste):
+    situacao = ajuste['situacao']
+    if situacao == EQUIPE:
+        raise Recusa('Nossa equipe já está cuidando da sua música. Você recebe um e-mail quando ficar pronta.', 409)
+    if situacao == ANDAMENTO:
+        raise Recusa('Você já começou um ajuste. Recarregue a página.', 409)
+    if situacao == USADO:
+        raise Recusa('Você já usou o ajuste grátis desta música.', 409)
+    if situacao == PRAZO:
+        raise Recusa(f'O ajuste grátis vale por {config.DIAS_AJUSTE_CLIENTE} dias depois da compra.', 409)
+
+
+def _respostas_do_quiz(original, montadas: dict) -> dict:
+    """As respostas novas a partir do quiz em modo ajuste (já montadas como no quiz normal: regras.montar_respostas).
+    Campo que não veio = ela apagou (ex.: tirou o apelido). Confere as combinações como o admin; as mensagens são as
+    dela."""
+    formulario = {c: montadas.get(c) or '' for c in CAMPOS_EDITAVEIS}
+    try:
+        respostas = respostas_editadas(original['respostas'], formulario, _idioma(original))
+    except Recusa:
+        if not all(_normal(formulario.get(c)) for c in ('nome', 'lembrancas', 'de')):
+            raise Recusa('Faltou preencher o nome, as lembranças ou o seu nome.')
+        raise Recusa('Essas escolhas não combinam entre si. Confira e tente de novo.')
+    antigas = original['respostas'].get('lembrancas') or ''
+    if len(antigas) > MAX_LETRAS_LEMBRANCAS and _normal(montadas.get('lembrancas')) == _normal(antigas[:MAX_LETRAS_LEMBRANCAS]):
+        respostas['lembrancas'] = antigas   # quiz antigo (3 caixas) passava do limite de hoje: a caixa cortou, não ela
+    if montadas.get('pessoas'):
+        respostas['pessoas'] = montadas['pessoas']   # grupo: a lista com o nome/apelido/pronúncia de cada uma
+    else:
+        respostas.pop('pessoas', None)
+    return respostas
+
+
+def cliente_resumo_ajuste(s, guid, montadas: dict) -> dict:
+    """A tela de resumo, antes de gastar qualquer coisa: o que mudou, antes e depois, e o caminho da letra. Nada é
+    gravado (se ela não mudou nada, nada acontece)."""
+    ajuste = ajuste_da_compra(s, guid)
+    _pode_comecar(ajuste)
+    original = ajuste['musica']
+    depois = _respostas_do_quiz(original, montadas)
+    mudou = mudancas(original['respostas'], depois)
+    return {'mudou': mudou, 'antes': original['respostas'], 'depois': depois, 'letra': caminho_da_letra(mudou),
+            'musica': original}
+
+
+def cliente_comecar_ajuste(s, guid, montadas: dict, pedido=''):
+    """Depois do resumo: cria o rascunho dela com as respostas novas. Letra nova, ajuste da letra atual (com as trocas
+    de nome/apelido/pronúncia/frase/"de" e o pedido escrito) ou a mesma letra (só a voz)."""
+    ajuste = ajuste_da_compra(s, guid)
+    _pode_comecar(ajuste)
+    original = ajuste['musica']
+    idioma = _idioma(original)
+    pedido = _normal(pedido)[:800]
+    respostas = _respostas_do_quiz(original, montadas)
+    mudou = mudancas(original['respostas'], respostas)
+    if not mudou and not pedido:
+        raise Recusa('Mude alguma escolha ou escreva o que você quer mudar na letra.')
+    caminho = caminho_da_letra(mudou, pedido)
+    comecados = original.get('ajustes_comecados_cliente') or 0
+    if comecados >= config.RECOMECOS_AJUSTE_CLIENTE:
+        raise Recusa('Você já começou o ajuste muitas vezes. Responda o e-mail da sua compra que a nossa equipe ajuda.', 409)
+    try:
+        rascunho = criar_rascunho(s, original['id'], {}, letra_nova=caminho == NOVA, cliente=True,
+                                  pedido=pedido if caminho == NOVA else None, respostas=respostas)
+    except Recusa:   # outro rascunho ao mesmo tempo (clique duplo, ou o admin começou agora)
+        raise Recusa('Você já começou um ajuste. Recarregue a página.', 409)
+    s.repositorio.atualizar(original['id'], ajustes_comecados_cliente=comecados + 1)
+    instrucao = _pedido_de_ajuste(idioma, original['respostas'], respostas, pedido) if caminho == AJUSTE else ''
+    if instrucao:   # vazio (ex.: só tirou a pronúncia) = a letra atual serve; sem isso a IA escreveria outra do zero
+        _escrever_rascunho(s, rascunho, instrucao)
+    return s.repositorio.por_id(rascunho['id'])
+
+
+def cliente_pedir_ajuste(s, guid, pedido):
+    """Passo 2: mais um ajuste na letra nova (até LIMITE_AJUSTES_CLIENTE), antes de criar a música."""
+    ajuste = _ajuste_em_andamento(s, guid)
+    rascunho = ajuste['rascunho']
+    pedido = ' '.join((pedido or '').split())[:800]
+    if not pedido:
+        raise Recusa('Escreva o que você quer mudar na letra.')
+    if rascunho['status'] == m_.ESCREVENDO:   # clique duplo
+        raise Recusa('A letra já está sendo reescrita.')
+    if rascunho['status'] == m_.ERRO_LETRA:
+        raise Recusa('Não deu para escrever a letra nova. Volte para a sua música e comece de novo.', 409)
+    if ajuste['musica'].get('ajuste_cliente_em') or rascunho['status'] != m_.LETRA_PRONTA:
+        raise Recusa('A letra não pode mais mudar: a música nova já foi criada.', 409)
+    if rascunho['ajustes_letra'] >= config.LIMITE_AJUSTES_CLIENTE:
+        raise Recusa('Você já usou todos os ajustes desta letra.')
+    _escrever_rascunho(s, rascunho, pedido, contar=True)   # trocar_status antes = só uma requisição conta
+
+
+def cliente_criar_musica(s, guid):
+    """Passo 3: cria a música nova — aqui o ajuste grátis é usado (quando o gerador aceita; recusado na hora, nada
+    muda e ela tenta de novo). Se o gerador falhar de vez (erro), ela tenta de novo até TENTATIVAS_AJUSTE_CLIENTE."""
+    ajuste = _ajuste_em_andamento(s, guid)
+    rascunho, original = ajuste['rascunho'], ajuste['musica']
+    if rascunho['status'] == m_.ERRO_LETRA:
+        raise Recusa('Não deu para escrever a letra nova. Volte para a sua música e comece de novo.', 409)
+    de_novo = rascunho['status'] == m_.ERRO
+    if de_novo and rascunho['outras_versoes'] >= config.TENTATIVAS_AJUSTE_CLIENTE:   # a equipe já foi avisada
+        raise Recusa('Não deu para criar a música nova. Nossa equipe já foi avisada e vai cuidar dela.', 503)
+    if not de_novo and (rascunho['status'] != m_.LETRA_PRONTA or not rascunho['letra_suno']):
+        raise Recusa('Esta música já está sendo criada.')
+    try:
+        gerar_rascunho(s, rascunho['id'])   # marca o ajuste como usado, se o gerador aceitou
+    except Recusa as recusa:
+        if recusa.status == 503:
+            s.notificador.equipe(f"Gerador recusou o ajuste da cliente na música #{original['id']}: {recusa.mensagem}")
+            raise Recusa('Nosso estúdio está ocupado agora. Tente de novo em alguns minutos.', 503)
+        raise Recusa('Esta música já está sendo criada.')
+    if de_novo:
+        s.repositorio.atualizar(rascunho['id'], outras_versoes=rascunho['outras_versoes'] + 1)
+        if rascunho['outras_versoes'] + 1 >= config.TENTATIVAS_AJUSTE_CLIENTE:   # última tentativa: avisa uma vez só
+            s.notificador.equipe(f"Ajuste da cliente na música #{original['id']}: última tentativa do gerador "
+                                 f"(rascunho #{rascunho['id']}). Se falhar de novo, refazer pelo admin.")
+    logger.info(f"[MUSICA] A cliente mandou criar a música nova do ajuste da música #{original['id']} "
+                f"(rascunho #{rascunho['id']})")
+
+
+def cliente_usar(s, guid) -> dict:
+    """Passo 4: "Usar a nova" — entra na música dela (mesmo link, QR code e presente; o vídeo é refeito)."""
+    ajuste = _ajuste_em_andamento(s, guid)
+    rascunho, original = ajuste['rascunho'], ajuste['musica']
+    if rascunho['status'] != m_.PREVIA_PRONTA or not rascunho['faixas']:
+        raise Recusa('Espere a música nova ficar pronta.', 409)
+    if original['video_status'] == 'fazendo':
+        raise Recusa('O seu videoclipe está sendo feito agora. Espere uns minutos e tente de novo.', 409)
+    try:
+        resultado = usar_rascunho(s, rascunho['id'], avisar=False)
+    except Recusa as recusa:
+        if recusa.status == 404:
+            raise Recusa('Este ajuste já terminou. Volte para a sua música.', 409)
+        s.notificador.equipe(f"Música #{original['id']}: a troca pela música nova da cliente falhou ({recusa.mensagem})")
+        raise Recusa('Não deu para trocar a música agora. Tente de novo em alguns minutos.', recusa.status)
+    logger.info(f"[MUSICA] A cliente trocou a música #{original['id']} pela nova (rascunho #{rascunho['id']})")
+    return resultado
+
+
+def cliente_manter(s, guid) -> bool:
+    """"Manter a minha" (depois de ouvir) ou "Desistir": apaga o rascunho. Se ela desistiu antes de criar a música
+    nova, o ajuste grátis volta para ela. Devolve se ele foi usado."""
+    ajuste = _ajuste_em_andamento(s, guid)
+    rascunho, original = ajuste['rascunho'], ajuste['musica']
+    try:
+        descartar_rascunho(s, rascunho['id'])
+    except Recusa as recusa:
+        if recusa.status == 404:
+            raise Recusa('Este ajuste já terminou. Volte para a sua música.', 409)
+        raise Recusa('Espere a música nova ficar pronta.', 409)
+    # O ajuste só é marcado quando o gerador aceita (gerar_rascunho): desistir antes de criar não gasta nada.
+    usado = bool(original.get('ajuste_cliente_em')) or bool(rascunho['faixas']) or rascunho['geracoes'] > 0
+    logger.info(f"[MUSICA] A cliente manteve a música #{original['id']} (rascunho #{rascunho['id']} descartado, "
+                f"ajuste usado: {usado})")
+    return usado

@@ -73,6 +73,41 @@ def montar_respostas(bruto: dict, chaves_validas: set, max_pessoas: int, quiz=No
     return respostas_atuais(respostas, quiz)
 
 
+def pessoas_para_o_quiz(respostas: dict, se_fala: str = ' se fala ') -> list[dict]:
+    """O contrário de montar_respostas, para o quiz vir preenchido (a cliente ajustando a música paga): a lista de
+    pessoas (nome, apelido, pronúncia de cada uma). Grupo: a lista guardada. Uma pessoa: a pronúncia gravada é
+    "<nome><se_fala><como se fala>"; se não segue esse formato (quiz antigo, admin editou à mão), vai o texto inteiro."""
+    if respostas.get('pessoas'):
+        return [{k: str(p.get(k) or '') for k in ('nome', 'apelido', 'pronuncia')} for p in respostas['pessoas']]
+    nome = str(respostas.get('nome') or '')
+    pronuncia = str(respostas.get('pronuncia') or '')
+    prefixo = f'{nome}{se_fala}'
+    if nome and pronuncia.startswith(prefixo) and ';' not in pronuncia:
+        pronuncia = pronuncia[len(prefixo):]
+    return [{'nome': nome, 'apelido': str(respostas.get('apelido') or ''), 'pronuncia': pronuncia}]
+
+
+_CAMPOS_DAS_PESSOAS = ('nome', 'apelido', 'pronuncia', 'pessoas')
+
+
+def manter_pessoas_sem_mudanca(montadas: dict, pessoas_do_quiz, original: dict, se_fala: str = ' se fala ') -> dict:
+    """Ajuste da música paga: se as pessoas que o quiz mandou são as mesmas que vieram preenchidas
+    (pessoas_para_o_quiz), valem nome/apelido/pronúncia/pessoas como estão gravados. Sem isso, uma pronúncia fora do
+    formato "<nome> se fala ..." (admin editou à mão) ou um grupo com apelido editado voltariam remontados e
+    contariam como mudança que ela não fez."""
+    def _limpas(lista):
+        return [{k: ' '.join(str((p or {}).get(k) or '').split()) for k in ('nome', 'apelido', 'pronuncia')}
+                for p in (lista if isinstance(lista, list) else []) if isinstance(p, dict)]
+    if _limpas(pessoas_do_quiz) != _limpas(pessoas_para_o_quiz(original, se_fala)):
+        return montadas
+    for campo in _CAMPOS_DAS_PESSOAS:
+        if original.get(campo):
+            montadas[campo] = original[campo]
+        else:
+            montadas.pop(campo, None)
+    return montadas
+
+
 def respostas_atuais(respostas: dict, quiz=None) -> dict:
     """Respostas com valores que saíram do quiz trocados pelos de hoje (ex.: estilo "arrocha" → "sertanejo"). Roda
     na criação (montar_respostas) e na leitura do banco (repositório): letra, música e admin veem o mesmo estilo."""

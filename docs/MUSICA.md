@@ -121,6 +121,55 @@ Quando a cliente pede mudança depois de pagar (letra, nome, pronúncia, voz…)
   "Avisar por e-mail" (marcada) manda "A música de … foi atualizada 🎶". A original ganha `refeita_em` (selo
   "refeita" na lista) e o log registra quem fez.
 - **Descartar** apaga o rascunho e os arquivos dele; a original fica como estava.
+- Rascunho com o selo **"Feito pela cliente"** é o da página de ajuste dela (abaixo): ela vê na página o que o admin
+  mudar nele. Enquanto ele existe, o admin não começa outro (use ou descarte esse).
+
+## A cliente ajusta a música (desde 02/12/2026)
+
+Em 45 dias de e-mails, 10 clientes pediram para mudar a música já paga (nome ou pronúncia errados, uma palavra, o
+final da letra, a voz). Agora ela faz isso sozinha, numa **página própria** — a área da compra continua leve, só com o
+link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
+
+- **Onde:** `/musica/compra/<guid>/ajustar` e `/mx/cancion/compra/<guid>/ajustar`, com "Sair"/"Voltar para a minha
+  música". No fim ela volta para a área da compra com um aviso (`?ajuste=usada` ou `mantida`).
+- **Regra:** **uma vez grátis por compra**, até **7 dias** depois da liberação (`MUSICA_DIAS_AJUSTE_CLIENTE`). Depois,
+  a página oferece "Fazer outra música" (o quiz).
+- **É o mesmo rascunho do admin** (`rascunho_cliente = 1`, migration 113): a música dela só muda quando ela escolhe.
+- **Brasil e México iguais:** a mesma página, as mesmas regras e os mesmos limites; muda só o idioma e as opções do quiz.
+- **Os passos (o mesmo funil da página principal):**
+  1. **O quiz em modo ajuste** (`quiz.html` com `ajuste_quiz`): as mesmas 9 telas, já preenchidas com o que ela
+     escolheu (`regras.pessoas_para_o_quiz` desfaz o nome/apelido/pronúncia que o quiz juntou). Sem mudar nada, cada
+     "Continuar" só passa de tela. Fica **fora do funil**:
+     - nada guardado no navegador (a chave do rascunho é a do quiz de venda);
+     - nenhuma etapa na Analytics, sem Turnstile, sem `?para_quem=`/`?ocasiao=`;
+     - a última tela pede só o "seu nome"; "Sair" volta para a música dela;
+     - lembranças que ela não mexeu passam mesmo abaixo do mínimo de hoje (compras antigas).
+  2. **Resumo** (`/api/compra/<guid>/ajuste/resumo`, não grava nada): o **servidor** diz o que mudou
+     (`casos_de_uso.mudancas`, a mesma regra da confirmação), com "antes → depois", o campo "Quer mudar algo na letra
+     também?" e o aviso de **única vez** com a data limite. Não mudou nada e não escreveu nada: o botão fica desligado
+     e ela volta sem gastar o ajuste. O caminho da letra (`caminho_da_letra`):
+     - relação, ocasião, lembranças, tom ou **estilo**: letra nova do zero, com o pedido escrito junto
+       (`letra.pedido` no `textos.json`);
+     - nome, apelido, pronúncia, frase, "de" ou só o pedido escrito: ajuste da letra atual (a IA recebe as trocas,
+       `letra.troca_*`, no idioma da letra);
+     - só a voz: a letra fica igual.
+  3. **A letra nova** (`ajustar.html`): até **3 ajustes**, com o contador "Ajustes da letra: 2 de 3 restantes"
+     (`MUSICA_LIMITE_AJUSTES_CLIENTE`).
+  4. **Criar a música nova** (aviso "Esta é a sua única vez"): aqui o ajuste é usado (`musicas.ajuste_cliente_em`), e
+     a letra não muda mais. Uma geração, ~R$ 0,60. Se o gerador falhar de vez: "Tentar de novo (n de 3)"; na última
+     tentativa a equipe recebe um aviso (uma vez só) e, se falhar de novo, refaz pelo admin.
+  5. Ouve a nova (inteira) e a dela, e escolhe:
+     - "Ficar com a nova" = `usar_rascunho(avisar=False)`: mesmo link, QR code e presente, e o vídeo é refeito sozinho;
+     - "Ficar com a minha" descarta a nova.
+- **Desistir** antes de criar a música nova não gasta o ajuste grátis (ele só conta quando o gerador aceita). Depois
+  de ir ao gerador, desistir ou "Ficar com a minha" não devolve: senão seria crédito sem fim.
+- **Recomeços:** cada começo pode custar uma letra da OpenAI, então ela começa no máximo
+  `RECOMECOS_AJUSTE_CLIENTE` = 5 vezes (`musicas.ajustes_comecados_cliente`); depois, "responda o e-mail da sua compra".
+- Ajuste da letra que falhou na OpenAI não gasta um dos 3 dela (o contador sobe antes de ir para a fila e volta na
+  falha); o ajuste que o admin faz no rascunho dela não mexe no contador.
+- **Conflitos:** se o admin já está refazendo, a página dela diz "Nossa equipe já está cuidando da sua música".
+  Se o presente já foi enviado, a página avisa que o link é o mesmo: quem recebeu passa a ouvir a nova.
+- Admin: a música mostra "a cliente usou o ajuste grátis em …".
 
 ## Testes na landing (`inicio.html`)
 

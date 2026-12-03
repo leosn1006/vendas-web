@@ -1,0 +1,162 @@
+{% extends "musica/musica_base.html" %}
+{# A cliente ajusta a música já paga (/musica/compra/<guid>/ajustar; docs/MUSICA.md "A cliente ajusta a música").
+   As escolhas são o quiz em modo ajuste (quiz.html); aqui: letra nova (até N ajustes) → criar a música → ouvir e
+   escolher. O servidor desenha o passo pelo status do rascunho; o JS só envia e recarrega (e pergunta o andamento). #}
+{% block titulo %}{{ t('ajustar.titulo_pagina') }} · {{ marca }}{% endblock %}
+{% block estilo %}
+<meta name="robots" content="noindex">
+<style>
+.voltar{display:inline-flex;align-items:center;gap:8px;color:var(--suave);text-decoration:none;font-weight:600;min-height:44px}
+.voltar:hover{color:var(--texto)}
+.pagina h1{font-size:clamp(1.9rem,5vw,2.6rem)}
+.grupo{margin:0 0 18px}
+.grupo label{display:block;font-weight:700;margin:0 0 6px}
+textarea.pedido{min-height:110px}
+details.mais{margin:6px 0 20px;border:1px solid var(--linha);border-radius:var(--raio);padding:14px 18px}
+details.mais summary{cursor:pointer;font-weight:700;min-height:32px}
+details.mais[open] summary{margin-bottom:14px}
+.aviso-suave{display:flex;gap:10px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio-campo);padding:14px 16px;color:var(--suave);margin:0 0 18px;font-size:.98rem}
+.aviso-suave i{color:var(--cor);font-size:1.3rem;margin-top:2px}
+.aviso-forte{display:flex;gap:10px;align-items:flex-start;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio-campo);padding:14px 16px;margin:22px 0 0}
+.aviso-forte i{color:var(--cor);font-size:1.3rem;margin-top:2px}
+.espera{text-align:center;padding:36px 0}
+.espera h2{font-size:1.6rem}
+.botoes{display:grid;gap:10px;margin-top:16px}
+.lista{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:12px 0 22px}
+.rotulo{font-weight:700;margin:22px 0 4px}
+.final{text-align:center;padding:24px 0}
+.final i.grande{font-size:3rem;color:var(--cor)}
+.link-simples{background:none;border:0;color:var(--suave);text-decoration:underline;font:inherit;cursor:pointer;padding:12px;width:100%}
+</style>
+{% endblock %}
+{% block pagina %}
+<div class="pagina">
+  <header class="topo">
+    <a class="voltar" href="{{ rota('pagina_compra', guid=guid) }}"><i class="ti ti-arrow-left" aria-hidden="true"></i> {{ t('ajustar.voltar') }}</a>
+  </header>
+  <div class="erro" id="erro" role="alert"></div>
+
+{% set status = rascunho.status if rascunho else None %}
+{% if ajuste.situacao in ('equipe', 'usado', 'prazo') %}
+  {# ------------------------------------------------ sem ajuste: a equipe está cuidando, já usou ou passou do prazo #}
+  <div class="final">
+    <i class="ti {{ 'ti-tools' if ajuste.situacao == 'equipe' else 'ti-music' }} grande" aria-hidden="true"></i>
+    <h1>{{ musica.titulo }}</h1>
+    <p>{{ t('ajustar.' ~ ajuste.situacao, data=prazo) }}</p>
+    {% if ajuste.situacao != 'equipe' %}<p class="suave">{{ t('ajustar.outra_explica') }}</p>{% endif %}
+  </div>
+  <div class="botoes">
+    {% if ajuste.situacao != 'equipe' %}<a class="botao" href="{{ rota('criar') }}"><i class="ti ti-sparkles" aria-hidden="true"></i> {{ t('ajustar.fazer_outra') }}</a>{% endif %}
+    <a class="botao secundario" href="{{ rota('pagina_compra', guid=guid) }}">{{ t('ajustar.voltar') }}</a>
+  </div>
+
+{% elif status in ('escrevendo', 'gerando', 'processando') %}
+  {# ------------------------------------------------ esperando a letra ou a música #}
+  <div class="espera" id="esperando" data-status="{{ status }}">
+    <div class="carregando"><i></i><i></i><i></i></div>
+    <h2>{{ t('ajustar.escrevendo' if status == 'escrevendo' else 'ajustar.gerando') }}</h2>
+    <p class="suave">{{ t('ajustar.escrevendo_sub' if status == 'escrevendo' else 'ajustar.gerando_sub') }}</p>
+  </div>
+
+{% elif status == 'erro_letra' %}
+  <div class="final"><i class="ti ti-mood-sad grande" aria-hidden="true"></i><p>{{ t('ajustar.erro_letra') }}</p></div>
+  <div class="botoes"><button class="botao" type="button" data-acao="manter">{{ t('ajustar.desistir') }}</button></div>
+
+{% elif status == 'erro' %}
+  <div class="final"><i class="ti ti-mood-sad grande" aria-hidden="true"></i><p>{{ t('ajustar.erro_gerar') }}</p></div>
+  <div class="botoes">
+    {% if rascunho.outras_versoes < tentativas %}<button class="botao" type="button" data-acao="criar">{{ t('ajustar.tentar_de_novo', n=tentativas - rascunho.outras_versoes, total=tentativas) }}</button>{% endif %}
+    <button class="botao secundario" type="button" data-acao="manter" data-confirmar="{{ t('ajustar.confirmar_desistir') }}">{{ t('ajustar.desistir') }}</button>
+  </div>
+
+{% elif status == 'previa_pronta' %}
+  {# ------------------------------------------------ passo 4: ouvir e escolher #}
+  <h1>{{ t('ajustar.ouvir_titulo') }}</h1>
+  <p class="suave">{{ t('ajustar.ouvir_explica') }}</p>
+  <p class="rotulo">{{ t('ajustar.nova') }}</p>
+  <div class="lista">
+    {% for faixa in rascunho.faixas %}
+    <div class="player" data-src="{{ rota('audio_ajuste', guid=guid, numero=faixa.numero) }}" data-titulo="{{ t('ajustar.nova') }} · {{ t('ajustar.versao') }} {{ faixa.numero }}"></div>
+    {% endfor %}
+  </div>
+  <details class="mais"><summary>{{ t('ajustar.letra_titulo') }}</summary><div class="letra">{{ letra_nova }}</div></details>
+  <p class="rotulo">{{ t('ajustar.sua') }}</p>
+  <div class="lista">
+    {% for faixa in musica.faixas %}
+    <div class="player" data-src="{{ rota('musica_completa', token=musica.token, numero=faixa.numero) }}" data-titulo="{{ t('ajustar.sua') }} · {{ t('ajustar.versao') }} {{ faixa.numero }}"></div>
+    {% endfor %}
+  </div>
+  <div class="aviso-suave"><i class="ti ti-info-circle" aria-hidden="true"></i><span>{{ t('ajustar.usar_explica') }}{% if tem_video %} {{ t('ajustar.video_refeito') }}{% endif %}</span></div>
+  <div class="botoes">
+    <button class="botao" type="button" data-acao="usar" data-confirmar="{{ t('ajustar.confirmar_usar') }}"><i class="ti ti-check" aria-hidden="true"></i> {{ t('ajustar.usar') }}</button>
+    <button class="botao secundario" type="button" data-acao="manter" data-confirmar="{{ t('ajustar.confirmar_manter') }}">{{ t('ajustar.manter') }}</button>
+  </div>
+
+{% else %}
+  {# ------------------------------------------------ passos 2 e 3: a letra nova, mais ajustes e criar #}
+  <h1>{{ t('ajustar.letra_titulo_igual' if letra_igual else 'ajustar.letra_titulo') }}</h1>
+  <p class="suave">{{ t('ajustar.letra_igual') if letra_igual else t('ajustar.letra_explica') }}</p>
+  {% if rascunho.erro and not musica.ajuste_cliente_em %}<div class="erro" style="display:block">{{ t('ajustar.ajuste_falhou') }}</div>{% endif %}
+  <div class="letra">{{ letra_nova }}</div>
+
+  {% if not musica.ajuste_cliente_em and ajuste.ajustes_restantes > 0 %}
+  <form id="form-letra" novalidate style="margin-top:22px">
+    <div class="grupo"><label for="l-pedido">{{ t('ajustar.pedir_outro') }}</label>
+      <textarea class="campo pedido" id="l-pedido" maxlength="800" placeholder="{{ t('ajustar.pedido_exemplo') }}"></textarea>
+      <small class="suave">{{ t('ajustar.contador', n=ajuste.ajustes_restantes, total=total_ajustes) }}</small></div>
+    <button class="botao secundario" type="submit">{{ t('ajustar.enviar_ajuste') }}</button>
+  </form>
+  {% endif %}
+
+  <div class="aviso-forte"><i class="ti ti-alert-circle" aria-hidden="true"></i><span>{{ t('ajustar.criar_aviso') }}</span></div>
+  <div class="botoes">
+    <button class="botao" type="button" data-acao="criar" data-confirmar="{{ t('ajustar.confirmar_criar') }}"><i class="ti ti-music" aria-hidden="true"></i> {{ t('ajustar.criar') }}</button>
+    <button class="link-simples" type="button" data-acao="manter" data-confirmar="{{ t('ajustar.confirmar_desistir') }}">{{ t('ajustar.desistir') }}</button>
+  </div>
+{% endif %}
+</div>
+{% endblock %}
+{% block script %}
+<script>
+(function () {
+  const T = {nao_deu: {{ t('ajustar.nao_deu')|tojson }}, sem_internet: {{ t('ajustar.sem_internet')|tojson }}};
+  const erro = document.getElementById("erro");
+  function mostrarErro(texto) { erro.textContent = texto; erro.style.display = "block"; erro.scrollIntoView({behavior: "smooth", block: "center"}); }
+
+  async function postar(url, corpo, botao) {
+    erro.style.display = "none";
+    if (botao) botao.disabled = true;
+    try {
+      const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo || {})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { mostrarErro(d.erro || T.nao_deu); if (botao) botao.disabled = false; return; }
+      if (d.voltar) location.href = d.voltar; else location.reload();
+    } catch (e) { mostrarErro(T.sem_internet); if (botao) botao.disabled = false; }
+  }
+
+  // Passo 2: mais um ajuste na letra nova.
+  const formLetra = document.getElementById("form-letra");
+  if (formLetra) formLetra.addEventListener("submit", e => {
+    e.preventDefault();
+    postar("{{ rota('api_acao_ajuste', guid=guid, acao='letra') }}", {pedido: document.getElementById("l-pedido").value},
+           formLetra.querySelector("button"));
+  });
+
+  // Criar, usar, manter/desistir (com a confirmação do botão).
+  const URL_ACAO = "{{ rota('api_acao_ajuste', guid=guid, acao='ACAO') }}";
+  document.querySelectorAll("[data-acao]").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.confirmar && !confirm(b.dataset.confirmar)) return;
+    postar(URL_ACAO.replace("ACAO", b.dataset.acao), {}, b);
+  }));
+
+  // Enquanto a letra é escrita ou a música é criada: pergunta o andamento e recarrega quando muda.
+  const esperando = document.getElementById("esperando");
+  if (esperando) setInterval(async () => {
+    try {
+      const d = await (await fetch("{{ rota('api_andamento_ajuste', guid=guid) }}")).json();
+      if (d.status !== esperando.dataset.status) location.reload();
+    } catch (e) {}
+  }, 5000);
+})();
+</script>
+{% endblock %}

@@ -2,7 +2,7 @@
 (o handler global transforma em 500 e avisa no WhatsApp). POST que grava exige Origin/Referer do próprio host.
 
 Páginas: /musica/ (landing, ?ocasiao=), /musica/criar (quiz), /musica/p/<token> (letra, espera e prévia),
-/musica/compra/<guid> (quem comprou), /musica/m/<token> (o presente: QR code e e-mail apontam para cá).
+/musica/compra/<guid> (quem comprou; /ajustar = ela refaz a música), /musica/m/<token> (o presente: QR code e e-mail apontam para cá).
 
 Idiomas (musica/idiomas.py): o mesmo blueprint é registrado uma vez por idioma (/musica = pt-BR, /mx/cancion =
 es-MX). g.idioma = o do endereço; nas páginas e na API de uma música, o DA MÚSICA. Links sempre por _rota() (o
@@ -277,6 +277,13 @@ def _regras_do_navegador(quiz):
             'vozes_padrao': quiz.VOZES_PADRAO}
 
 
+def _amostras():
+    """As amostras do "aperte o play" (pergunta de estilo) do idioma."""
+    sub = idiomas.cfg(_idioma())['pasta_amostras']
+    pasta = Path(bp.static_folder) / 'estilos' / sub
+    return {a.stem: url_for('musica.static', filename=f'estilos/{sub}{a.name}') for a in sorted(pasta.glob('*.mp3'))}
+
+
 @bp.get('/')
 def inicio():
     if not _produto():
@@ -297,11 +304,8 @@ def criar():
     if not _produto():
         return _nao_encontrada()
     pedido_id = _rascunho_do_funil()   # anúncio que leva direto ao quiz também registra a campanha
-    sub = idiomas.cfg(_idioma())['pasta_amostras']   # amostras do "aperte o play" de cada idioma
-    pasta = Path(bp.static_folder) / 'estilos' / sub
-    amostras = {a.stem: url_for('musica.static', filename=f'estilos/{sub}{a.name}') for a in sorted(pasta.glob('*.mp3'))}
     quiz = _quiz_atual()
-    resposta = make_response(render_template('musica/quiz.html', perguntas=quiz.PERGUNTAS, amostras=amostras,
+    resposta = make_response(render_template('musica/quiz.html', perguntas=quiz.PERGUNTAS, amostras=_amostras(),
                                              regras_quiz=_regras_do_navegador(quiz)))
     return _com_cookie_do_funil(resposta, pedido_id)
 
@@ -408,6 +412,8 @@ def pagina_compra(guid):
                            de_editavel=uc.pode_mudar_de(musica),
                            nomes_quem_recebe=regras.nomes_quem_recebe(musica['respostas']),
                            tem_video=VIDEOCLIPE in recursos, legenda_video=config.LEGENDA_VIDEO,
+                           ajuste=_link_do_ajuste(musica), prazo_ajuste=_prazo_ajuste(musica),
+                           ajuste_ok=request.args.get('ajuste') if request.args.get('ajuste') in ('usada', 'mantida') else None,
                            max_fotos=servicos().video.max_fotos, whatsapp_ativo=idiomas.whatsapp_ativo(_idioma()),
                            # o agendado é gravado no horário de Brasília; a tela mostra no fuso do idioma e, onde a
                            # pessoa agenda no horário dela (hora_com_fuso), o JS troca para o fuso do navegador
@@ -416,6 +422,13 @@ def pagina_compra(guid):
                                                               idiomas.cfg(_idioma())['fuso']),
                            presente_em_iso=_com_fuso_de_brasilia(musica['presente_em'])
                            if idiomas.textos(_idioma())['compra']['js'].get('hora_com_fuso') else None)
+
+
+def _link_do_ajuste(musica):
+    """O link da área da compra para a página de ajuste: "comecar" (cabe o ajuste grátis), "continuar" (o dela em
+    andamento) ou None (já usou, passou do prazo ou a equipe está cuidando: a área da compra fica sem o link)."""
+    situacao, _ = uc.situacao_do_ajuste(servicos(), musica)
+    return {uc.PODE: 'comecar', uc.ANDAMENTO: 'continuar'}.get(situacao)
 
 
 def _com_fuso_de_brasilia(quando):
@@ -823,6 +836,168 @@ def api_status_video(guid):
     except Recusa as r:
         return _recusa(r)
     return jsonify(status=musica['video_status'])
+
+
+# ================================================================ a cliente ajusta a música (docs/MUSICA.md)
+# Página própria, fora da área da compra (que fica leve: só o link). Uma vez grátis, até config.DIAS_AJUSTE_CLIENTE
+# dias depois da compra; a regra toda está em casos_de_uso ("a cliente ajusta a música já paga").
+
+def _ajuste(guid):
+    """(ajuste, None) ou (None, resposta de erro) para as páginas."""
+    try:
+        ajuste = uc.ajuste_da_compra(servicos(), guid)
+    except Recusa as r:
+        if r.status == 409:
+            return None, (render_template('musica/legal.html', pagina='liberando', atualizado=_atualizado_legal()), 409)
+        return None, _nao_encontrada()
+    _usar_idioma_da_musica(ajuste['musica'])
+    return ajuste, None
+
+
+def _prazo_ajuste(musica):
+    """"até 09/12": o prazo do ajuste grátis na data do país dela."""
+    quando = regras.para_fuso(uc.prazo_do_ajuste(musica), idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],
+                              idiomas.cfg(_idioma())['fuso'])
+    return quando.strftime('%d/%m')
+
+
+@bp.get('/compra/<guid>/ajustar')
+def pagina_ajuste(guid):
+    """Pode começar: o quiz da página principal em modo ajuste (as mesmas telas, preenchidas com o que ela escolheu;
+    fora do funil). Depois: a letra, criar, ouvir e escolher (ajustar.html)."""
+    ajuste, erro = _ajuste(guid)
+    if erro:
+        return erro
+    musica, rascunho = ajuste['musica'], ajuste['rascunho']
+    if ajuste['situacao'] == uc.PODE:
+        quiz = _quiz_atual()
+        r = musica['respostas']
+        textos = idiomas.textos(_idioma())['ajustar']
+        modo = {'respostas': {k: v for k, v in r.items() if k not in ('nome', 'apelido', 'pronuncia', 'pessoas',
+                                                                       'lembrancas', 'de')},
+                'pessoas': regras.pessoas_para_o_quiz(r, _texto('geral.se_fala')),
+                'lembrancas': r.get('lembrancas') or '', 'de': '' if r.get('para_quem') == quiz.PARA_MIM else r.get('de') or '',
+                'url_resumo': _rota('api_resumo_ajuste', guid=guid), 'url_enviar': _rota('api_comecar_ajuste', guid=guid),
+                'url_voltar': _rota('pagina_compra', guid=guid), 'url_pagina': _rota('pagina_ajuste', guid=guid),
+                'textos': textos['quiz'], 'resumo': textos['resumo'],
+                'unica_vez': _t('ajustar.resumo.unica_vez', data=_prazo_ajuste(musica)),
+                'presente_enviado': bool(musica['presente_enviado_em']
+                                         or musica['presente_wa_status'] in ('enviado', 'entregue'))}
+        return render_template('musica/quiz.html', perguntas=quiz.PERGUNTAS, amostras=_amostras(),
+                               regras_quiz=_regras_do_navegador(quiz), ajuste_quiz=modo)
+    return render_template(
+        'musica/ajustar.html', guid=guid, ajuste=ajuste, musica=musica, rascunho=rascunho,
+        letra_nova=regras.para_leitura(rascunho['letra_exibicao'], _texto('geral.refrao'))
+        if rascunho and rascunho['letra_exibicao'] else '',
+        letra_igual=bool(rascunho) and rascunho['letra_suno'] == musica['letra_suno'],
+        tem_video=VIDEOCLIPE in ajuste['recursos'] and musica['video_status'] in ('pronto', 'erro'),
+        prazo=_prazo_ajuste(musica), total_ajustes=config.LIMITE_AJUSTES_CLIENTE,
+        tentativas=config.TENTATIVAS_AJUSTE_CLIENTE)
+
+
+@bp.get('/compra/<guid>/ajustar/<int:numero>.mp3')
+def audio_ajuste(guid, numero):
+    """A música nova do ajuste (ela já pagou: inteira, não a prévia)."""
+    ajuste, erro = _ajuste(guid)
+    if erro:
+        return erro
+    rascunho = ajuste['rascunho']
+    if not rascunho or rascunho['status'] != 'previa_pronta' or numero not in (1, 2):
+        return _nao_encontrada()
+    arquivo = servicos().arquivos.completa(rascunho['token'], numero)
+    if not arquivo.exists():
+        return _nao_encontrada()
+    return send_file(arquivo, mimetype='audio/mpeg', conditional=True, max_age=0)
+
+
+@bp.get('/api/compra/<guid>/ajuste')
+def api_andamento_ajuste(guid):
+    """A página pergunta enquanto a letra é escrita ou a música é criada (recarrega quando muda)."""
+    try:
+        ajuste = uc.ajuste_da_compra(servicos(), guid)
+    except Recusa as r:
+        s = servicos()   # a mensagem no idioma da música (se a compra existe), como nas outras rotas do ajuste
+        pedido = s.repositorio.pedido_por_guid(guid)
+        _usar_idioma_da_musica(s.repositorio.do_pedido(pedido['id']) if pedido else None)
+        return _recusa(r)
+    _usar_idioma_da_musica(ajuste['musica'])
+    return jsonify(situacao=ajuste['situacao'], status=(ajuste['rascunho'] or {}).get('status'))
+
+
+_ACOES_AJUSTE = {'letra': lambda s, guid, d: uc.cliente_pedir_ajuste(s, guid, d.get('pedido')),
+                 'criar': lambda s, guid, d: uc.cliente_criar_musica(s, guid),
+                 'usar': lambda s, guid, d: uc.cliente_usar(s, guid),
+                 'manter': lambda s, guid, d: uc.cliente_manter(s, guid)}
+
+
+def _respostas_do_quiz_ajuste(guid):
+    """O que o quiz em modo ajuste mandou, montado como no quiz normal (api_criar), no idioma da música dela."""
+    musica = _usar_idioma_da_musica(uc.compra(servicos(), guid)[1])
+    dados = request.get_json(silent=True) or {}
+    bruto = dados.get('respostas') if isinstance(dados.get('respostas'), dict) else {}
+    quiz = _quiz_atual()
+    montadas = regras.montar_respostas(bruto, quiz.CHAVES_VALIDAS, quiz.MAX_PESSOAS, quiz, _texto('geral.e'),
+                                       _texto('geral.se_fala'))
+    if musica:   # pessoas sem mudança = como estão gravadas (não conta como mudança que ela não fez)
+        regras.manter_pessoas_sem_mudanca(montadas, bruto.get('pessoas'), musica['respostas'], _texto('geral.se_fala'))
+    return montadas, str(dados.get('pedido') or '')
+
+
+def _valor_para_ler(campo, valor):
+    """Como o resumo mostra uma escolha: o texto da opção (tom, estilo, voz), não o valor interno."""
+    quiz = _quiz_atual()
+    if not valor:
+        return _texto('ajustar.resumo.vazio')
+    if campo == 'clima':
+        return next((x['texto'] for x in quiz.TONS if x['valor'] == valor), valor)
+    if campo == 'estilo':
+        return dict((v, t) for v, t in quiz.ESTILOS).get(valor, valor)
+    if campo == 'voz':
+        return quiz.VOZES.get(valor, valor)
+    return valor
+
+
+@bp.post('/api/compra/<guid>/ajuste/resumo')
+def api_resumo_ajuste(guid):
+    """O que mudou (o servidor decide, com a mesma regra de quando ela confirmar). Nada é gravado."""
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    try:
+        montadas, _ = _respostas_do_quiz_ajuste(guid)
+        resumo = uc.cliente_resumo_ajuste(servicos(), guid, montadas)
+    except Recusa as r:
+        return _recusa(r)
+    campos = idiomas.textos(_idioma())['ajustar']['campos']
+    itens = [{'campo': campos.get(c, c), 'so_mudou': c == 'lembrancas',
+              'antes': _valor_para_ler(c, resumo['antes'].get(c)), 'depois': _valor_para_ler(c, resumo['depois'].get(c))}
+             for c in resumo['mudou'] if c != 'ocasiao_outra' or 'ocasiao' not in resumo['mudou']]
+    return jsonify(mudou=itens, letra=resumo['letra'])
+
+
+@bp.post('/api/compra/<guid>/ajuste')
+def api_comecar_ajuste(guid):
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    try:
+        montadas, pedido = _respostas_do_quiz_ajuste(guid)
+        uc.cliente_comecar_ajuste(servicos(), guid, montadas, pedido)
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(ok=True)
+
+
+@bp.post('/api/compra/<guid>/ajuste/<acao>')
+def api_acao_ajuste(guid, acao):
+    if acao not in _ACOES_AJUSTE:
+        return jsonify(erro='?'), 404
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    try:
+        _ACOES_AJUSTE[acao](servicos(), guid, request.get_json(silent=True) or {})
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(ok=True, voltar=_rota('pagina_compra', guid=guid, ajuste='usada' if acao == 'usar' else 'mantida')
+                   if acao in ('usar', 'manter') else None)
 
 
 @bp.post('/webhook/<provedor>')

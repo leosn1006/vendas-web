@@ -48,6 +48,13 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .video-falta b{font-size:1.1rem}
 .guardar{display:flex;gap:12px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio);padding:18px 20px;margin-top:22px;color:var(--suave)}
 .guardar i{font-size:1.4rem;color:var(--cor)}
+.ajuste-ok{display:flex;gap:12px;align-items:flex-start;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:14px 16px;margin-top:16px}
+.ajuste-ok i{font-size:1.5rem;color:var(--cor)}
+.ajustar{display:flex;gap:14px;align-items:center;background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio);padding:16px 18px;margin-top:16px;color:var(--texto);text-decoration:none}
+.ajustar:hover{border-color:var(--cor)}
+.ajustar > i{font-size:1.6rem;color:var(--cor)}
+.ajustar span{flex:1;min-width:0}
+.ajustar small{display:block;color:var(--suave);font-size:.92rem}
 @media (max-width:560px){ .funil{padding:0 16px 56px} .baixar{grid-template-columns:minmax(0,1fr)} .grade-agenda{grid-template-columns:minmax(0,1fr)} }
 </style>
 {% endblock %}
@@ -62,6 +69,7 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <h1>{{ musica.titulo }}</h1>
     <p>{{ t('compra.capa', para=para, de=musica.respostas.de) }}</p>
   </section>
+  {% if ajuste_ok %}<div class="ajuste-ok" role="status"><i class="ti ti-circle-check" aria-hidden="true"></i><span>{{ t('ajustar.ok_' ~ ajuste_ok) }}</span></div>{% endif %}
 
   <div class="lista">
     {% for faixa in musica.faixas %}
@@ -185,6 +193,12 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
   <details class="letra-dobra"><summary>{{ t('compra.ver_letra') }}</summary>
     <div class="versos">{{ letra_texto }}</div>
   </details>
+  {% if ajuste %}
+  <a class="ajustar" href="{{ rota('pagina_ajuste', guid=guid) }}"><i class="ti ti-pencil" aria-hidden="true"></i>
+    <span><b>{{ t('ajustar.link_continuar' if ajuste == 'continuar' else 'ajustar.link') }}</b>
+    {% if ajuste == 'comecar' %}<small>{{ t('ajustar.link_sub', data=prazo_ajuste) }}</small>{% endif %}</span>
+    <i class="ti ti-chevron-right" aria-hidden="true" style="font-size:1.2rem;color:var(--suave)"></i></a>
+  {% endif %}
   <div class="guardar"><i class="ti ti-bookmark" aria-hidden="true"></i><span>{{ t('compra.guardar') }}</span></div>
 </div>
 {% endblock %}

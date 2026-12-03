@@ -4,8 +4,9 @@ from celery_app import celery_app
 
 
 class AgendaCelery:
-    def escrever_letra(self, musica_id, ajuste=None):
-        celery_app.send_task('musica.escrever_letra', args=[musica_id], kwargs={'ajuste': ajuste})
+    def escrever_letra(self, musica_id, ajuste=None, devolver=False):
+        kwargs = {'ajuste': ajuste, **({'devolver': True} if devolver else {})}   # sem o novo: o worker antigo entende
+        celery_app.send_task('musica.escrever_letra', args=[musica_id], kwargs=kwargs)
 
     def consultar(self, musica_id, depois_de_segundos=0):
         celery_app.send_task('musica.consultar', args=[musica_id], countdown=depois_de_segundos)

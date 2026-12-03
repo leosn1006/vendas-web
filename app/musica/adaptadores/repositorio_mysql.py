@@ -286,7 +286,7 @@ class RepositorioMysql:
 
     # ---------------------------------------------------------- admin: músicas vendidas e rascunhos
 
-    _SQL_VENDAS = """SELECT m.id, m.token, m.titulo, m.liberada_em, m.refeita_em, m.video_status, m.dominio,
+    _SQL_VENDAS = """SELECT m.id, m.token, m.titulo, m.liberada_em, m.refeita_em, m.ajuste_cliente_em, m.video_status, m.dominio,
                              p.id AS pedido_id, p.guid, p.contact_name, p.email AS email_compra, p.contact_phone,
                              p.valor_pago, p.data_pagamento, p.dns_origem, pp.nome AS plano
                       FROM musicas m JOIN pedidos p ON p.id = m.pedido_id
@@ -327,6 +327,11 @@ class RepositorioMysql:
             return True
         return db.execute_query("UPDATE musicas SET rascunho_usado_em = NOW() WHERE id = %s "
                                 "AND rascunho_usado_em IS NULL", (rascunho_id,), return_rowcount=True) == 1
+
+    def marcar_ajuste_cliente(self, musica_id):
+        """A cliente usou o ajuste grátis (só a primeira vez grava a hora)."""
+        db.execute_query("UPDATE musicas SET ajuste_cliente_em = NOW() WHERE id = %s AND ajuste_cliente_em IS NULL",
+                         (musica_id,))
 
     def parar_lembretes_email(self, chave_email):
         db.execute_query("INSERT INTO musica_lembretes_saida (email_chave, em) VALUES (%s, NOW()) "

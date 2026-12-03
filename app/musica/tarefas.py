@@ -16,9 +16,9 @@ def _s():
 
 
 @shared_task(name='musica.escrever_letra')
-def escrever_letra(musica_id, ajuste=None):
+def escrever_letra(musica_id, ajuste=None, devolver=False):
     from musica import casos_de_uso
-    casos_de_uso.escrever_letra(_s(), musica_id, ajuste)
+    casos_de_uso.escrever_letra(_s(), musica_id, ajuste, devolver)
 
 
 @shared_task(name='musica.consultar')

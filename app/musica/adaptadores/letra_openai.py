@@ -38,6 +38,8 @@ def mensagem_do_quiz(respostas: dict, letra_anterior: str | None, ajuste: str | 
     if letra_anterior and ajuste:
         texto += ('\n\n' + t(idioma, 'letra.anterior') + '\n```\n' + letra_anterior + '\n```\n'
                   + t(idioma, 'letra.ajuste') + '\n' + ajuste)
+    elif ajuste:   # letra nova com um pedido junto (a cliente ajustando a música paga: docs/MUSICA.md)
+        texto += '\n\n' + t(idioma, 'letra.pedido') + '\n' + ajuste
     return texto
 
 

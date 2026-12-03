@@ -43,6 +43,13 @@ MAX_TENTATIVAS_GERACAO = 3      # se o gerador falhar, tenta de novo até este t
 MINUTOS_PARA_TRAVA = 6          # geração que passa disso é tratada como falha (e tenta de novo)
 DIAS_GUARDAR_NAO_PAGAS = 90     # promessa da política de privacidade
 
+# A cliente ajusta a música já paga (docs/MUSICA.md "A cliente ajusta a música"): uma vez grátis, nos dias depois da
+# compra; até N pedidos de ajuste da letra antes de criar; e novas tentativas se o gerador falhar de vez.
+DIAS_AJUSTE_CLIENTE = _int('MUSICA_DIAS_AJUSTE_CLIENTE', 7)
+LIMITE_AJUSTES_CLIENTE = _int('MUSICA_LIMITE_AJUSTES_CLIENTE', 3)
+TENTATIVAS_AJUSTE_CLIENTE = 3
+RECOMECOS_AJUSTE_CLIENTE = 5   # quantas vezes ela pode começar um ajuste (desistir e recomeçar custa letra da OpenAI)
+
 # Lembretes por e-mail para quem parou na letra, na prévia ou no checkout (docs/MUSICA.md "Lembretes"): minutos depois
 # de entrar na etapa, horário em que podem sair (Brasília; fora dele esperam a manhã) e por quantos dias valem.
 LEMBRETES_MINUTOS = (15, 180, 1440)

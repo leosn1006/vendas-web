@@ -47,6 +47,7 @@ class RepositorioMemoria:
             'presente_wa_entregue_em': None, 'presente_wa_link_em': None, 'comprador_wa_msg_id': None,
             'comprador_wa_em': None, 'criado_em': self.agora or datetime.now(),
             'rascunho_de': None, 'rascunho_usado_em': None, 'refeita_em': None,
+            'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0,
         }
         return dict(self.musicas[mid])
 
@@ -211,6 +212,11 @@ class RepositorioMemoria:
         self.musicas[rascunho_id]['rascunho_usado_em'] = datetime.now() if usado else None
         return True
 
+    def marcar_ajuste_cliente(self, musica_id):
+        m = self.musicas[musica_id]
+        if not m['ajuste_cliente_em']:
+            m['ajuste_cliente_em'] = self.agora or datetime.now()
+
     def parar_lembretes_email(self, chave_email):
         self.lembretes_saida[chave_email] = self.agora or datetime.now()
 
@@ -231,8 +237,9 @@ class AgendaMemoria:
     def __init__(self):
         self.chamadas = []
 
-    def escrever_letra(self, musica_id, ajuste=None):
+    def escrever_letra(self, musica_id, ajuste=None, devolver=False):
         self.chamadas.append(('letra', musica_id, ajuste))
+        self.devolver = devolver
 
     def consultar(self, musica_id, depois_de_segundos=0):
         self.chamadas.append(('consultar', musica_id, depois_de_segundos))
