@@ -3,6 +3,7 @@ import json
 import secrets
 
 from database import db
+from musica import config
 from musica.dominio import quiz as _quiz
 from musica.dominio.regras import respostas_atuais
 from musica.idiomas import IDIOMA_PADRAO
@@ -230,8 +231,9 @@ class RepositorioMysql:
         """Músicas que podem receber lembrete (a pessoa, a série e a hora saem de regras.escolher_lembretes /
         proximo_lembrete): não pagas, com e-mail, dos últimos 5 dias, paradas na letra ou na prévia (o checkout é a
         prévia que foi ao pagamento), de e-mails sem "não quero mais" nos últimos 90 dias e sem compra depois desta
-        música nem nas últimas 24 h. "Mesmo e-mail" = o e-mail como gravado: criar_musica o grava já em
-        regras.chave_email (sem espaços, minúsculas) — e assim usa o índice idx_musicas_email.
+        música, nas N horas antes dela (config.LEMBRETES_HORAS_DEPOIS_DA_COMPRA) nem nas últimas 24 h. "Mesmo
+        e-mail" = o e-mail como gravado: criar_musica o grava já em regras.chave_email (sem espaços, minúsculas) — e
+        assim usa o índice idx_musicas_email.
         `em_checkout`: o checkout DESTA música abriu ou há pedido dela esperando pagamento (1002);
         `pedido_aberto_id`/`_plano`: o pedido com o PIX ainda válido e o plano (fora o padrão), para o link reabri-lo.
         `whatsapp`: o celular do SMS que acompanha o lembrete (docs/SMS.md). `idioma`: o dos textos, da hora e dos
@@ -259,9 +261,10 @@ class RepositorioMysql:
                  AND NOT EXISTS (SELECT 1 FROM musica_pedidos mp JOIN pedidos p ON p.id = mp.pedido_id
                                  WHERE mp.musica_id = m.id AND p.estado_id = 1010)
                  AND NOT EXISTS (SELECT 1 FROM musicas outra WHERE outra.email = m.email
-                                 AND outra.liberada_em >= LEAST(m.criado_em, NOW() - INTERVAL 1 DAY))
+                                 AND outra.liberada_em >= LEAST(m.criado_em - INTERVAL %s HOUR,
+                                                                NOW() - INTERVAL 1 DAY))
                ORDER BY m.id DESC
-               LIMIT 5000""", fetch_all=True) or []   # trava de segurança; o normal é bem menos (5 dias de músicas)
+               LIMIT 5000""", (config.LEMBRETES_HORAS_DEPOIS_DA_COMPRA,), fetch_all=True) or []   # trava de segurança; o normal é bem menos (5 dias de músicas)
         return [_musica(l) for l in linhas]
 
     def series_lembrete(self):

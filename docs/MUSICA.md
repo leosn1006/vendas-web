@@ -88,8 +88,9 @@ A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou ou
   seguinte não volta a receber da anterior (`musicas.lembrete_etapa`, marca da própria música). Uma série que acabou
   só recomeça para uma música criada depois de a janela dela fechar (voltou dias depois: nova visita, nova série).
   No mínimo 2 h entre dois lembretes para a mesma pessoa.
-- **Para** quando ela compra (depois da música ou nas últimas 24 h) ou toca em "Não quer mais estes lembretes?" no
-  rodapé (`/musica/p/<token>/sem-lembretes`: o link só pergunta, o botão confirma — leitores de e-mail abrem links
+- **Para** quando ela compra (depois da música, nas últimas 24 h, ou a música foi criada até N horas depois de uma
+  compra — `MUSICA_LEMBRETES_HORAS_DEPOIS_DA_COMPRA`, padrão 12: é ela refazendo, não outra venda) ou toca em "Não
+  quer mais estes lembretes?" no rodapé (`/musica/p/<token>/sem-lembretes`: o link só pergunta, o botão confirma — leitores de e-mail abrem links
   sozinhos). O pedido de saída vale para a pessoa por 90 dias (`musica_lembretes_saida`).
 - Pedido de música **não** recebe o e-mail genérico de PIX não pago (`fluxo_followup_web`): a etapa `checkout` cuida.
 - **SMS junto (desde 14/11/2026, `docs/SMS.md`):** cada e-mail das etapas `previa` e `checkout` também sai por SMS

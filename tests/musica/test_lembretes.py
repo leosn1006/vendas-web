@@ -250,6 +250,30 @@ def test_comprou_uma_nao_recebe_lembrete_da_outra(s):
     assert s.repositorio.candidatas_lembrete() == []
 
 
+def test_musica_feita_logo_depois_da_compra_nao_recebe_lembrete(s):
+    """O caso de 24/11: pagou e, 17 min depois, fez outra música; 24 h depois recebia 3 lembretes dela ("já está
+    pago"). Música criada até LEMBRETES_HORAS_DEPOIS_DA_COMPRA depois da compra não recebe lembrete nenhum."""
+    paga = _na_etapa(s, 'previa', 'maria@gmail.com')
+    nova = _na_etapa(s, 'previa', 'maria@gmail.com')
+    s.repositorio.agora = DIA
+    compra = DIA - timedelta(days=2)
+    s.repositorio.atualizar(paga['id'], liberada_em=compra, criado_em=compra - timedelta(minutes=30))
+    s.repositorio.atualizar(nova['id'], criado_em=compra + timedelta(minutes=17))
+    assert s.repositorio.candidatas_lembrete() == []
+
+
+def test_segunda_venda_de_verdade_recebe_lembrete(s):
+    """Comprou para a mãe e, dias depois, começou uma para o marido: os lembretes da nova saem normalmente."""
+    paga = _na_etapa(s, 'previa', 'maria@gmail.com')
+    nova = _na_etapa(s, 'previa', 'maria@gmail.com')
+    s.repositorio.agora = DIA
+    compra = DIA - timedelta(days=3)
+    s.repositorio.atualizar(paga['id'], liberada_em=compra, criado_em=compra - timedelta(minutes=30))
+    depois = timedelta(hours=config.LEMBRETES_HORAS_DEPOIS_DA_COMPRA + 1)
+    s.repositorio.atualizar(nova['id'], criado_em=compra + depois)
+    assert [m['id'] for m in s.repositorio.candidatas_lembrete()] == [nova['id']]
+
+
 def test_compra_antiga_nao_bloqueia_musica_nova(s):
     """Comprou há 10 dias e fez outra música agora: a nova recebe lembretes."""
     antiga = _na_etapa(s, 'previa', 'maria@gmail.com')

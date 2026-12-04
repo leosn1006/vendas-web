@@ -55,6 +55,10 @@ RECOMECOS_AJUSTE_CLIENTE = 5   # quantas vezes ela pode começar um ajuste (desi
 LEMBRETES_MINUTOS = (15, 180, 1440)
 LEMBRETES_JANELA = (8, 22)
 LEMBRETES_DIAS = 3
+# Música criada até N horas depois de uma compra (com o mesmo e-mail) nunca recebe lembrete: é ela refazendo ou
+# testando, não outra venda (dez/2026: pagou, fez outra 17 min depois e, 24 h depois, recebeu 3 lembretes dela — "já
+# está pago"). Música começada mais tarde (outra pessoa, outra ocasião) recebe os lembretes normalmente.
+LEMBRETES_HORAS_DEPOIS_DA_COMPRA = _int('MUSICA_LEMBRETES_HORAS_DEPOIS_DA_COMPRA', 12)
 # Venda primeiro (dez/2026: os lembretes esgotavam a cota do Gmail e a entrega de quem pagou falhava — cota_email.py):
 # teto de lembretes por e-mail por dia (0 = desligados) e por rodada de 5 min (espalha o pico das 8h).
 LEMBRETES_EMAIL_POR_DIA = _int('MUSICA_LEMBRETES_EMAIL_POR_DIA', 300)

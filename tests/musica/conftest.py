@@ -11,6 +11,7 @@ import pytest
 # Como no container (app/ copiado para /app): imports "musica", "database"...
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'app'))
 
+from musica import config  # noqa: E402
 from musica.adaptadores.arquivos import Arquivos  # noqa: E402
 from musica.adaptadores.gerador_simulado import GeradorSimulado  # noqa: E402
 from musica.adaptadores.letra_openai import LetraSimulada  # noqa: E402
@@ -27,7 +28,7 @@ class RepositorioMemoria:
         self.musicas, self.vinculos, self.pedidos, self.itens = {}, {}, {}, {}
         self.geracoes_24h = 0
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
-        self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela de 24 h da compra
+        self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
 
     def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma='pt-BR'):
         mid = len(self.musicas) + 1
@@ -184,8 +185,9 @@ class RepositorioMemoria:
 
     def candidatas_lembrete(self):
         """Como o SQL: não pagas, com e-mail, na letra ou na prévia, de pessoas sem "não quero mais" e sem compra
-        depois desta música ou nas últimas 24 h; `em_checkout` = o checkout desta música abriu (`checkout_aberto_em`)
-        ou o teste marcou um pedido esperando pagamento."""
+        depois desta música, nas LEMBRETES_HORAS_DEPOIS_DA_COMPRA horas antes dela ou nas últimas 24 h;
+        `em_checkout` = o checkout desta música abriu (`checkout_aberto_em`) ou o teste marcou um pedido esperando
+        pagamento."""
         from musica.dominio.regras import chave_email
         saida, agora = [], self.agora or datetime.now()
         for m in self.musicas.values():
@@ -195,7 +197,8 @@ class RepositorioMemoria:
                     or agora - m['criado_em'] > timedelta(days=5)
                     or agora - self.lembretes_saida.get(chave_email(m['email']), agora - timedelta(days=91))
                     <= timedelta(days=90)
-                    or any(c >= m['criado_em'] or c >= agora - timedelta(days=1) for c in compras)):
+                    or any(c >= m['criado_em'] - timedelta(hours=config.LEMBRETES_HORAS_DEPOIS_DA_COMPRA)
+                           or c >= agora - timedelta(days=1) for c in compras)):
                 continue
             copia = self.por_id(m['id'])
             copia['em_checkout'] = int(bool(m['em_checkout'] or m['checkout_aberto_em']))
