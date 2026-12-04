@@ -4025,19 +4025,29 @@ def buscar_chave_pix_do_email(enderecos: list) -> dict | None:
     aponta_produto=False quando o produto dono da chave está inativo: é o caso do pascoa@ (Páscoa,
     aposentado), que até set/2026 foi a chave do QR de TODOS os produtos do site (Temperos, Fatia,
     Pudim…) — quem escreve para ela pode ser cliente de qualquer produto. Só chaves_pix_produto
-    (produtos.chave_pix está desatualizado)."""
+    (produtos.chave_pix está desatualizado).
+
+    vende_musica=True: a chave é de um produto da Música (musica@, a chave antiga). Ninguém vê esse endereço como
+    chave (o QR do site usa a chave aleatória desde 29/10/2026): quem escreve para ele está respondendo aos nossos
+    e-mails da Música, e o atendimento trata como "e-mail da Música", não como "confundiu a chave PIX"."""
     enderecos = [e.lower() for e in enderecos if e and '@' in e]
     if not enderecos:
         return None
     marcadores = ','.join(['%s'] * len(enderecos))
     linha = db.execute_query(
-        f"""SELECT c.produto_id, pr.ativo FROM chaves_pix_produto c
+        f"""SELECT c.produto_id, pr.ativo, EXISTS (
+                SELECT 1 FROM produto_planos pp
+                JOIN plano_entregaveis pe ON pe.plano_id = pp.id AND pe.papel = 'principal'
+                JOIN entregaveis e ON e.id = pe.entregavel_id AND e.tipo = 'musica'
+                WHERE pp.produto_id = c.produto_id AND pp.padrao = 1) AS vende_musica
+            FROM chaves_pix_produto c
             JOIN produtos pr ON pr.id = c.produto_id
             WHERE c.ativo = 1 AND c.chave_pix IN ({marcadores})
             ORDER BY pr.ativo DESC LIMIT 1""",
         tuple(enderecos), fetch_one=True,
     )
-    return {'produto_id': linha['produto_id'], 'aponta_produto': bool(linha['ativo'])} if linha else None
+    return {'produto_id': linha['produto_id'], 'aponta_produto': bool(linha['ativo']),
+            'vende_musica': bool(linha['vende_musica'])} if linha else None
 
 
 def buscar_produto_por_chave_pix(enderecos: list) -> int | None:

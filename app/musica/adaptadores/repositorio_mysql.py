@@ -369,6 +369,29 @@ class RepositorioMysql:
                    WHERE pp.produto_id = p.id AND pp.padrao = 1 AND pp.ativo = 1)
                ORDER BY p.id LIMIT 1""", (idioma,), fetch_one=True)
 
+    def produto_vende_musica(self, produto_id):
+        """O produto vende a Música (plano padrão com principal de música), em qualquer idioma ou canal — a mesma regra
+        de produto_musica, sem filtrar idioma nem disponivel_web (o México vende pela Hotmart)."""
+        return bool(produto_id) and db.execute_query(
+            """SELECT 1 FROM produto_planos pp
+               JOIN plano_entregaveis pe ON pe.plano_id = pp.id AND pe.papel = 'principal'
+               JOIN entregaveis e ON e.id = pe.entregavel_id AND e.tipo = 'musica'
+               WHERE pp.produto_id = %s AND pp.padrao = 1 LIMIT 1""", (produto_id,), fetch_one=True) is not None
+
+    def previa_recente_do_email(self, email, dias):
+        """A prévia pronta e não paga mais recente deste e-mail (o e-mail é gravado em regras.chave_email), dos
+        últimos `dias` — para o atendimento por e-mail mandar o link certo a quem escreve sem ter comprado."""
+        return _musica(db.execute_query(
+            """SELECT * FROM musicas WHERE email = %s AND rascunho_de IS NULL AND liberada_em IS NULL
+                 AND status = 'previa_pronta' AND criado_em >= NOW() - INTERVAL %s DAY
+               ORDER BY id DESC LIMIT 1""", (email, dias), fetch_one=True))
+
+    def do_presente_thread(self, thread_id):
+        """A música cujo e-mail de presente está nesta conversa do Gmail: quem escreve nela recebeu o presente."""
+        return _musica(db.execute_query(
+            "SELECT * FROM musicas WHERE presente_thread_id = %s AND rascunho_de IS NULL LIMIT 1",
+            (thread_id,), fetch_one=True)) if thread_id else None
+
     def empresa_do_produto(self, produto):
         """A empresa que vende (termos e privacidade): a configuração fiscal ligada ao produto (nfe_config_id;
         a Música é da LBE). Ligar o produto à empresa não emite NF-e: ele está com nfe_automatica = 0."""

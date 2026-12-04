@@ -9,7 +9,7 @@ from musica.fabrica import servicos
 
 __all__ = ['Recusa', 'plano_vende_musica', 'conferir_para_checkout', 'vincular_ao_pedido', 'liberar_do_pedido',
            'musica_do_pedido_pago', 'email_de_entrega', 'presente_devolvido', 'token_do_pedido', 'dados_para_checkout',
-           'webhook_whatsapp']
+           'webhook_whatsapp', 'produto_vende_musica', 'produto_da_musica', 'contexto_atendimento']
 
 
 def conferir_para_checkout(token: str, produto_id: int) -> None:
@@ -128,3 +128,107 @@ def webhook_whatsapp(valor: dict) -> None:
     """Para o orquestrador: o `value` de um webhook da Meta vindo do número só de avisos da Música (status de
     entrega, toque no botão, mensagens — que são ignoradas)."""
     casos_de_uso.webhook_whatsapp(servicos(), valor)
+
+
+# ─── Atendimento por e-mail (fluxos/fluxo_email_conversas; docs/ATENDIMENTO_EMAIL.md "Música") ──────────────────────
+
+DIAS_PREVIA_ATENDIMENTO = 30   # prévia mais antiga que isto: a resposta manda o quiz (a prévia pode ter sido apagada)
+COMPRA, PREVIA, PRESENTE, PEDIDO = 'compra', 'previa', 'presente', 'pedido'
+
+
+def produto_vende_musica(produto_id) -> bool:
+    return bool(produto_id) and servicos().repositorio.produto_vende_musica(produto_id)
+
+
+def produto_da_musica(idioma: str) -> dict | None:
+    """O produto que vende a Música no idioma (o mesmo das páginas)."""
+    return servicos().repositorio.produto_musica(idioma)
+
+
+def contexto_atendimento(remetente_email: str, pedido: dict | None = None, metodo_vinculo: str | None = None,
+                         thread_id: str = '', produto_do_alias: int | None = None,
+                         destinatarios: list | tuple = ()) -> dict | None:
+    """O e-mail que chegou na caixa é da Música? None = não (segue o atendimento dos e-books). Senão:
+    {situacao: compra | previa | presente | pedido | None, produto_id, idioma, confere, caminho, dominio, para, ajuste,
+     prazo, video_pendente}. `pedido`: pedido da Música sem música/prévia para mostrar (uma pessoa olha). `confere`: o
+    pedido/prévia é desta pessoa sem dúvida (o e-mail do pedido/prévia é o do remetente) — só assim a resposta com o link dela pode sair sozinha. `caminho` é relativo ao site; `dominio`
+    só quando é o da prévia (onde ela fez o quiz). `produto_do_alias`: o produto da Música para onde ela escreveu
+    (musica@), quando a chave é da Música; None se escreveu para outro endereço. `destinatarios`: para onde ela
+    escreveu — a prévia achada pelo e-mail dela só conta se escreveu para o endereço de onde saem os e-mails daquela
+    música (musica@ no Brasil; o México, sem remetente próprio, sai do EMAIL_FROM). Senão pode ser cliente de e-book
+    que um dia fez uma prévia."""
+    s = servicos()
+    repo = s.repositorio
+    remetente = regras.chave_email(remetente_email)
+
+    presente = repo.do_presente_thread(thread_id) if thread_id else None
+    if presente:   # quem recebeu o presente: nunca é a compradora (sem link dela, nunca sai sozinho)
+        return _contexto(PRESENTE, presente['produto_id'], presente.get('idioma'), confere=False)
+
+    if pedido and repo.produto_vende_musica(pedido['produto_id']):
+        musica = repo.do_pedido(pedido['id'])
+        # Só o e-mail do pedido igual ao de quem escreveu: a conversa pode ter sido ligada ao pedido por um e-mail
+        # escrito no corpo (de outra pessoa), então "thread" sozinho não basta para o link dela sair sozinho
+        confere = bool(remetente) and regras.chave_email(pedido.get('email')) == remetente
+        if pedido['estado_id'] == 1000 and musica:
+            return _contexto_compra(s, pedido, musica, confere)
+        if musica and musica['status'] == 'previa_pronta' and not musica['liberada_em']:
+            return _contexto_previa(musica, confere)   # pedido não pago (checkout aberto): volta para a prévia
+        # Pedido da Música sem a música ou sem a prévia (ex.: pago na Hotmart sem musica_pedidos): uma pessoa olha
+        return _contexto(PEDIDO, pedido['produto_id'], (musica or {}).get('idioma'), confere=False)
+    if pedido and metodo_vinculo == 'thread':
+        return None   # resposta a um e-mail de e-book: é dos e-books
+    if pedido and not produto_do_alias:
+        return None   # pedido de e-book achado e ela não escreveu para a Música
+
+    previa = repo.previa_recente_do_email(remetente, DIAS_PREVIA_ATENDIMENTO) if remetente else None
+    if previa and _escreveu_para_a_musica(repo, previa['produto_id'], produto_do_alias, destinatarios):
+        return _contexto_previa(previa, confere=True)   # achada pelo e-mail de quem escreveu, no endereço da Música
+    if produto_do_alias:
+        produto = repo.remetente_do_produto(produto_do_alias) or {}
+        return _contexto(None, produto_do_alias, produto.get('idioma'), confere=False)
+    return None
+
+
+def _escreveu_para_a_musica(repo, produto_id, produto_do_alias, destinatarios) -> bool:
+    if produto_do_alias:
+        return True
+    import os
+    produto = repo.remetente_do_produto(produto_id) or {}
+    endereco = regras.chave_email(produto.get('email_remetente') or os.getenv('EMAIL_FROM', ''))
+    return bool(endereco) and endereco in {regras.chave_email(d) for d in destinatarios or ()}
+
+
+def _contexto(situacao, produto_id, idioma, confere, **extra) -> dict:
+    from musica import idiomas
+    return {'situacao': situacao, 'produto_id': produto_id, 'idioma': idiomas.valido(idioma) if idioma else None,
+            'confere': confere, 'caminho': None, 'dominio': None, 'para': None, 'ajuste': None, 'prazo': None,
+            'video_pendente': False, **extra}
+
+
+def _contexto_compra(s, pedido, musica, confere) -> dict:
+    from musica import idiomas
+    from musica.dominio.recursos import VIDEOCLIPE
+    info = (musica_do_pedido_pago({'id': pedido['id'], 'guid': pedido['guid']}, exigir_liberada=False) or {}
+            if pedido.get('guid') else {})   # sem guid não há link da área da compra: a resposta vai para uma pessoa
+    idioma = idiomas.valido(musica.get('idioma'))
+    ajuste = prazo = None
+    if musica.get('liberada_em'):
+        ajuste, _ = casos_de_uso.situacao_do_ajuste(s, musica)
+        quando = regras.para_fuso(casos_de_uso.prazo_do_ajuste(musica), idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],
+                                  idiomas.cfg(idioma)['fuso'])
+        prazo = quando.strftime('%d/%m')
+    video_pendente = (VIDEOCLIPE in s.repositorio.recursos_do_pedido(pedido['id'])
+                      and musica.get('video_status') not in ('pronto', 'fazendo'))
+    return _contexto(COMPRA, pedido['produto_id'], idioma, confere, caminho=info.get('caminho'),
+                     dominio=pedido.get('dns_origem') or musica.get('dominio'),   # como os outros links da compra
+                     para=info.get('para'), ajuste=ajuste, prazo=prazo, video_pendente=video_pendente)
+
+
+def _contexto_previa(musica, confere) -> dict:
+    from musica.dominio.regras import para_quem
+    from musica import idiomas
+    idioma = idiomas.valido(musica.get('idioma'))
+    return _contexto(PREVIA, musica['produto_id'], idioma, confere,
+                     caminho=f"{idiomas.cfg(idioma)['prefixo']}/p/{musica['token']}", dominio=musica.get('dominio'),
+                     para=para_quem(musica['respostas'], idiomas.texto(idioma, 'geral.sem_nome')))

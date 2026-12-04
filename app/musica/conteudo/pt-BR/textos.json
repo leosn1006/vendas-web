@@ -491,5 +491,31 @@
     "nao_deu": "Não deu certo. Tente de novo.",
     "sem_internet": "Sem conexão. Confira a internet e tente de novo.",
     "ajuste_falhou": "Não deu para mudar a letra agora: ela continua como estava, e o pedido não foi descontado. Tente de novo."
+  },
+  "atendimento_email": {
+    "_como_usar": "Respostas da fila de atendimento por e-mail (fluxos/email_respostas.montar_resposta_musica). Sem aspas duplas retas nos textos.",
+    "ola": "Olá, {nome}! Tudo bem?",
+    "ola_sem_nome": "Olá! Tudo bem?",
+    "demora": "Desculpe a demora para responder.",
+    "em_branco": "O seu e-mail chegou em branco, então pode ser que a mensagem não tenha ido inteira. Deixamos aqui o que pode te ajudar:",
+    "alguem": "quem você ama",
+    "compra": "A música de {para} já está pronta, numa página só sua. Lá você ouve, baixa e envia quando quiser:",
+    "compra_botao": "Abrir a minha música",
+    "compra_video": "Falta só o videoclipe: na mesma página você escolhe as suas fotos, e ele fica pronto em poucos minutos, com a música e a letra.",
+    "compra_video_botao": "Fazer o meu vídeo",
+    "compra_outra": "Quer fazer outra música? É só começar por aqui: {link}",
+    "ajuste": "Dá sim, e você consegue fazer por aqui mesmo, do nome ao estilo. As suas respostas já vêm preenchidas: mude só o que quiser. Antes de criar a música nova, você vê a letra; depois ouve as duas versões e escolhe com qual fica.",
+    "ajuste_botao": "Ajustar a minha música",
+    "ajuste_uma_vez": "Você pode refazer <strong>uma vez, grátis, até {prazo}</strong>.",
+    "ajuste_continuar": "Você já começou o ajuste da sua música. É só continuar por aqui:",
+    "ajuste_continuar_botao": "Continuar o ajuste",
+    "previa": "A música de {para} está guardada. As duas versões completas ficam liberadas na hora, assim que o pagamento é confirmado:",
+    "previa_botao": "Ouvir e finalizar",
+    "previa_pagar": "Na página, é só tocar em <strong>Quero a música completa</strong>. Se tiver qualquer dificuldade para pagar, responda este e-mail.",
+    "quiz": "Fazemos uma música só para quem você ama, com o nome e as lembranças de vocês. Você responde algumas perguntas rápidas e ouve um trecho antes de pagar:",
+    "quiz_botao": "Fazer a minha música",
+    "copiar": "Se o botão não funcionar, copie e cole este link no navegador:",
+    "duvidas": "Ficou alguma dúvida? É só responder este e-mail.",
+    "fim": "Com carinho,"
   }
 }

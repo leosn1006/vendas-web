@@ -165,6 +165,20 @@ class RepositorioMemoria:
                 return self.por_id(m['id'])
         return None
 
+    def produto_vende_musica(self, produto_id):
+        return produto_id in getattr(self, 'produtos_musica', {30})
+
+    def previa_recente_do_email(self, email, dias):
+        agora = self.agora or datetime.now()
+        achadas = [m for m in self.musicas.values() if m['email'] == email and not m['rascunho_de']
+                   and not m['liberada_em'] and m['status'] == 'previa_pronta'
+                   and agora - m['criado_em'] <= timedelta(days=dias)]
+        return self.por_id(max(achadas, key=lambda m: m['id'])['id']) if achadas else None
+
+    def do_presente_thread(self, thread_id):
+        return next((self.por_id(m['id']) for m in self.musicas.values()
+                     if thread_id and m['presente_thread_id'] == thread_id and not m['rascunho_de']), None)
+
     def presentes_sem_confirmacao(self, minutos):
         return [self.por_id(m['id']) for m in self.musicas.values() if m.get('_envio_interrompido')]
 

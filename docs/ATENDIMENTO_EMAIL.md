@@ -85,6 +85,7 @@ atômica no banco evita resposta duplicada (clique duplo). Depois do envio: `res
 comprovante, nunca num thread já respondido pela fila e no máximo 1 por remetente a cada 24h.
 Limitação conhecida (resolver antes de ligar o automático): "já respondido" só enxerga respostas
 enviadas pela fila; resposta dada direto no Gmail ou marcada como "Respondido por fora" não conta.
+Desde 04/12/2026 ligado só para a Música (seção "Música").
 
 ## Marcadores do Gmail
 
@@ -131,6 +132,41 @@ tarefa não faz nada e o botão de envio avisa.
 `database.buscar_chave_pix_do_email` usa `chaves_pix_produto` (não `produtos.chave_pix`, que está
 desatualizado). Chave de produto **inativo** não aponta produto: é o caso do `pascoa@`, que até
 set/2026 foi a chave do QR de todos os produtos do site.
+
+O `musica@` está em `chaves_pix_produto` (chave antiga da Música), mas **não conta como chave PIX**: a cliente
+escreve para ele porque é o remetente dos nossos e-mails. `buscar_chave_pix_do_email` devolve `vende_musica` e o
+leitor trata o endereço como "e-mail da Música" (ver abaixo).
+
+## Música (desde 04/12/2026)
+
+A fila nasceu para os e-books; a Música tem respostas próprias, no idioma da música (pt-BR ou es-MX), com os textos
+em `app/musica/conteudo/<idioma>/textos.json` → `atendimento_email` (nunca no código).
+
+**É da Música** quando escreveu para o remetente de um produto da Música (`musica@`), respondeu ao e-mail do presente
+(`musicas.presente_thread_id`), tem prévia recente com o mesmo e-mail, ou o pedido achado é da Música
+(`musica.integracao.contexto_atendimento`). Pedido de e-book achado para quem escreveu para o `musica@` é descartado.
+A triagem recebe a dica "é da Música" e conhece a categoria `ajuste_musica`; cliente da Música nunca vira
+administrativo/ruído; e-mail em branco para a Música não vai para a IA.
+
+| Situação | `resposta_tipo` | Link |
+|---|---|---|
+| Pedido pago | `musica_compra` | área da compra (`/musica/compra/<guid>` ou `/mx/cancion/compra/<guid>`; `#video` se o videoclipe falta) |
+| Pago e quer mudar algo (`ajuste_musica`), no prazo ou já começou | `musica_ajuste` | `…/compra/<guid>/ajustar` + "uma vez, grátis, até dd/mm" |
+| Quer mudar fora do prazo, já usou, a equipe está refazendo | pessoa | — |
+| Prévia sem pagar (mesmo e-mail, últimos 30 dias) ou pedido da Música não pago | `musica_previa` | a prévia (`/p/<token>`) no domínio onde ela fez |
+| Sem compra nem prévia (quer comprar, outros, em branco) | `musica_quiz` | o quiz do país (`/musica/` ou `/mx/cancion/`) |
+| Quem recebeu o presente, comprovante, pagamento, reclamação | pessoa | — |
+| Pedido da Música sem a música ou sem o link (ex.: pago sem `musica_pedidos`) | pessoa | — |
+
+Sem compra nem prévia, o idioma é o do texto (a triagem devolve `idioma`); em espanhol a resposta sai com o quiz do
+México. A resposta grava o `produto_id` da Música, para sair do alias dela com a assinatura do produto.
+
+**Automático** (`EMAIL_ATENDIMENTO_AUTO_TIPOS=musica_compra,musica_ajuste,musica_previa,musica_quiz` em produção):
+o link **dela** (compra, ajuste, prévia) só sai sozinho quando o e-mail do pedido/prévia é o de quem escreveu (nem a
+conversa basta: ela pode ter sido ligada ao pedido por um e-mail escrito no corpo). E-mail/telefone/CPF escritos no
+corpo, nome e comprovante vão prontos para aprovação. Só ter escrito para o `musica@` não tira um aviso de empresa do
+ruído/administrativo; e quem escreveu para a chave PIX de um e-book segue nos e-books, mesmo com prévia. O quiz sai como o `pedir_dados`. As travas de sempre valem (thread já respondido, 1 por pessoa em 24 h).
+**Vincular à mão** um pedido da Música refaz a resposta da Música, nunca a Estante.
 
 ## Estoque antigo da caixa
 

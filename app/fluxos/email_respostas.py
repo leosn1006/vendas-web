@@ -13,6 +13,12 @@ Tipos de resposta:
   chave_pix               escreveu para a chave PIX e não achamos pedido pago
   pedir_dados             não achamos o pedido → pede comprovante/e-mail/telefone/nome/CPF
   ia                      dúvida de uso com pedido vinculado → sugestão do agente do produto
+
+Música (docs/ATENDIMENTO_EMAIL.md "Música"; textos em musica/conteudo/<idioma>/textos.json, "atendimento_email"):
+  musica_compra           comprou → área da compra (o vídeo, se falta fazer)
+  musica_ajuste           comprou e quer mudar algo, dentro do prazo → página de ajuste
+  musica_previa           fez a prévia e não pagou → a prévia dela (o botão de comprar está lá)
+  musica_quiz             sem compra nem prévia (quer comprar, ou e-mail em branco) → o quiz
 """
 
 import html
@@ -30,6 +36,11 @@ CATEGORIAS_IA = {'duvida_uso', 'quer_comprar', 'outros'}
 # Depois de enviada, estas respostas esperam a cliente mandar dados; as outras encerram.
 TIPOS_AGUARDAM_CLIENTE = {'pedir_dados', 'chave_pix'}
 
+# Música: respostas com o link da compra/prévia DELA (só saem sozinhas se o pedido/prévia é dela sem dúvida)
+TIPOS_MUSICA_COM_LINK_DELA = {'musica_compra', 'musica_ajuste', 'musica_previa'}
+TIPOS_MUSICA = TIPOS_MUSICA_COM_LINK_DELA | {'musica_quiz'}
+_PODE_AJUSTAR = ('pode', 'andamento')   # musica.casos_de_uso.PODE / ANDAMENTO
+
 
 def _entregue_whatsapp(pedido: dict) -> bool:
     """Mesma regra de acesso da Estante para pedido do WhatsApp (livro já entregue)."""
@@ -44,14 +55,17 @@ class Decisao:
 
 
 def decidir(tipo: str, categoria: str, vinculo: Vinculo, produto: dict | None,
-            escreveu_para_chave_pix: bool, tem_comprovante: bool = False) -> Decisao:
+            escreveu_para_chave_pix: bool, tem_comprovante: bool = False, musica: dict | None = None) -> Decisao:
     """tem_comprovante: o e-mail trouxe imagem/PDF anexado. Com pedido não pago, é quase sempre
     o comprovante — responder "faça o Pix e mande o comprovante" seria errado; vai para o humano
-    conferir o pagamento."""
+    conferir o pagamento. `musica`: o contexto da Música (musica.integracao.contexto_atendimento) quando o e-mail é
+    dela — nunca recebe as respostas dos e-books (Estante, chave PIX, agente de IA)."""
     if tipo == 'ruido' or categoria in ('ruido', 'agradecimento'):
         return Decisao('sem_acao')
     if tipo == 'administrativo' or categoria in CATEGORIAS_HUMANO:
         return Decisao('a_responder')
+    if musica is not None:
+        return _decidir_musica(categoria, musica, tem_comprovante)
     if not vinculo.pedido and vinculo.candidatos:
         return Decisao('a_responder')  # nome ambíguo: humano escolhe entre os candidatos
 
@@ -75,6 +89,28 @@ def decidir(tipo: str, categoria: str, vinculo: Vinculo, produto: dict | None,
 
     if categoria in CATEGORIAS_IA and vinculo.pedido and produto:
         return Decisao('aguardando_aprovacao', 'ia')
+    return Decisao('a_responder')
+
+
+def _decidir_musica(categoria: str, musica: dict, tem_comprovante: bool) -> Decisao:
+    """Compra → área da compra (ou o ajuste); prévia → a prévia; nada → o quiz. Quem recebeu o presente, comprovante
+    anexado, "já paguei" sem compra achada e pedido de ajuste sem compra ficam com uma pessoa."""
+    situacao = musica.get('situacao')
+    if situacao in ('presente', 'pedido') or tem_comprovante:
+        return Decisao('a_responder')
+    if situacao == 'compra' and not musica.get('caminho'):
+        return Decisao('a_responder')   # pagou, mas sem o link da área da compra: nunca o quiz para quem já comprou
+    if situacao == 'compra':
+        if categoria == 'ajuste_musica':
+            return (Decisao('aguardando_aprovacao', 'musica_ajuste') if musica.get('ajuste') in _PODE_AJUSTAR
+                    else Decisao('a_responder'))   # fora do prazo, já usou ou a equipe já está refazendo
+        return Decisao('aguardando_aprovacao', 'musica_compra')
+    if situacao == 'previa' and musica.get('caminho'):
+        if categoria in ('quer_comprar', 'outros', 'duvida_uso', 'chave_pix'):
+            return Decisao('aguardando_aprovacao', 'musica_previa')
+        return Decisao('a_responder')   # "já paguei", "não abre", ajuste: uma pessoa confere
+    if categoria in ('quer_comprar', 'outros', 'chave_pix'):
+        return Decisao('aguardando_aprovacao', 'musica_quiz')
     return Decisao('a_responder')
 
 
@@ -151,8 +187,12 @@ def e_atrasada(recebido_em) -> bool:
 
 
 def montar_resposta(resposta_tipo: str, pedido: dict | None, produto: dict | None,
-                    nome_cliente: str, destinatario: str = '', atrasada: bool = False) -> str:
+                    nome_cliente: str, destinatario: str = '', atrasada: bool = False, musica: dict | None = None,
+                    vazio: bool = False, categoria: str = '') -> str:
     """Corpo interno (HTML) da resposta — a moldura da marca é aplicada no envio."""
+    if resposta_tipo in TIPOS_MUSICA:
+        return montar_resposta_musica(resposta_tipo, musica or {}, pedido, produto, nome_cliente, atrasada, vazio,
+                                      categoria)
     nome = html.escape(nome_cliente)
     ola = f'<p>Olá{", " + nome if nome else ""}! Tudo bem?</p>'
     if atrasada:
@@ -199,3 +239,73 @@ def montar_resposta(resposta_tipo: str, pedido: dict | None, produto: dict | Non
     else:
         raise ValueError(f'Tipo de resposta sem modelo fixo: {resposta_tipo}')
     return f'{ola}{corpo}{fim}'
+
+
+# ─── Música ──────────────────────────────────────────────────────────────────
+
+def _base_musica(musica: dict, pedido: dict | None) -> str:
+    """O endereço do site como nos outros e-mails da Música (musica/links.base: MUSICA_URL_PUBLICA, senão o domínio
+    onde ela comprou/fez o quiz); sem domínio, o do pedido ou o de APP_BASE_URL."""
+    from musica import links
+    return links.base(musica.get('dominio') or _dominio(pedido))
+
+
+def _link_musica(musica: dict, pedido: dict | None, ancora: str = '') -> str:
+    return f"{_base_musica(musica, pedido)}{musica['caminho']}{ancora}"
+
+
+def _link_quiz(musica: dict, pedido: dict | None) -> str:
+    from musica import idiomas
+    return f"{_base_musica(musica, pedido)}{idiomas.cfg(musica.get('idioma'))['prefixo']}/"
+
+
+def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None, produto: dict | None,
+                           nome_cliente: str, atrasada: bool = False, vazio: bool = False, categoria: str = '') -> str:
+    """A resposta da Música no idioma dela, com os textos de musica/conteudo/<idioma>/textos.json
+    ("atendimento_email") — nunca o texto dos e-books (Estante, livros, chave PIX)."""
+    from musica import idiomas
+    idioma = idiomas.valido(musica.get('idioma'))
+
+    def t(chave, **valores):
+        return idiomas.texto(idioma, f'atendimento_email.{chave}', **valores)
+
+    cor = (produto or {}).get('email_cor_primaria') or '#2d6a1f'
+    nome = html.escape(nome_cliente or '')
+    partes = [f"<p>{t('ola', nome=nome) if nome else t('ola_sem_nome')}</p>"]
+    if atrasada:
+        partes.append(f"<p>{t('demora')}</p>")
+    if vazio:
+        partes.append(f"<p>{t('em_branco')}</p>")
+    para = html.escape(musica.get('para') or t('alguem'))
+
+    if resposta_tipo in ('musica_compra', 'musica_ajuste', 'musica_previa'):
+        if not musica.get('caminho'):
+            raise ValueError('Música sem o caminho da compra/prévia')
+    if resposta_tipo == 'musica_compra':
+        link = _link_musica(musica, pedido)
+        partes += [f"<p>{t('compra', para=para)}</p>", _botao(link, t('compra_botao'), cor)]
+        if musica.get('video_pendente'):
+            partes += [f"<p>{t('compra_video')}</p>", _botao(_link_musica(musica, pedido, '#video'), t('compra_video_botao'), cor)]
+        if categoria == 'quer_comprar':
+            outra = _link_quiz(musica, pedido)
+            partes.append(f"<p>{t('compra_outra', link=html.escape(outra))}</p>")
+    elif resposta_tipo == 'musica_ajuste':
+        link = _link_musica(musica, pedido, '/ajustar')
+        if musica.get('ajuste') == 'andamento':
+            partes += [f"<p>{t('ajuste_continuar')}</p>", _botao(link, t('ajuste_continuar_botao'), cor)]
+        else:
+            partes += [f"<p>{t('ajuste')}</p>", _botao(link, t('ajuste_botao'), cor),
+                       f"<p>{t('ajuste_uma_vez', prazo=html.escape(musica.get('prazo') or ''))}</p>"]
+    elif resposta_tipo == 'musica_previa':
+        link = _link_musica(musica, pedido)
+        partes += [f"<p>{t('previa', para=para)}</p>", _botao(link, t('previa_botao'), cor),
+                   f"<p>{t('previa_pagar')}</p>"]
+    elif resposta_tipo == 'musica_quiz':
+        link = _link_quiz(musica, pedido)
+        partes += [f"<p>{t('quiz')}</p>", _botao(link, t('quiz_botao'), cor)]
+    else:
+        raise ValueError(f'Tipo de resposta da Música sem modelo: {resposta_tipo}')
+    partes += [f"<p style=\"font-size:14px; color:#666;\">{t('copiar')}<br>{html.escape(link)}</p>",
+               f"<p>{t('duvidas')}</p>",
+               f"<p>{t('fim')}<br>{html.escape(assinatura(produto))}</p>"]
+    return ''.join(partes)

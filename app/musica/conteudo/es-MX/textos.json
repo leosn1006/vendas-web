@@ -637,5 +637,31 @@
     "nao_deu": "No funcionó. Intenta de nuevo.",
     "sem_internet": "Sin conexión. Revisa tu internet e intenta de nuevo.",
     "ajuste_falhou": "No se pudo cambiar la letra en este momento: sigue como estaba y el cambio no se descontó. Intenta de nuevo."
+  },
+  "atendimento_email": {
+    "_como_usar": "Respuestas de la fila de atención por correo (fluxos/email_respostas.montar_resposta_musica). Sin comillas dobles rectas en los textos.",
+    "ola": "¡Hola, {nome}! ¿Cómo estás?",
+    "ola_sem_nome": "¡Hola! ¿Cómo estás?",
+    "demora": "Perdona la demora en responder.",
+    "em_branco": "Tu correo llegó en blanco, así que tal vez el mensaje no se envió completo. Te dejamos aquí lo que te puede ayudar:",
+    "alguem": "quien más quieres",
+    "compra": "La canción de {para} ya está lista, en una página solo tuya. Ahí la escuchas, la descargas y la envías cuando quieras:",
+    "compra_botao": "Abrir mi canción",
+    "compra_video": "Solo falta el videoclip: en la misma página eliges tus fotos y queda listo en pocos minutos, con la canción y la letra.",
+    "compra_video_botao": "Hacer mi video",
+    "compra_outra": "¿Quieres hacer otra canción? Solo empieza aquí: {link}",
+    "ajuste": "Claro que sí, y lo puedes hacer tú mismo aquí, desde el nombre hasta el estilo. Tus respuestas ya vienen llenas: cambia solo lo que quieras. Antes de crear la canción nueva, ves la letra; después escuchas las dos versiones y eliges con cuál te quedas.",
+    "ajuste_botao": "Cambiar mi canción",
+    "ajuste_uma_vez": "Puedes rehacerla <strong>una sola vez, gratis, hasta el {prazo}</strong>.",
+    "ajuste_continuar": "Ya empezaste a cambiar tu canción. Solo sigue aquí:",
+    "ajuste_continuar_botao": "Seguir con el cambio",
+    "previa": "La canción de {para} está guardada. Las dos versiones completas se liberan al instante, en cuanto se confirma el pago:",
+    "previa_botao": "Escuchar y terminar",
+    "previa_pagar": "En la página, solo toca <strong>Quiero la canción completa</strong>. Si tienes cualquier problema para pagar, responde este correo.",
+    "quiz": "Hacemos una canción solo para quien más quieres, con su nombre y sus recuerdos. Respondes unas preguntas rápidas y escuchas un fragmento antes de pagar:",
+    "quiz_botao": "Hacer mi canción",
+    "copiar": "Si el botón no funciona, copia y pega este enlace en tu navegador:",
+    "duvidas": "¿Tienes alguna duda? Solo responde este correo.",
+    "fim": "Con cariño,"
   }
 }

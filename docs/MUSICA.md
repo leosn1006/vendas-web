@@ -170,6 +170,8 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
 - **Conflitos:** se o admin já está refazendo, a página dela diz "Nossa equipe já está cuidando da sua música".
   Se o presente já foi enviado, a página avisa que o link é o mesmo: quem recebeu passa a ouvir a nova.
 - Admin: a música mostra "a cliente usou o ajuste grátis em …".
+- E-mail pedindo para mudar algo ("errei o nome") recebe sozinho o link do ajuste, se ainda pode: ver
+  `ATENDIMENTO_EMAIL.md`, seção "Música" (respostas da fila de atendimento em pt-BR e es-MX).
 
 ## Testes na landing (`inicio.html`)
 

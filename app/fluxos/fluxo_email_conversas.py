@@ -282,21 +282,41 @@ def _endereco_da_chave(destinatarios: list) -> str:
     return next((d for d in destinatarios if d not in proprias), destinatarios[0] if destinatarios else '')
 
 
-def _triar(texto: str, assunto: str, destinatario: str, anexos: list, escreveu_para_chave_pix: bool):
-    """Atalhos sem IA para os casos mais comuns e óbvios; o resto vai para o agente."""
+def _palavras(texto: str) -> list:
+    """As palavras do que a cliente escreveu, sem endereços de e-mail."""
+    return re.findall(r'\w+', re.sub(r'\S+@\S+', ' ', (texto or '').strip()))
+
+
+def _em_branco(texto: str, assunto: str, anexos: list) -> bool:
+    """Nada escrito: sem anexo, corpo sem palavras e assunto sem palavras dela (o "Re: …" de um e-mail nosso não conta;
+    "Errei o nome" só no assunto conta)."""
+    assunto_dela = '' if re.match(r'^\s*(re|res|r|fw|fwd|enc|rv|tr|aw|wg)\s*:', assunto or '', re.IGNORECASE) else assunto
+    return not anexos and not _palavras(texto) and not _palavras(assunto_dela)
+
+
+def _triar(texto: str, assunto: str, destinatario: str, anexos: list, escreveu_para_chave_pix: bool,
+           da_musica: bool = False, cliente_musica: bool | None = None):
+    """Atalhos sem IA para os casos mais comuns e óbvios; o resto vai para o agente. `da_musica`: o e-mail foi para a
+    Música (musica@) ou a pessoa tem música/prévia com a gente. `cliente_musica` (padrão = da_musica): a dica para a
+    IA de que é cliente — só com compra/prévia/presente achada."""
     from agente_triagem_email import TriagemEmail, triar_email
     curto = (texto or '').strip()
     if not anexos and len(curto) <= 60 and _REGEX_AGRADECIMENTO.match(curto):
         return TriagemEmail(tipo='vendas', categoria='agradecimento', motivo='Agradecimento curto')
+    palavras = _palavras(curto)
+    if da_musica and _em_branco(texto, assunto, anexos):
+        # Vazio para a Música: não é "confundiu a chave PIX" (ninguém vê o musica@ como chave) — a resposta manda o
+        # link dela (compra/prévia) ou o quiz, avisando que o e-mail chegou em branco.
+        return TriagemEmail(tipo='vendas', categoria='outros', motivo='E-mail vazio para a Música')
     # Chave PIX só no caso óbvio: vazio ou até 3 palavras além de endereços ("Pagamento",
     # "pudim@lsnlivros.com.br", "Fazer um pix"). "Não consigo fazer o Pix…" é dúvida de
     # pagamento (humano) — vai para a IA decidir.
-    palavras = re.findall(r'\w+', re.sub(r'\S+@\S+', ' ', curto))
     if (escreveu_para_chave_pix and not anexos and len(palavras) <= 3
             and not re.search(r'\bn[aã]o\b|consig', curto, re.IGNORECASE)):
         return TriagemEmail(tipo='vendas', categoria='chave_pix',
                             motivo='E-mail vazio/quase vazio para o endereço da chave PIX')
-    return triar_email(assunto, texto, destinatario, len(anexos))
+    return triar_email(assunto, texto, destinatario, len(anexos),
+                       da_musica=da_musica if cliente_musica is None else cliente_musica)
 
 
 def _ler_comprovantes(service, message_id: str, anexos: list) -> list:
@@ -323,15 +343,22 @@ def _ler_comprovantes(service, message_id: str, anexos: list) -> list:
 
 
 def _pode_enviar_sozinho(resposta_tipo: str, metodo_vinculo: str | None, thread_id: str,
-                         remetente_email: str) -> bool:
+                         remetente_email: str, confere: bool = False) -> bool:
     """Envio automático (sem o clique humano): só tipos liberados em EMAIL_ATENDIMENTO_AUTO_TIPOS,
     nunca a sugestão da IA, nunca vínculo por nome/comprovante, nunca num thread em que já
-    respondemos (anti-loop) e no máximo 1 por remetente a cada 24h."""
+    respondemos (anti-loop) e no máximo 1 por remetente a cada 24h.
+    Música: o link DELA (compra, ajuste, prévia) só sai sozinho com `confere` — a conversa, ou o e-mail do pedido/prévia
+    é o de quem escreveu. E-mail, telefone ou CPF escritos no corpo também são vínculo "forte", mas podem ser de outra
+    pessoa: aí vai pronto para a aprovação. O quiz (musica_quiz) não tem nada dela: sai como o pedir_dados."""
+    from fluxos.email_respostas import TIPOS_MUSICA_COM_LINK_DELA
     from fluxos.email_vinculo import METODOS_FORTES
     liberados = {t.strip() for t in os.getenv('EMAIL_ATENDIMENTO_AUTO_TIPOS', '').split(',') if t.strip()}
     if resposta_tipo not in liberados or resposta_tipo == 'ia':
         return False
-    if resposta_tipo not in ('pedir_dados', 'chave_pix') and metodo_vinculo not in METODOS_FORTES:
+    if resposta_tipo in TIPOS_MUSICA_COM_LINK_DELA:
+        if not confere:
+            return False
+    elif resposta_tipo not in ('pedir_dados', 'chave_pix', 'musica_quiz') and metodo_vinculo not in METODOS_FORTES:
         return False
     import database as db
     if db.thread_email_ja_respondido(thread_id):
@@ -365,8 +392,60 @@ def _resposta_ia(db, pedido: dict, texto: str) -> str | None:
     if not produto or pedido.get('email_bloqueado') or not texto:
         return None
     from agente_resposta_email_produto import responder_cliente_email_com_historico_produto
-    historico = db.buscar_historico_email_conversa(pedido['id'], limite=10)
-    return responder_cliente_email_com_historico_produto(texto, historico, produto, pedido)
+    try:
+        historico = db.buscar_historico_email_conversa(pedido['id'], limite=10)
+        return responder_cliente_email_com_historico_produto(texto, historico, produto, pedido)
+    except Exception as exc:
+        # Ex.: produto sem prompt_vendas_email (a Música, até 04/12/2026). Sem isto a análise inteira caía e o e-mail
+        # ia para a fila como "outros", sem o pedido; agora fica com o pedido, para uma pessoa responder.
+        logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Sugestão da IA indisponível para o pedido {pedido['id']}: {exc}")
+        return None
+
+
+def _contexto_musica(remetente_email, pedido, metodo, thread_id, alias_musica, destinatarios=()) -> dict | None:
+    """musica.integracao.contexto_atendimento; uma falha aqui nunca derruba o atendimento (segue como e-book)."""
+    try:
+        from musica.integracao import contexto_atendimento
+        return contexto_atendimento(remetente_email, pedido, metodo, thread_id, alias_musica, destinatarios)
+    except Exception as exc:
+        logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Contexto da Música falhou ({remetente_email}): {exc}")
+        return None
+
+
+def _pedido_da_musica(pedido: dict) -> bool | None:
+    """O pedido é da Música? None = não deu para saber (falha): quem chama manda para uma pessoa, nunca a Estante."""
+    try:
+        from musica.integracao import produto_vende_musica
+        return produto_vende_musica(pedido['produto_id'])
+    except Exception as exc:
+        logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Não deu para saber se o pedido {pedido.get('id')} é da Música: {exc}")
+        return None
+
+
+def contexto_musica_do_pedido(pedido, remetente_email, metodo, thread_id, alias_musica=None, destinatarios=()):
+    """O contexto da Música para um pedido já achado; pedido da Música (ou sem como saber) cujo contexto falhou vira
+    'pedido' (uma pessoa responde) — nunca cai nas respostas dos e-books. None = pedido de e-book."""
+    da_musica = _pedido_da_musica(pedido)
+    if da_musica is False:
+        return None
+    musica = _contexto_musica(remetente_email, pedido, metodo, thread_id, alias_musica, destinatarios)
+    return musica or {'situacao': 'pedido', 'produto_id': pedido['produto_id'], 'idioma': None, 'confere': False,
+                      'caminho': None}
+
+
+def _idioma_da_musica(musica: dict, triagem) -> dict:
+    """Sem compra nem prévia, o idioma é o do texto (a triagem diz): quem escreve em espanhol recebe a resposta e o
+    quiz do México, do produto da Música em espanhol."""
+    if musica['situacao'] or triagem.idioma != 'es' or (musica['idioma'] or '').startswith('es'):
+        return {**musica, 'idioma': musica['idioma'] or 'pt-BR'}
+    try:
+        from musica.integracao import produto_da_musica
+        produto = produto_da_musica('es-MX')
+    except Exception:
+        produto = None
+    if not produto:
+        return {**musica, 'idioma': musica['idioma'] or 'pt-BR'}   # sem o produto do México: texto e remetente juntos
+    return {**musica, 'idioma': 'es-MX', 'produto_id': produto['id']}
 
 
 def _processar_mensagem(service, db, message_id: str, envio_automatico: bool = True) -> None:
@@ -464,7 +543,7 @@ def _processar_mensagem(service, db, message_id: str, envio_automatico: bool = T
                 f"{registro['estado']} {registro['resposta_tipo'] or ''}")
 
     if envio_automatico and registro['resposta_tipo'] and _pode_enviar_sozinho(
-            registro['resposta_tipo'], vinculo.metodo, thread_id, remetente_email):
+            registro['resposta_tipo'], vinculo.metodo, thread_id, remetente_email, confere=analise['confere']):
         tentar('envio automático', lambda: enviar_resposta(atendimento_id, registro['resposta_html'],
                                                            por='sistema', automatica=True))
 
@@ -481,10 +560,26 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
                     if h['name'].lower() == 'subject'), '')
     texto, html, anexos = _extrair_conteudo(full.get('payload', {}))
     chave_pix = db.buscar_chave_pix_do_email(destinatarios)
-    escreveu_para_chave_pix = chave_pix is not None
+    # musica@ é chave PIX antiga da Música, mas ninguém a vê como chave: quem escreve para ela é cliente da Música
+    alias_musica = chave_pix['produto_id'] if chave_pix and chave_pix.get('vende_musica') else None
+    escreveu_para_chave_pix = chave_pix is not None and not alias_musica
     # Pista de produto só de chave de produto ativo (pascoa@ foi a chave de todos os produtos do site)
     produto_da_chave = chave_pix['produto_id'] if chave_pix and chave_pix['aponta_produto'] else None
-    triagem = _triar(texto, assunto, registro['destinatario'], anexos, escreveu_para_chave_pix)
+    # Antes da triagem: é da Música? (escreveu para a Música, respondeu ao presente ou tem prévia com este e-mail)
+    # Escreveu para a chave PIX de um e-book: é dos e-books, mesmo que tenha prévia da Música (só um pedido da Música
+    # achado no vínculo muda isso)
+    musica = (None if escreveu_para_chave_pix
+              else _contexto_musica(remetente_email, None, None, thread_id, alias_musica, destinatarios))
+    # A dica "cliente da Música" para a IA só com compra/prévia/presente: só ter escrito para o musica@ não faz de um
+    # aviso da Hotmart ou de um fornecedor um cliente (o atalho do e-mail em branco vale para o alias também)
+    triagem = _triar(texto, assunto, registro['destinatario'], anexos, escreveu_para_chave_pix,
+                     da_musica=musica is not None, cliente_musica=bool(musica and musica['situacao']))
+    if (musica and musica['situacao'] and triagem.tipo != 'vendas'
+            and triagem.categoria != 'agradecimento'):
+        # Quem tem compra/prévia nunca é administrativo nem ruído (a triagem de 03/12 jogou fora "quero ouvir
+        # completa"). Só ter escrito para o musica@ não basta: aviso da Hotmart, banco ou fornecedor segue a triagem.
+        triagem.motivo = f'{triagem.motivo} (cliente da Música: vendas)'
+        triagem.tipo, triagem.categoria = 'vendas', 'outros'
     registro.update(tipo=triagem.tipo, categoria=triagem.categoria, motivo_triagem=triagem.motivo[:255])
 
     if triagem.tipo == 'vendas' and triagem.categoria not in _CATEGORIAS_SEM_VINCULO:
@@ -494,12 +589,27 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
                            recebido_em=registro['recebido_em'])
     else:
         vinculo = Vinculo()
+    if vinculo.pedido:   # com o pedido, o contexto fica completo (compra, ajuste, vídeo)
+        if vinculo.pedido:
+            musica_do_pedido = contexto_musica_do_pedido(vinculo.pedido, remetente_email, vinculo.metodo, thread_id,
+                                                         alias_musica, destinatarios)
+            if musica_do_pedido:
+                musica = musica_do_pedido
+            elif musica:
+                vinculo = Vinculo()   # escreveu para a Música, mas o pedido achado é de e-book: não é sobre ele
+            # pedido de e-book e nada da Música antes: segue nos e-books (musica continua None)
+        elif not escreveu_para_chave_pix:
+            musica = _contexto_musica(remetente_email, None, vinculo.metodo, thread_id, alias_musica, destinatarios)
     pedido = vinculo.pedido
     produto_id = (pedido or {}).get('produto_id') or produto_da_chave
+    if musica:
+        musica = _idioma_da_musica(musica, triagem)
+        produto_id = musica['produto_id'] or produto_id   # a resposta sai do musica@ como "Canção de Presente"
     produto = db.get_produto_by_id(produto_id) if produto_id else None
 
     tem_comprovante = any(a['mime_type'] in _EXTENSOES_COMPROVANTE for a in anexos)
-    decisao = decidir(triagem.tipo, triagem.categoria, vinculo, produto, escreveu_para_chave_pix, tem_comprovante)
+    decisao = decidir(triagem.tipo, triagem.categoria, vinculo, produto, escreveu_para_chave_pix, tem_comprovante,
+                      musica=musica)
     resposta_html = None
     if decisao.resposta_tipo == 'ia':
         resposta_html = _resposta_ia(db, pedido, texto)
@@ -508,7 +618,9 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
             resposta_html = montar_resposta(decisao.resposta_tipo, pedido, produto,
                                             primeiro_nome(remetente_nome, (pedido or {}).get('contact_name')),
                                             destinatario=_endereco_da_chave(destinatarios),
-                                            atrasada=e_atrasada(registro['recebido_em']))
+                                            atrasada=e_atrasada(registro['recebido_em']), musica=musica,
+                                            vazio=_em_branco(texto, assunto, anexos),
+                                            categoria=triagem.categoria)
         except ValueError as exc:
             logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Resposta pronta não montada ({exc}) — vai pro humano")
     if decisao.resposta_tipo and not resposta_html:
@@ -521,7 +633,8 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
                     for c in vinculo.candidatos] or None,
         estado=decisao.estado, resposta_tipo=decisao.resposta_tipo, resposta_html=resposta_html,
     )
-    return {'texto': texto, 'html': html, 'anexos': anexos, 'pedido': pedido, 'vinculo': vinculo}
+    return {'texto': texto, 'html': html, 'anexos': anexos, 'pedido': pedido, 'vinculo': vinculo,
+            'confere': bool(musica and musica['confere'])}
 
 
 def _conferir_respondidos_no_gmail(service, db) -> None:

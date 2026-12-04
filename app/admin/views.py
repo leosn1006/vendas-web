@@ -4283,11 +4283,14 @@ _ROTULOS_CATEGORIA_ATENDIMENTO = {
     'pagou_e_cobrado': 'Já pagou', 'pagamento': 'Dúvida de pagamento', 'reclamacao': 'Reclamação',
     'quer_comprar': 'Quer comprar', 'duvida_uso': 'Dúvida de uso', 'agradecimento': 'Agradecimento',
     'administrativo': 'Administrativo', 'ruido': 'Ruído', 'outros': 'Outros',
+    'ajuste_musica': 'Quer mudar a música',
 }
 _ROTULOS_RESPOSTA_ATENDIMENTO = {
     'estante_pago': 'Link da Estante', 'estante_nao_pago_wpp': 'Estante + como pagar (WhatsApp)',
     'pagina_vendas_nao_pago': 'Link para finalizar a compra', 'chave_pix': 'Explica a chave PIX',
     'pedir_dados': 'Pede dados para achar o pedido', 'ia': 'Sugestão da IA',
+    'musica_compra': 'Música: link da compra', 'musica_ajuste': 'Música: link do ajuste',
+    'musica_previa': 'Música: link da prévia', 'musica_quiz': 'Música: link do quiz',
 }
 
 
@@ -4388,15 +4391,25 @@ def atendimento_email_vincular(atendimento_id):
         flash('Pedido não encontrado.', 'danger')
         return redirect(url_for('admin.atendimento_email_detalhe', atendimento_id=atendimento_id))
     produto = get_produto_by_id(pedido['produto_id'])
-    # Vincular à mão é pedir a resposta com a Estante: categoria fora do grupo da Estante vira acesso_estante
-    categoria = atendimento['categoria'] if atendimento['categoria'] in CATEGORIAS_ESTANTE else 'acesso_estante'
-    decisao = decidir('vendas', categoria, Vinculo(pedido=pedido, metodo='humano'), produto, False)
+    # Pedido da Música: a resposta é a da Música (área da compra, ajuste ou prévia), nunca a Estante dos e-books
+    from fluxos.fluxo_email_conversas import contexto_musica_do_pedido
+    musica = contexto_musica_do_pedido(pedido, atendimento.get('remetente_email'), 'humano',
+                                       atendimento.get('gmail_thread_id') or '')
+    if musica:
+        musica = {**musica, 'idioma': musica.get('idioma') or 'pt-BR'}
+        categoria = (atendimento['categoria'] if atendimento['categoria'] not in (None, 'administrativo', 'ruido',
+                                                                                  'agradecimento') else 'outros')
+    else:
+        # Vincular à mão é pedir a resposta com a Estante: categoria fora do grupo da Estante vira acesso_estante
+        categoria = atendimento['categoria'] if atendimento['categoria'] in CATEGORIAS_ESTANTE else 'acesso_estante'
+    decisao = decidir('vendas', categoria, Vinculo(pedido=pedido, metodo='humano'), produto, False, musica=musica)
     resposta_html = None
     if decisao.resposta_tipo and decisao.resposta_tipo != 'ia':
         try:
             resposta_html = montar_resposta(decisao.resposta_tipo, pedido, produto,
                                             primeiro_nome(atendimento.get('remetente_nome'), pedido.get('contact_name')),
-                                            atrasada=e_atrasada(atendimento.get('recebido_em')))
+                                            atrasada=e_atrasada(atendimento.get('recebido_em')), musica=musica,
+                                            categoria=categoria)
         except ValueError as e:
             flash(f'Resposta pronta não montada: {e}', 'warning')
     from fluxos.fluxo_resposta_atendimento import mudar_estado
