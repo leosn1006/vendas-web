@@ -9,6 +9,10 @@ from typing import Protocol
 from musica.dominio.modelos import Letra, PedidoGeracao, ResultadoGeracao
 
 
+class EmailNaoSaiu(Exception):
+    """O e-mail certamente não saiu: a falha foi antes de chegar ao Gmail (remetente, credencial, montagem)."""
+
+
 class ErroPassageiro(Exception):
     """Falha que vale tentar de novo (rede, 5xx ou erro transitório do provedor). Os adaptadores traduzem a do
     provedor para esta, e os casos de uso decidem a nova tentativa sem conhecer o provedor."""
@@ -107,6 +111,11 @@ class Repositorio(Protocol):
     def sms_guardados(self) -> list[dict]:
         """[{'email_chave', 'etapa', 'numero', 'musica_id', 'inicio'}] das séries com SMS guardado."""
     def parar_lembretes_email(self, chave_email: str) -> None: ...
+    def vendas_do_periodo(self, produto_id: int, inicio, fim) -> list[dict]:
+        """[{'pedido_id', 'pago_em', 'valor', 'email'}] dos pedidos pagos do produto no período."""
+    def links_de_lembrete(self, produto_id: int, inicio, fim) -> list[dict]:
+        """Links curtos marcados dos lembretes: [{'id', 'marca', 'criado_em', 'cliques_humanos', 'primeiro_clique_em',
+        'ultimo_clique_em', 'email', 'sms_partes'}] criados entre `inicio` e `fim`."""
     def musicas_vendidas(self, busca: str = '', limite: int = 200) -> list[dict]: ...
     def venda_da_musica(self, musica_id: int) -> dict | None: ...
     def rascunho_ativo(self, musica_id: int) -> dict | None:
@@ -164,5 +173,12 @@ class Notificador(Protocol):
             musica_id: int) -> int | None:
         """SMS pelo módulo do sistema (sms.servico): `montar_texto(link_curto)` devolve o texto com o link. Devolve o
         id do envio (None = não sai: SMS desligado, número inválido)."""
+
+    def link_lembrete(self, url_destino: str, dominio_base: str, etapa: str, musica_id: int) -> dict:
+        """Link curto marcado ('email-<etapa>-<n>') para o botão do lembrete por e-mail: {'id', 'endereco'}. Sem
+        domínio, levanta (quem chama manda o link direto)."""
+
+    def apagar_link(self, link_id: int) -> None:
+        """O e-mail não saiu: o link não conta como envio."""
 
     def equipe(self, mensagem: str) -> None: ...

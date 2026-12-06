@@ -32,14 +32,14 @@ def _db():
 
 def enviar(produto_id: int | None, telefone: str, montar_texto: Callable[[str], str], url_destino: str,
            dominio_base: str, origem: str, etapa: str | None = None, ref_tipo: str | None = None,
-           ref_id: int | None = None, minimo_minutos: int | None = None) -> int | None:
+           ref_id: int | None = None, minimo_minutos: int | None = None, marca: str | None = None) -> int | None:
     """Agenda um SMS. `montar_texto(link_curto)` devolve o texto já com o link (`dominio/m/<codigo>`). Devolve o id
     em sms_envios, ou None quando não sai (SMS desligado, número que não é celular, sem domínio para o link, ou o
     mesmo celular recebeu SMS há menos de `minimo_minutos` — de qualquer origem: duas músicas com e-mails diferentes
     não somam SMS no mesmo celular).
 
     Grava antes de chamar a Comtele (a tarefa só envia o que está 'pendente'): uma falha no meio nunca vira SMS
-    repetido."""
+    repetido. `marca`: o que o link curto mede (links_curtos.criar)."""
     if not config.ATIVO:
         logger.info(f'[SMS] Desligado (SMS_ATIVO=0): {origem} para ...{str(telefone)[-4:]} não enviado')
         return None
@@ -55,7 +55,7 @@ def enviar(produto_id: int | None, telefone: str, montar_texto: Callable[[str], 
             "AND criado_em > NOW() - INTERVAL %s MINUTE LIMIT 1", (numero, minimo_minutos), fetch_one=True):
         logger.info(f'[SMS] {origem}: {mascarar(numero)} recebeu SMS há menos de {minimo_minutos} min; não enviado')
         return None
-    link = links_curtos.criar(url_destino, origem, ref_tipo, ref_id)
+    link = links_curtos.criar(url_destino, origem, ref_tipo, ref_id, marca=marca)
     texto = sem_acento(montar_texto(links_curtos.endereco(dominio_base, link['codigo'])))
     status, erro = 'pendente', None
     if len(texto) > LIMITE:

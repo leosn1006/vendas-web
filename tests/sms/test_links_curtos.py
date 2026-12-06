@@ -62,3 +62,29 @@ def test_inexistente_vai_para_o_inicio_e_fica_registrado(banco, cliente):
     r = cliente.get('/m/ZZZZZZZ', headers=NAVEGADOR)
     assert r.status_code == 302 and r.headers['Location'] == '/'
     assert banco.acessos[-1]['link_id'] is None and banco.acessos[-1]['codigo'] == 'ZZZZZZZ'
+
+
+def test_marca_e_ultimo_clique(banco, cliente):
+    link = links_curtos.criar('https://x.com.br/a', 'musica_lembrete', 'musica', 9, marca='email-previa-1')
+    assert banco.links[link['id']]['marca'] == 'email-previa-1'
+    cliente.get(f"/m/{link['codigo']}", headers={'User-Agent': 'curl/8.4.0'})
+    assert banco.links[link['id']]['ultimo_clique_em'] is None                 # robô não marca
+    cliente.get(f"/m/{link['codigo']}", headers=NAVEGADOR)
+    assert banco.links[link['id']]['ultimo_clique_em'] is not None
+
+
+def test_apagar_so_link_sem_clique(banco, cliente):
+    sem = links_curtos.criar('https://x.com.br/a', 'musica_lembrete')
+    com = links_curtos.criar('https://x.com.br/b', 'musica_lembrete')
+    cliente.get(f"/m/{com['codigo']}", headers=NAVEGADOR)
+    links_curtos.apagar(sem['id'])
+    links_curtos.apagar(com['id'])
+    assert sem['id'] not in banco.links and com['id'] in banco.links
+
+
+def test_acesso_logo_depois_de_criado_e_verificador(banco, cliente):
+    """Antivírus/verificador de e-mail abre o link segundos depois de ele nascer, com cara de navegador."""
+    link = links_curtos.criar('https://x.com.br/a', 'musica_lembrete', marca='email-previa-1')
+    banco.links[link['id']]['recem_criado'] = 1
+    r = cliente.get(f"/m/{link['codigo']}", headers=NAVEGADOR)
+    assert r.status_code == 302 and banco.links[link['id']]['cliques_humanos'] == 0 and banco.acessos[-1]['robo'] == 1

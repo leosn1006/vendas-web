@@ -210,3 +210,9 @@ def test_webhook_exige_o_segredo(banco, monkeypatch):
     assert len(avisos) == 3
     monkeypatch.setattr(config, 'WEBHOOK_SEGREDO', '')
     assert c.post('/sms/comtele/status/', json={}).status_code == 404
+
+
+def test_marca_vai_no_link_curto(banco, agendados, monkeypatch):
+    monkeypatch.setattr(config_geral, 'EH_PRODUCAO', True)
+    envio = banco.envios[_enviar(marca='sms-previa-1')]
+    assert banco.links[envio['link_id']]['marca'] == 'sms-previa-1'

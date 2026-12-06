@@ -390,6 +390,31 @@ class RepositorioMysql:
                    WHERE pp.produto_id = p.id AND pp.padrao = 1 AND pp.ativo = 1)
                ORDER BY p.id LIMIT 1""", (idioma,), fetch_one=True)
 
+    def vendas_do_periodo(self, produto_id, inicio, fim):
+        """Os pedidos pagos do produto no período (pela data de pagamento, como a "Receita por campanha" da Analytics
+        Web), com o e-mail da pessoa (o da música; sem música, o do pedido)."""
+        return db.execute_query(
+            """SELECT p.id AS pedido_id, p.data_pagamento AS pago_em, p.valor_pago AS valor,
+                      LOWER(TRIM(COALESCE(MAX(m.email), p.email))) AS email
+               FROM pedidos p LEFT JOIN musicas m ON m.pedido_id = p.id AND m.rascunho_de IS NULL
+               WHERE p.produto_id = %s AND p.estado_id = 1000 AND p.data_pagamento BETWEEN %s AND %s
+               GROUP BY p.id""", (produto_id, inicio, fim), fetch_all=True) or []
+
+    def links_de_lembrete(self, produto_id, inicio, fim):
+        """Os links curtos marcados dos lembretes das músicas do produto criados entre `inicio` e `fim`. SMS que não
+        saiu (falhou, dev, ou link sem registro em sms_envios) fica de fora."""
+        return db.execute_query(
+            """SELECT l.id, l.marca, l.criado_em, l.cliques_humanos, l.primeiro_clique_em, l.ultimo_clique_em,
+                      LOWER(TRIM(m.email)) AS email, s.partes AS sms_partes
+               FROM links_curtos l
+               JOIN musicas m ON m.id = l.ref_id AND m.produto_id = %s
+               LEFT JOIN sms_envios s ON s.link_id = l.id
+               WHERE l.ref_tipo = 'musica' AND l.marca IS NOT NULL
+                 AND l.criado_em BETWEEN %s AND %s
+                 AND (s.id IS NOT NULL OR l.marca LIKE 'email-%%')
+                 AND (s.id IS NULL OR s.status NOT IN ('falhou', 'ignorado_dev'))""",
+            (produto_id, inicio, fim), fetch_all=True) or []
+
     def produto_vende_musica(self, produto_id):
         """O produto vende a Música (plano padrão com principal de música), em qualquer idioma ou canal — a mesma regra
         de produto_musica, sem filtrar idioma nem disponivel_web (o México vende pela Hotmart)."""

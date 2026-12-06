@@ -11,7 +11,7 @@ import logging
 import os
 
 import config
-from musica.portas import ErroPassageiro
+from musica.portas import EmailNaoSaiu, ErroPassageiro
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,11 @@ MODELOS_WHATSAPP = {
     'entrega_feita': {'categoria': 'MARKETING', 'parametros': 2},     # quem comprou, quem ganhou
 }
 
+
+
+def marca_lembrete(canal: str, etapa: str) -> str:
+    """'sms' + 'previa 1' -> 'sms-previa-1' (links_curtos.marca)."""
+    return f"{canal}-{etapa.replace(' ', '-')}"
 
 
 def _liberado_no_dev(endereco) -> bool:
@@ -48,17 +53,20 @@ class Notificador:
                 logger.info(f'[MUSICA][DEV] Cópia para {cc} retirada (fora de MUSICA_EMAIL_DEV_PERMITIDOS)')
                 cc = None
             logger.info(f'[MUSICA][DEV] E-mail liberado (MUSICA_EMAIL_DEV_PERMITIDOS) para {destino}: {assunto}')
-        from fluxos._email_gmail import enviar, wrapper_html
-        produto = self.repositorio.remetente_do_produto(produto_id)
-        from musica.idiomas import cfg, texto
-        idioma = produto.get('idioma')   # o produto de cada idioma escreve no idioma dele (rodapé e marca padrão)
-        nome = produto.get('email_nome_remetente') or produto.get('nome') or texto(idioma, 'geral.marca_padrao')
-        remetente = produto.get('email_remetente') or os.getenv('EMAIL_FROM', '')
-        cor = produto.get('email_cor_primaria') or '#E11D48'
-        pagina = wrapper_html(titulo_header=html.escape(nome), corpo_interno_html=html_corpo, nome_remetente=nome,
-                              cor_primaria=cor, cor_secundaria=produto.get('email_cor_secundaria') or cor,
-                              rodape=texto(idioma, 'email.rodape', marca=html.escape(nome)),
-                              lang=cfg(idioma)['html_lang'])
+        try:   # tudo antes do Gmail: se falhar aqui, é certo que o e-mail não saiu (o lembrete apaga o link curto)
+            from fluxos._email_gmail import enviar, wrapper_html
+            produto = self.repositorio.remetente_do_produto(produto_id)
+            from musica.idiomas import cfg, texto
+            idioma = produto.get('idioma')   # o produto de cada idioma escreve no idioma dele (rodapé e marca padrão)
+            nome = produto.get('email_nome_remetente') or produto.get('nome') or texto(idioma, 'geral.marca_padrao')
+            remetente = produto.get('email_remetente') or os.getenv('EMAIL_FROM', '')
+            cor = produto.get('email_cor_primaria') or '#E11D48'
+            pagina = wrapper_html(titulo_header=html.escape(nome), corpo_interno_html=html_corpo, nome_remetente=nome,
+                                  cor_primaria=cor, cor_secundaria=produto.get('email_cor_secundaria') or cor,
+                                  rodape=texto(idioma, 'email.rodape', marca=html.escape(nome)),
+                                  lang=cfg(idioma)['html_lang'])
+        except Exception as erro:
+            raise EmailNaoSaiu(f'{type(erro).__name__}: {erro}') from erro
         resultado = enviar(destinatario=destino, remetente=remetente, nome_remetente=nome, subject=assunto, html=pagina,
                            cc=cc) or {}
         return resultado.get('threadId')
@@ -117,7 +125,19 @@ class Notificador:
         # número não somam SMS.
         return servico.enviar(produto_id, telefone, montar_texto, url_destino, dominio_base, 'musica_lembrete',
                               etapa=etapa, ref_tipo='musica', ref_id=musica_id,
-                              minimo_minutos=cfg.LEMBRETES_INTERVALO_EMAIL)
+                              minimo_minutos=cfg.LEMBRETES_INTERVALO_EMAIL, marca=marca_lembrete('sms', etapa))
+
+    def link_lembrete(self, url_destino, dominio_base, etapa, musica_id):
+        """Link curto do botão do lembrete por e-mail, marcado (docs/MUSICA.md "De onde veio a compra")."""
+        import links_curtos
+        links_curtos.endereco(dominio_base, 'teste')   # sem domínio levanta antes de gravar (o link não abriria)
+        link = links_curtos.criar(url_destino, 'musica_lembrete', 'musica', musica_id,
+                                  marca=marca_lembrete('email', etapa))
+        return {'id': link['id'], 'endereco': links_curtos.endereco(dominio_base, link['codigo'])}
+
+    def apagar_link(self, link_id):
+        import links_curtos
+        links_curtos.apagar(link_id)
 
     def equipe(self, mensagem):
         logger.error(f'[MUSICA][ALERTA] {mensagem}')

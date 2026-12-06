@@ -59,7 +59,13 @@ Comtele a cada 15 min.
   - Os acessos são apagados em 90 dias (`sms.limpeza`, 04h23), porque IP é dado pessoal.
 - **Sem bloqueio por IP:** as operadoras põem milhares de clientes no mesmo IP (CGNAT). O admin mostra os códigos
   inexistentes por dia e os IPs que mais erram. Se aparecer um pico, a verificação do Turnstile é o próximo passo.
-- **Serve qualquer canal:** `links_curtos.criar(url, origem, ref_tipo, ref_id, expira_em)`.
+- **Serve qualquer canal:** `links_curtos.criar(url, origem, ref_tipo, ref_id, expira_em, marca)`.
+  - `marca` diz o que o link mede (desde dez/2026, migration 115). Nos lembretes da Música, é `canal-etapa-n`.
+  - O clique de pessoa grava também `ultimo_clique_em`.
+  - Acesso nos primeiros 10 s depois de o link nascer conta como robô (`CLIQUE_MINIMO_SEGUNDOS`): é verificador de
+    e-mail ou antivírus.
+  - `links_curtos.apagar(id)` remove um link sem clique cuja mensagem não saiu.
+  - Uso: o quadro "De onde veio a compra" da Analytics Web (`docs/MUSICA.md`).
 
 ## Música
 

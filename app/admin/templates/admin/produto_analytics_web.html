@@ -397,6 +397,108 @@
 {% endif %}
 {% endfor %}
 
+{% if origem and (origem.total or origem.lembretes) %}
+{# De onde veio a compra (Música, docs/MUSICA.md) #}
+{% set nomes_canal = {'email': 'E-mail', 'sms': 'SMS'} %}
+{% set nomes_etapa = {'letra': 'Letra', 'previa': 'Prévia', 'checkout': 'Checkout'} %}
+<div class="section-title">De onde veio a compra — por data_pagamento</div>
+<div class="section-subtitle" style="margin-top:-8px; margin-bottom:16px; color:#888; font-size:13px; line-height:1.6;">
+    {{ origem.total }} compra{{ 's' if origem.total != 1 else '' }} paga{{ 's' if origem.total != 1 else '' }} no período (fecha com a Receita abaixo; o quiz acima conta pela visita, e quem voltou
+    em outro aparelho vira outro pedido). Compra que veio de lembrete vai para o <strong>último lembrete que ela clicou</strong>
+    antes de pagar. O SMS é medido desde 14/11/2026; o e-mail, desde dez/2026 (antes disso, o e-mail não tinha link marcado).
+</div>
+{% if origem.total %}
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Origem</th>
+                    <th style="text-align:right;">Compras</th>
+                    <th style="text-align:right;">%</th>
+                    <th style="text-align:right;">R$</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for g in origem.grupos %}
+                <tr>
+                    <td style="min-width:180px;"><strong>{{ g.nome }}</strong><div style="color:var(--muted); font-size:12px;">{{ g.explica }}</div></td>
+                    <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ g.vendas }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ g.pct }}%</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(g.valor) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% if origem.lembretes %}
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Lembrete</th>
+                    <th style="text-align:right;">Enviados</th>
+                    <th style="text-align:right;">Clicaram</th>
+                    <th style="text-align:right;">Cliques</th>
+                    <th style="text-align:right;">Compras</th>
+                    <th style="text-align:right;">R$</th>
+                    <th style="text-align:right;">Custo SMS</th>
+                    <th style="text-align:right;">R$ por R$ 1</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in origem.lembretes %}
+                <tr>
+                    <td style="white-space:nowrap;">{{ nomes_canal.get(m.canal, m.canal) }} · {{ nomes_etapa.get(m.etapa, m.etapa) }} · {{ m.numero }}º</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ m.enviados }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ m.clicaram }}{% if m.enviados %} <span style="color:var(--muted)">({{ '%.1f'|format(100 * m.clicaram / m.enviados) }}%)</span>{% endif %}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ m.cliques }}</td>
+                    <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ m.vendas }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(m.valor) }}</td>
+                    <td style="text-align:right; font-family:var(--mono); color:var(--muted);">{{ '%.2f'|format(m.custo) if m.custo else '·' }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ m.retorno if m.retorno is not none else '·' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Horário do envio do lembrete (Brasília)</th>
+                    <th style="text-align:right;">Enviados</th>
+                    <th style="text-align:right;">Compras</th>
+                    <th style="text-align:right;">R$</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for f in origem.faixas %}
+                <tr>
+                    <td>{{ f.faixa|capitalize }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ f.enviados }}</td>
+                    <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ f.vendas }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(f.valor) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+<div class="section-subtitle" style="margin-top:-6px; margin-bottom:24px; font-size:13px; line-height:1.6;">
+    Madrugada 0h–6h · manhã 6h–12h · tarde 12h–18h · noite 18h–24h. "Clicaram": links com clique de pessoa (sem robôs e
+    sem clique nos primeiros {{ clique_minimo }} s, que é verificador de e-mail); "Cliques" soma todas as voltas (nos SMS de antes de dez/2026, pode incluir verificador).
+    {% if origem.voltas_media is not none %}Quem comprou por lembrete clicou, em média, <strong>{{ origem.voltas_media }}</strong> vez(es) nos lembretes (somando os cliques de depois da compra, quando ela volta para ouvir).{% endif %}
+    Custo do SMS a R$ {{ '%.2f'|format(custo_sms) }} por parte (SMS_CUSTO_UNITARIO).
+</div>
+{% endif %}
+
 <!-- ── Receita ─────────────────────────────────── -->
 {% if receita %}
 <div class="section-title">Receita — por data_pagamento (estado Pago via web)</div>

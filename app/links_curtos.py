@@ -19,6 +19,9 @@ TAMANHO = 7
 # nunca pode formá-los, em maiúscula ou minúscula.
 _PROIBIDOS = re.compile(r'aws|dump|wp-|backup|config', re.IGNORECASE)
 _CODIGO_VALIDO = re.compile(r'^[A-Za-z0-9]{4,16}$')
+# Acesso nos primeiros segundos depois de o link nascer é verificador de e-mail/antivírus (o SMS nem chegou à
+# operadora): não conta como clique, mesmo com cara de navegador.
+CLIQUE_MINIMO_SEGUNDOS = 10
 
 # Quem "clica" sem ser gente: pré-visualização de link (WhatsApp, iMessage = facebookexternalhit, Telegram...),
 # verificadores de e-mail/antivírus e clientes HTTP. Não contam como clique (o acesso fica registrado como robô).
@@ -41,15 +44,17 @@ def eh_robo(user_agent: str | None, metodo: str = 'GET') -> bool:
 
 
 def criar(url_destino: str, origem: str, ref_tipo: str | None = None, ref_id: int | None = None,
-          expira_em=None) -> dict:
-    """Grava um link novo; devolve {'id', 'codigo'}. Colisão de código (quase impossível) sorteia de novo."""
+          expira_em=None, marca: str | None = None) -> dict:
+    """Grava um link novo; devolve {'id', 'codigo'}. Colisão de código (quase impossível) sorteia de novo. `marca`:
+    o que este link mede (ex.: o lembrete 'email-previa-1' — docs/MUSICA.md "De onde veio a compra")."""
     from database import db
     for _ in range(5):
         codigo = gerar_codigo()
         try:
             link_id = db.execute_query(
-                "INSERT INTO links_curtos (codigo, url_destino, origem, ref_tipo, ref_id, expira_em) "
-                "VALUES (%s, %s, %s, %s, %s, %s)", (codigo, url_destino, origem, ref_tipo, ref_id, expira_em))
+                "INSERT INTO links_curtos (codigo, url_destino, origem, ref_tipo, ref_id, expira_em, marca) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (codigo, url_destino, origem, ref_tipo, ref_id, expira_em, marca))
             return {'id': link_id, 'codigo': codigo}
         except Exception as e:
             if 'Duplicate' not in str(e):
@@ -77,7 +82,14 @@ def _registrar(codigo, link, robo):
                       (request.headers.get('User-Agent') or '')[:300] or None, int(robo)))
     if link and not robo:
         db.execute_query("UPDATE links_curtos SET cliques_humanos = cliques_humanos + 1, "
-                         "primeiro_clique_em = COALESCE(primeiro_clique_em, NOW()) WHERE id = %s", (link['id'],))
+                         "primeiro_clique_em = COALESCE(primeiro_clique_em, NOW()), ultimo_clique_em = NOW() "
+                         "WHERE id = %s", (link['id'],))
+
+
+def apagar(link_id: int) -> None:
+    """Link criado para uma mensagem que não saiu (o Gmail recusou): não pode contar como envio."""
+    from database import db
+    db.execute_query("DELETE FROM links_curtos WHERE id = %s AND cliques_humanos = 0", (link_id,))
 
 
 @bp.route('/m/<codigo>', methods=['GET', 'HEAD'])
@@ -86,9 +98,11 @@ def abrir(codigo):
     link = None
     try:
         if _CODIGO_VALIDO.match(codigo):
-            link = db.execute_query("SELECT id, url_destino FROM links_curtos WHERE codigo = %s "
-                                    "AND (expira_em IS NULL OR expira_em > NOW())", (codigo,), fetch_one=True)
-        _registrar(codigo, link, eh_robo(request.headers.get('User-Agent'), request.method))
+            link = db.execute_query("SELECT id, url_destino, criado_em > NOW() - INTERVAL %s SECOND AS recem_criado "
+                                    "FROM links_curtos WHERE codigo = %s AND (expira_em IS NULL OR expira_em > NOW())",
+                                    (CLIQUE_MINIMO_SEGUNDOS, codigo), fetch_one=True)
+        robo = eh_robo(request.headers.get('User-Agent'), request.method) or bool(link and link.get('recem_criado'))
+        _registrar(codigo, link, robo)
     except Exception:
         logger.exception(f'[LINK CURTO] Falha ao abrir /m/{codigo[:40]}')
     # Inexistente ou expirado: a página inicial do domínio, em vez de um 404 seco.

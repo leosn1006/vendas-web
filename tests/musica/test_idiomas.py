@@ -264,7 +264,8 @@ def test_fora_do_brasil_o_checkout_aberto_conta_como_previa_nos_lembretes(s, mon
         monkeypatch.setattr(uc, '_agora', lambda m=minutos: agora + timedelta(minutes=m))
         uc.enviar_lembretes(s)
     assert len(s.notificador.emails) == 1
-    assert s.notificador.emails[0]['assunto'] == assunto and link in s.notificador.emails[0]['html']
+    assert s.notificador.emails[0]['assunto'] == assunto and link in s.notificador.links[0]['destino']
+    assert 'https://lsnlivros.com.br/m/E1' in s.notificador.emails[0]['html']   # o botão leva o link curto
 
 
 def test_textos_de_um_idioma_caem_no_portugues_quando_falta_a_frase():

@@ -27,6 +27,7 @@ class RepositorioMemoria:
     def __init__(self):
         self.musicas, self.vinculos, self.pedidos, self.itens = {}, {}, {}, {}
         self.geracoes_24h = 0
+        self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
         self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
 
@@ -230,6 +231,12 @@ class RepositorioMemoria:
         serie['sms_guardado'] = None
         return True
 
+    def vendas_do_periodo(self, produto_id, inicio, fim):
+        return [v for v in self.relatorio_vendas if inicio <= v['pago_em'] <= fim]
+
+    def links_de_lembrete(self, produto_id, inicio, fim):
+        return [l for l in self.relatorio_links if inicio <= l['criado_em'] <= fim]
+
     def sms_guardados(self):
         return [{'email_chave': c, 'etapa': e, 'numero': v['sms_guardado'], 'musica_id': v['musica_id'],
                  'inicio': v['inicio']} for (c, e), v in self.series.items() if v.get('sms_guardado') is not None]
@@ -296,7 +303,8 @@ class AgendaMemoria:
 class NotificadorMemoria:
     def __init__(self):
         self.emails, self.whatsapps, self.alertas, self.smss = [], [], [], []
-        self.falhar_sms = False
+        self.falhar_sms = self.falhar_link = self.falhar_email = False
+        self.links = []   # links curtos dos lembretes por e-mail
         self.cota, self.lembretes_no_dia = True, 0   # cota do Gmail livre; lembretes contados no "dia"
 
     def cota_livre(self):
@@ -309,6 +317,8 @@ class NotificadorMemoria:
         self.lembretes_no_dia += 1
 
     def email(self, produto_id, destino, assunto, html, cc=None):
+        if self.falhar_email:
+            raise self.falhar_email if isinstance(self.falhar_email, Exception) else RuntimeError('Gmail fora')
         self.emails.append({'produto_id': produto_id, 'destino': destino, 'assunto': assunto, 'html': html, 'cc': cc})
         return f'thread-{len(self.emails)}'
 
@@ -319,6 +329,17 @@ class NotificadorMemoria:
     def whatsapp_texto(self, telefone, texto, produto_id=None):
         self.whatsapps.append((telefone, 'texto', [texto], None))
         return f'wamid-{len(self.whatsapps)}'
+
+    def link_lembrete(self, url_destino, dominio_base, etapa, musica_id):
+        if self.falhar_link:
+            raise RuntimeError('banco fora')
+        link = {'id': len(self.links) + 1, 'destino': url_destino, 'marca': f"email-{etapa.replace(' ', '-')}",
+                'musica_id': musica_id}
+        self.links.append(link)
+        return {'id': link['id'], 'endereco': f"https://lsnlivros.com.br/m/E{link['id']}"}
+
+    def apagar_link(self, link_id):
+        self.links = [l for l in self.links if l['id'] != link_id]
 
     def sms(self, produto_id, telefone, montar_texto, url_destino, dominio_base, etapa, musica_id):
         if self.falhar_sms:

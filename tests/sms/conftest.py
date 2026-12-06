@@ -20,15 +20,17 @@ class BancoFalso:
     def execute_query(self, sql, params=(), fetch_one=False, fetch_all=False, return_rowcount=False):
         sql = ' '.join(sql.split())
         if sql.startswith('INSERT INTO links_curtos ('):
-            codigo, url, origem, ref_tipo, ref_id, expira = params
+            codigo, url, origem, ref_tipo, ref_id, expira, marca = params
             if any(l['codigo'] == codigo for l in self.links.values()):
                 raise Exception('Duplicate entry')
             i = next(self._ids)
             self.links[i] = {'id': i, 'codigo': codigo, 'url_destino': url, 'origem': origem, 'ref_tipo': ref_tipo,
-                             'ref_id': ref_id, 'cliques_humanos': 0, 'primeiro_clique_em': None}
+                             'ref_id': ref_id, 'cliques_humanos': 0, 'primeiro_clique_em': None, 'marca': marca,
+                             'ultimo_clique_em': None}
             return i
-        if sql.startswith('SELECT id, url_destino FROM links_curtos'):
-            return next((l for l in self.links.values() if l['codigo'] == params[0]), None)
+        if sql.startswith('SELECT id, url_destino, criado_em > NOW()'):
+            link = next((l for l in self.links.values() if l['codigo'] == params[1]), None)
+            return {**link, 'recem_criado': int(link.get('recem_criado', 0))} if link else None
         if sql.startswith('INSERT INTO links_curtos_acessos'):
             self.acessos.append(dict(zip(('codigo', 'link_id', 'ip', 'ua', 'robo'), params)))
             return len(self.acessos)
@@ -36,6 +38,11 @@ class BancoFalso:
             link = self.links[params[0]]
             link['cliques_humanos'] += 1
             link['primeiro_clique_em'] = link['primeiro_clique_em'] or 'agora'
+            link['ultimo_clique_em'] = 'agora'
+            return None
+        if sql.startswith('DELETE FROM links_curtos WHERE id'):
+            if self.links.get(params[0], {}).get('cliques_humanos') == 0:
+                del self.links[params[0]]
             return None
         if sql.startswith('INSERT INTO sms_envios'):
             i = next(self._ids)

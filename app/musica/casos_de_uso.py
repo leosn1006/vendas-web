@@ -13,7 +13,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 
 from musica import config, idiomas, links, mensagens
-from musica.portas import ErroPassageiro
+from musica.portas import EmailNaoSaiu, ErroPassageiro
 from musica.dominio import legenda, regras
 from musica.dominio import modelos as m_
 from musica.dominio import quiz as _quiz
@@ -864,19 +864,42 @@ def enviar_lembretes(s) -> int:
         respostas = musica['respostas']
         de = regras.primeiro_nome(respostas.get('de'))
         destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
-        assunto, corpo = mensagens.lembrete(etapa, numero, de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
-                                            destino, links.sem_lembretes(musica), idioma)
         sms_agora = _sms_agora(musica, numero, agora)
         if not email_livre:
             logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS "
                         f"({'agora' if sms_agora else 'guardado até a janela'}; cota/teto do e-mail)")
         else:
+            link = _link_do_lembrete(s, musica, etapa, numero, destino)
+            saiu = False
             try:
-                s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo)
-                s.notificador.contar_lembrete()
-                enviados += 1
+                assunto, corpo = mensagens.lembrete(
+                    etapa, numero, de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
+                    link['endereco'] if link else destino, links.sem_lembretes(musica), idioma)
             except Exception:
+                logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} não foi montado")
+                assunto = None
+            try:
+                if assunto is not None:
+                    saiu = (s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo)
+                            != 'dev-sem-envio')
+            except Exception as erro:
                 logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
+                # Apagar o link de um e-mail entregue deixa o botão morto (perde a venda); manter o de um que não saiu
+                # só soma 1 em "enviados". Por isso só apaga quando é certo que não saiu.
+                saiu = _talvez_saiu(erro)
+            else:
+                if assunto is not None:
+                    enviados += 1
+                    try:
+                        s.notificador.contar_lembrete()
+                    except Exception:
+                        logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} saiu, mas "
+                                         "não foi contado na cota")
+            if link and not saiu:
+                try:
+                    s.notificador.apagar_link(link['id'])   # não saiu (falha, ou dev): não conta como envio
+                except Exception:
+                    logger.exception(f"[MUSICA] Link {link['id']} do lembrete que não saiu não foi apagado")
         if sms_agora:
             _lembrete_sms(s, musica, etapa, numero, de, destino)
         elif etapa in ETAPAS_SMS and regras.celular_br(musica.get('whatsapp')):
@@ -889,6 +912,27 @@ def enviar_lembretes(s) -> int:
 
 
 ETAPAS_SMS = ('previa', 'checkout')   # quem já ouviu a prévia e não pagou (pedido do Bruno, 14/11/2026)
+
+
+def _talvez_saiu(erro) -> bool:
+    """O e-mail pode ter sido entregue apesar do erro? Não só quando a falha foi antes do Gmail (EmailNaoSaiu) ou o
+    Gmail recusou (HTTP 4xx); tempo esgotado, conexão caída, 5xx e erro desconhecido podem ter entregado."""
+    if isinstance(erro, EmailNaoSaiu):
+        return False
+    status = getattr(getattr(erro, 'resp', None), 'status', None)
+    return not (isinstance(status, int) and 400 <= status < 500)
+
+
+def _link_do_lembrete(s, musica, etapa, numero, destino):
+    """O link curto marcado do botão do e-mail (docs/MUSICA.md "De onde veio a compra"). Se falhar, o e-mail sai com o
+    link direto: a venda não depende da medição."""
+    try:
+        return s.notificador.link_lembrete(destino, links.base(musica.get('dominio')), f'{etapa} {numero}',
+                                           musica['id'])
+    except Exception:
+        logger.exception(f"[MUSICA] Link curto do lembrete {numero} ({etapa}) da música #{musica['id']} falhou; "
+                         "vai o link direto")
+        return None
 
 
 def _sms_agora(musica, numero, agora) -> bool:
@@ -938,6 +982,81 @@ def _lembrete_sms(s, musica, etapa, numero, de, destino) -> bool:
     except Exception:
         logger.exception(f"[MUSICA] SMS do lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
         return False
+
+
+ORIGEM_DIAS_ANTES = 30   # lembretes e compras de antes do período que ainda contam para atribuir (a série vale 3 dias)
+_GRUPOS_ORIGEM = (('site', 'Site (fluxo normal)', 'pagou antes de qualquer lembrete sair'),
+                  ('lembrete', 'Lembrete', 'clicou num lembrete e pagou — vai para o último que ela clicou'),
+                  ('sem_clique', 'Recebeu lembrete e pagou sem clicar',
+                   'voltou por conta própria depois de um lembrete'))
+
+
+def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
+    """O quadro "De onde veio a compra" da Analytics Web (docs/MUSICA.md): cada venda paga no período vai para um
+    grupo (regras.origem_da_venda) e, se veio de lembrete, para a marca dele (canal, etapa, nº) e a faixa de horário
+    do envio. Por marca: enviados e cliques no período, vendas, R$ e o custo do SMS. Lembretes e compras de até
+    ORIGEM_DIAS_ANTES antes do período entram só para atribuir: o lembrete de antes traz a compra do começo do período,
+    e a compra de antes "gasta" os lembretes que a trouxeram."""
+    desde = inicio - timedelta(days=ORIGEM_DIAS_ANTES)
+    links = s.repositorio.links_de_lembrete(produto_id, desde, fim)
+    por_pessoa = {}
+    for link in links:
+        if link.get('email'):   # sem e-mail não há pessoa: não atribui a ninguém
+            por_pessoa.setdefault(link['email'], []).append(link)
+    grupos = {chave: {'chave': chave, 'nome': nome, 'explica': explica, 'vendas': 0, 'valor': 0.0}
+              for chave, nome, explica in _GRUPOS_ORIGEM}
+    marcas, faixas, voltas = {}, {nome: {'faixa': nome, 'enviados': 0, 'vendas': 0, 'valor': 0.0}
+                                      for _, nome in regras.FAIXAS_HORARIO}, []
+
+    def marca(nome):
+        canal, etapa, numero = regras.partes_da_marca(nome)
+        return marcas.setdefault(nome, {'marca': nome, 'canal': canal, 'etapa': etapa, 'numero': numero,
+                                        'enviados': 0, 'clicaram': 0, 'cliques': 0, 'vendas': 0, 'valor': 0.0,
+                                        'custo': 0.0})
+    for link in links:
+        if not inicio <= link['criado_em'] <= fim:
+            continue   # dos ORIGEM_DIAS_ANTES dias antes: só para atribuir venda
+        m = marca(link['marca'])
+        m['enviados'] += 1
+        m['cliques'] += int(link.get('cliques_humanos') or 0)
+        m['clicaram'] += bool(regras.clique_antes(link, datetime.max))
+        m['custo'] += int(link.get('sms_partes') or 0) * custo_sms
+        faixas[regras.faixa_horario(link['criado_em'])]['enviados'] += 1
+    todas = sorted(s.repositorio.vendas_do_periodo(produto_id, desde, fim), key=lambda v: v['pago_em'])
+    vendas = [v for v in todas if v['pago_em'] >= inicio]
+    compra_anterior = {}
+    for venda in todas:
+        email = venda.get('email')
+        # Um lembrete só traz a compra seguinte a ele: na 2ª compra da mesma pessoa, valem os enviados depois da 1ª.
+        anterior = compra_anterior.get(email)
+        links_dela = [l for l in por_pessoa.get(email, []) if anterior is None or l['criado_em'] > anterior]
+        if email:
+            compra_anterior[email] = venda['pago_em']
+        if venda['pago_em'] < inicio:
+            continue   # compra de antes do período: só marca até onde os lembretes já trouxeram compra
+        valor = float(venda.get('valor') or 0)
+        origem = regras.origem_da_venda(venda['pago_em'], links_dela)
+        grupos[origem['grupo']]['vendas'] += 1
+        grupos[origem['grupo']]['valor'] += valor
+        if origem['link']:
+            m = marca(origem['link']['marca'])
+            m['vendas'] += 1
+            m['valor'] += valor
+            faixa = faixas[regras.faixa_horario(origem['link']['criado_em'])]
+            faixa['vendas'] += 1
+            faixa['valor'] += valor
+            voltas.append(origem['voltas'])
+    total = len(vendas)
+    for grupo in grupos.values():
+        grupo['pct'] = round(100 * grupo['vendas'] / total, 1) if total else 0.0
+    for m in marcas.values():
+        m['retorno'] = round(m['valor'] / m['custo'], 1) if m['custo'] else None   # R$ de venda por R$ 1 de SMS
+    ordem = {'letra': 0, 'previa': 1, 'checkout': 2}
+    return {'total': total, 'valor': sum(float(v.get('valor') or 0) for v in vendas),
+            'grupos': list(grupos.values()),
+            'lembretes': sorted(marcas.values(), key=lambda m: (m['canal'], ordem.get(m['etapa'], 9), m['numero'])),
+            'faixas': list(faixas.values()),
+            'voltas_media': round(sum(voltas) / len(voltas), 1) if voltas else None}
 
 
 def checkout_aberto(s, token) -> None:

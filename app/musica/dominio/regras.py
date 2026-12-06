@@ -355,3 +355,47 @@ def sms_agora(numero: int, hora: int, janela: tuple, sem_horario_ate: int) -> bo
     """O SMS do lembrete nº `numero` pode sair agora (`hora` = a hora no país dela)? Até o nº `sem_horario_ate`, a
     qualquer hora (ela acabou de sair do site); depois, só dentro da janela — fora dela fica guardado."""
     return numero <= sem_horario_ate or janela[0] <= hora < janela[1]
+
+
+# --------------------------------------------- de onde veio a compra (docs/MUSICA.md "De onde veio a compra")
+# Cada lembrete sai com um link curto marcado ('canal-etapa-n'). A venda é do lembrete cujo link a pessoa clicou por
+# último antes de pagar; sem clique, "recebeu lembrete e pagou sem clicar" (se algum saiu antes) ou "site".
+
+FAIXAS_HORARIO = ((0, 'madrugada'), (6, 'manhã'), (12, 'tarde'), (18, 'noite'))
+# Clique antes disso, depois do envio, é verificador de e-mail/antivírus. O link curto já não conta esses desde a
+# migration 115; aqui vale também para os cliques gravados antes dela. Um número só, o de links_curtos.
+from links_curtos import CLIQUE_MINIMO_SEGUNDOS  # noqa: E402
+
+
+def faixa_horario(quando: datetime) -> str:
+    return [nome for inicio, nome in FAIXAS_HORARIO if quando.hour >= inicio][-1]
+
+
+def partes_da_marca(marca: str) -> tuple:
+    """'sms-previa-1' -> ('sms', 'previa', 1). Marca fora do formato: (marca, '', 0)."""
+    pedacos = (marca or '').split('-')
+    if len(pedacos) == 3 and pedacos[2].isdigit():
+        return pedacos[0], pedacos[1], int(pedacos[2])
+    return marca, '', 0
+
+
+def clique_antes(link: dict, pago_em: datetime):
+    """O clique de pessoa mais recente deste link antes do pagamento (None = não clicou antes). Do link guardamos o
+    primeiro e o último clique: se o último foi depois de pagar, vale o primeiro."""
+    minimo = link['criado_em'] + timedelta(seconds=CLIQUE_MINIMO_SEGUNDOS)
+    for quando in (link.get('ultimo_clique_em'), link.get('primeiro_clique_em')):
+        if quando and minimo <= quando <= pago_em:
+            return quando
+    return None
+
+
+def origem_da_venda(pago_em: datetime, links_da_pessoa: list[dict]) -> dict:
+    """{'grupo': 'lembrete' | 'sem_clique' | 'site', 'link': o link do último clique (grupo lembrete), 'voltas':
+    cliques em lembretes enviados antes de pagar}. `links_da_pessoa`: os links de lembrete do e-mail de quem pagou
+    (de qualquer música dela — o lembrete pode ser da música A e a compra, da B)."""
+    antes = [l for l in links_da_pessoa if l['criado_em'] <= pago_em]
+    clicados = [(quando, l) for l in antes if (quando := clique_antes(l, pago_em))]
+    voltas = sum(int(l.get('cliques_humanos') or 0) for l in antes)
+    if clicados:
+        return {'grupo': 'lembrete', 'link': max(clicados, key=lambda t: t[0])[1], 'voltas': voltas}
+    return {'grupo': 'sem_clique' if antes else 'site', 'link': None, 'voltas': voltas}

@@ -116,6 +116,44 @@ A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou ou
   `lembrete_etapa` (a marca acima); `lembrete_desde`, `lembretes_enviados`, `lembrete_ultimo_em` e `sem_lembretes`
   ficaram sem uso.
 
+### De onde veio a compra (desde dez/2026; Analytics Web do produto)
+
+**Como funciona:**
+- **Cada lembrete sai com um link curto marcado**, por e-mail e por SMS (`links_curtos.marca` = `canal-etapa-n`, ex.:
+  `email-previa-1`, `sms-checkout-2`; migration 115). O link criado é o registro do envio, e a hora de criação é o
+  horário.
+- **Cliques:** o clique de pessoa soma `cliques_humanos` e grava `ultimo_clique_em`. O "não quero mais lembretes"
+  continua link direto.
+- **Falhas:**
+  - se o e-mail não saiu (o Gmail recusou, ou a falha foi antes do envio), o link é apagado e não conta como envio; tempo
+    esgotado, conexão caída ou erro 5xx do Gmail podem ter entregado, então o link fica;
+  - se o link curto falhar, o e-mail sai com o link direto;
+  - quem recebe "só por SMS" (teto ou cota do e-mail) não ganha link de e-mail.
+- **Histórico:** os SMS antigos (desde 14/11) ganharam a marca na migration. O e-mail só é medido a partir dela.
+
+**Atribuição** (`regras.origem_da_venda`, quadro montado por `casos_de_uso.origem_das_vendas`): cada compra paga no
+período (pela data de pagamento, como a Receita da tela) cai em um grupo só:
+- **lembrete:** o último lembrete que ela clicou antes de pagar, sem janela de tempo, é o dono da compra;
+- **recebeu lembrete e pagou sem clicar:** recebeu lembrete antes de pagar e não clicou;
+- **site (fluxo normal):** pagou antes de qualquer lembrete sair.
+
+**Regras da atribuição:**
+- **Pela pessoa (o e-mail), não pela música:** o lembrete pode ser da música A e a compra, da B.
+- **Um lembrete só traz a compra seguinte a ele.** Na 2ª compra da mesma pessoa, valem os lembretes enviados depois
+  da 1ª. Lembretes e compras de até 30 dias antes do período (`ORIGEM_DIAS_ANTES`) entram só para atribuir.
+- **Venda sem e-mail** não herda lembrete de ninguém.
+- **Clique nos primeiros 10 s depois do envio não conta** (`CLIQUE_MINIMO_SEGUNDOS`): é verificador de e-mail ou
+  antivírus. O próprio link curto já registra esse acesso como robô.
+- **Último clique:** do link guardamos o primeiro e o último clique. Se o último foi depois de pagar, vale o primeiro.
+
+**O que o quadro mostra, por lembrete:** enviados, quantos clicaram, cliques, compras, R$, custo do SMS
+(`SMS_CUSTO_UNITARIO`) e R$ de venda por R$ 1 de SMS. Também mostra a faixa de horário do envio (madrugada, manhã,
+tarde, noite) e a média de cliques de quem comprou por lembrete.
+
+**Por que pela música e não pela visita:** a compra é ligada pela música paga, não pelo pedido da visita (o quiz da tela
+conta por visita). 5,5% das vendas (16 dias até 06/12) foram pagas em outro pedido: ela voltou em outro aparelho ou
+depois de 24 h, que é exatamente quem os lembretes trazem.
+
 ## Refazer a música de uma compra (admin, desde 29/10/2026)
 
 Quando a cliente pede mudança depois de pagar (letra, nome, pronúncia, voz…): **Admin → 🎵 Músicas vendidas**

@@ -9,6 +9,7 @@ import pytest
 from musica import casos_de_uso as uc
 from musica import config, links, mensagens
 from musica.dominio import regras
+from musica.portas import EmailNaoSaiu
 from tests.musica.test_casos_de_uso import _com_previa
 
 MINUTOS, DIAS = config.LEMBRETES_MINUTOS['previa'], config.LEMBRETES_DIAS
@@ -220,10 +221,13 @@ def test_dois_emails_por_etapa(s, monkeypatch, etapa, primeiro):
     assert s.notificador.emails[0]['assunto'] == assunto_1
     html = s.notificador.emails[0]['html']
     assert f"/musica/p/{musica['token']}/sem-lembretes" in html
+    assert 'https://lsnlivros.com.br/m/E1' in html                            # o botão é o link curto marcado
+    link = s.notificador.links[0]
+    assert link['marca'] == f'email-{etapa}-1' and link['musica_id'] == musica['id']
     if etapa == 'checkout':
-        assert f"/pay/{musica['produto_id']}?pedido=777&amp;plano=videoclipe&amp;musica={musica['token']}" in html
+        assert f"/pay/{musica['produto_id']}?pedido=777&plano=videoclipe&musica={musica['token']}" in link['destino']
     else:
-        assert f"/musica/p/{musica['token']}" in html
+        assert link['destino'].endswith(f"/musica/p/{musica['token']}")
 
 
 def test_avancar_de_etapa_comeca_a_serie_da_nova(s, monkeypatch):
@@ -546,3 +550,109 @@ def test_sms_guardado_e_descartado_se_outra_musica_assume_a_serie(s):
     assert len(s.repositorio.sms_guardados()) == 1
     s.repositorio.salvar_serie('a@b.com', 'previa', DIA, DIA, 1, DIA, 2)       # outra música: o SMS era da antiga
     assert s.repositorio.sms_guardados() == []
+
+
+# ------------------------------------------------- link curto marcado no e-mail (de onde veio a compra)
+
+class _RecusaDoGmail(Exception):
+    resp = type('Resp', (), {'status': 429})()
+
+
+def test_gmail_recusou_o_link_nao_conta(s, monkeypatch):
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_email = _RecusaDoGmail('rateLimitExceeded')
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 0
+    assert s.notificador.links == []
+
+
+def test_tempo_esgotado_no_gmail_mantem_o_link(s, monkeypatch):
+    """Tempo esgotado pode ter entregado o e-mail: o botão dele não pode virar link morto."""
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_email = TimeoutError('The read operation timed out')
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert len(s.notificador.links) == 1
+
+
+class _ErroDoServidorDoGmail(Exception):
+    resp = type('Resp', (), {'status': 503})()
+
+
+def test_erro_5xx_do_gmail_mantem_o_link(s, monkeypatch):
+    """5xx pode ter entregado (a resposta se perdeu): o link fica."""
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_email = _ErroDoServidorDoGmail('backendError')
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert len(s.notificador.links) == 1
+
+
+def test_falha_antes_do_envio_apaga_o_link(s, monkeypatch):
+    """Remetente do produto não achado, credencial ausente etc.: o e-mail nem foi ao Gmail, não conta como enviado."""
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_email = EmailNaoSaiu("AttributeError: 'NoneType' object has no attribute 'get'")
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert s.notificador.links == []
+
+
+def test_erro_desconhecido_no_envio_mantem_o_link(s, monkeypatch):
+    """Resposta cortada depois do Gmail aceitar (IncompleteRead etc.): pode ter entregado, o link fica."""
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_email = ValueError('resposta cortada')
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert len(s.notificador.links) == 1
+
+
+def test_contador_da_cota_falhou_depois_do_envio_mantem_o_link(s, monkeypatch):
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+
+    def quebra():
+        raise ConnectionError('redis fora')
+    monkeypatch.setattr(s.notificador, 'contar_lembrete', quebra)
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1
+    assert len(s.notificador.links) == 1
+
+
+def test_lembrete_que_nao_monta_nao_derruba_a_rodada_nem_conta(s, monkeypatch):
+    _na_etapa(s, 'previa', 'x1@exemplo.com')
+    _na_etapa(s, 'previa', 'x2@exemplo.com')
+    _rodar(s, monkeypatch, DIA)
+    original = mensagens.lembrete
+    chamadas = []
+
+    def quebra_a_primeira(*args, **kwargs):
+        chamadas.append(1)
+        if len(chamadas) == 1:
+            raise KeyError('frase')
+        return original(*args, **kwargs)
+    monkeypatch.setattr(mensagens, 'lembrete', quebra_a_primeira)
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1
+    assert len(s.notificador.links) == 1
+
+
+def test_link_curto_falhou_o_email_sai_com_o_link_direto(s, monkeypatch):
+    musica = _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.falhar_link = True
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1
+    assert f"/musica/p/{musica['token']}\"" in s.notificador.emails[0]['html'].replace("'", '"')
+
+
+def test_so_por_sms_nao_cria_link_de_email(s, monkeypatch):
+    _com_celular(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    s.notificador.cota = False
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert s.notificador.links == [] and len(s.notificador.smss) == 1
+
+
+def test_no_dev_email_que_nao_saiu_nao_conta_como_enviado(s, monkeypatch):
+    _na_etapa(s, 'previa')
+    _rodar(s, monkeypatch, DIA)
+    monkeypatch.setattr(s.notificador, 'email', lambda *a, **k: 'dev-sem-envio')
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    assert s.notificador.links == []
