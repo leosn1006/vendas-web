@@ -117,8 +117,9 @@ def _maiuscula(texto):
 
 
 def lembrete(etapa, numero, de, para, link, link_sair, idioma=None):
-    """Lembrete `numero` (1, 2 ou 3) da `etapa` (letra, previa, checkout), com o link de sair no rodapé. Brasil: os
-    textos daqui (_LEMBRETES); outro idioma: os do textos.json dele ("lembretes", mesma estrutura)."""
+    """Lembrete `numero` (1 a 3; hoje saem 2 — config.LEMBRETES_MINUTOS) da `etapa` (letra, previa, checkout), com o
+    link de sair no rodapé. Brasil: os textos daqui (_LEMBRETES); outro idioma: os do textos.json dele ("lembretes",
+    mesma estrutura)."""
     from musica import idiomas
     e = html.escape
     if idiomas.valido(idioma) == idiomas.IDIOMA_PADRAO:
@@ -141,7 +142,8 @@ MARCA_SMS = 'Cancao de Presente'
 
 
 def _sms_frase(numero, inicio, musica, para_mim):
-    """O corpo de cada um dos 3 lembretes (1º avisa, 2º emociona, 3º último empurrão, sem urgência falsa)."""
+    """O corpo de cada lembrete (1º avisa, 2º emociona, 3º último empurrão, sem urgência falsa; o 3º está sem uso desde
+    06/12/2026 — config.LEMBRETES_MINUTOS tem 2 tempos)."""
     if numero == 1:
         return f'{_maiuscula(inicio + musica)} ficou pronta e esta guardada pra voce. Ouca de novo e finalize:'
     if numero == 2:
@@ -151,11 +153,11 @@ def _sms_frase(numero, inicio, musica, para_mim):
 
 
 def lembrete_sms(de, respostas, link, marca=None, numero=1):
-    """SMS que acompanha o lembrete `numero` (1, 2 ou 3) das etapas prévia e checkout (14/11/2026; o 1º texto veio do
-    Bruno). A marca vem primeiro (o remetente é um número curto compartilhado com outras empresas) e o link fica
-    sozinho no fim. Sem acento e com no máximo 160 caracteres (1 parte, docs/SMS.md): nomes longos são encurtados,
-    nunca vira 2 SMS. "a musica da Juliana" / "do Pedro" / "de Ana, Bia e Carla" (grupo ou outra pessoa) /
-    "a sua musica" (para mim)."""
+    """SMS que acompanha o lembrete `numero` (1 a 3; hoje saem 2) das etapas prévia e checkout (14/11/2026; o 1º
+    texto veio do Bruno). A marca vem primeiro (o remetente é um número curto compartilhado com outras empresas) e o
+    link fica sozinho no fim. Sem acento e com no máximo 160 caracteres (1 parte, docs/SMS.md): nomes longos são
+    encurtados, nunca vira 2 SMS. "a musica da Juliana" / "do Pedro" / "de Ana, Bia e Carla" (grupo ou outra pessoa)
+    / "a sua musica" (para mim)."""
     from musica.dominio import quiz, regras
     from sms.texto import LIMITE, sem_acento
 

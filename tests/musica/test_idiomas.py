@@ -223,14 +223,27 @@ def test_lembrete_do_brasil_nao_mudou():
     assert 'Oi, Patrícia!' in corpo and 'Não quer mais estes lembretes?' in corpo
 
 
-def test_janela_dos_lembretes_e_a_do_pais_da_musica():
-    """10h em Brasília = 7h na Cidade do México: o Brasil envia, o México espera as 8h de lá."""
-    serie = {'inicio': datetime(2026, 11, 18, 9, 0), 'desde': datetime(2026, 11, 18, 9, 0), 'enviados': 0}
+def test_janela_do_sms_e_a_do_pais_da_musica():
+    """10h em Brasília = 7h na Cidade do México: o SMS do 2º lembrete sai no Brasil e espera as 8h de lá no México.
+    O e-mail não tem janela (sai a qualquer hora nos dois)."""
     agora = datetime(2026, 11, 18, 10, 0)
-    hora_mx = uc._hora_local('es-MX', agora)
-    assert hora_mx == 7 and uc._hora_local('pt-BR', agora) is None
-    assert regras.proximo_lembrete(serie, None, agora, (15,), (8, 22), 3)[0] == 'enviar'
-    assert regras.proximo_lembrete(serie, None, agora, (15,), (8, 22), 3, hora_local=hora_mx) == (None, 0)
+    assert uc._hora_local('es-MX', agora) == 7 and uc._hora_local('pt-BR', agora) is None
+    assert uc._sms_agora({'idioma': 'pt-BR'}, 2, agora) is True
+    assert uc._sms_agora({'idioma': 'es-MX'}, 2, agora) is False
+    assert uc._sms_agora({'idioma': 'es-MX'}, 1, agora) is True
+
+
+@pytest.mark.parametrize('idioma,respostas', [('es-MX', RESPOSTAS_MX), ('pt-BR', None)])
+def test_lembrete_por_email_de_madrugada_nos_dois_paises(s, monkeypatch, idioma, respostas):
+    from tests.musica.conftest import RESPOSTAS
+    agora = datetime(2026, 11, 18, 3, 0)
+    s.repositorio.agora = agora
+    musica = uc.criar_musica(s, 30, dict(respostas or RESPOSTAS), 'lupita@ejemplo.com', '', '1.2.3.4', idioma=idioma)
+    s.repositorio.atualizar(musica['id'], status='previa_pronta')
+    for minutos in (0, 15):
+        monkeypatch.setattr(uc, '_agora', lambda m=minutos: agora + timedelta(minutes=m))
+        uc.enviar_lembretes(s)
+    assert len(s.notificador.emails) == 1
 
 
 @pytest.mark.parametrize('idioma,respostas,assunto,link', [
@@ -247,7 +260,7 @@ def test_fora_do_brasil_o_checkout_aberto_conta_como_previa_nos_lembretes(s, mon
     s.repositorio.agora = agora - timedelta(hours=1)
     musica = uc.criar_musica(s, 30, dict(respostas or RESPOSTAS), 'lupita@ejemplo.com', '', '1.2.3.4', idioma=idioma)
     s.repositorio.atualizar(musica['id'], status='previa_pronta', checkout_aberto_em=agora - timedelta(hours=1))
-    for minutos in (0, 20):
+    for minutos in (0, 30):   # 30 min: o 1º do checkout (Brasil); no México conta como prévia (15 min)
         monkeypatch.setattr(uc, '_agora', lambda m=minutos: agora + timedelta(minutes=m))
         uc.enviar_lembretes(s)
     assert len(s.notificador.emails) == 1

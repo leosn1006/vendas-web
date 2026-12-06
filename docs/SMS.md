@@ -63,8 +63,9 @@ Comtele a cada 15 min.
 
 ## Música
 
-- SMS **junto com cada e-mail de lembrete** das etapas `previa` e `checkout`: até 3 por etapa, 6 por visita, das 8h
-  às 22h, como os e-mails. A etapa `letra` não recebe.
+- SMS **junto com cada lembrete** das etapas `previa` e `checkout`: 2 por etapa, 4 por visita. A etapa `letra` não
+  recebe. O SMS do 1º lembrete sai a qualquer hora; o do 2º, só das 8h às 22h. Fora disso, fica guardado até a janela
+  abrir, se ela ainda não pagou (desde 06/12/2026; `docs/MUSICA.md` "Lembretes").
 - O número é o WhatsApp do quiz ou do checkout (`regras.celular_br`). O quiz avisa: "Vamos te avisar por SMS quando
   sua música estiver pronta."
 - Textos em `musica/mensagens.lembrete_sms`, **um para cada lembrete**. A marca vem primeiro, porque o remetente
@@ -74,7 +75,7 @@ Comtele a cada 15 min.
   |---|---|
   | 1º (15 min) | `Cancao de Presente: {nome}, a musica do Cesar ficou pronta e esta guardada pra voce. Ouca de novo e finalize: {link}` |
   | 2º (3 h) | `Cancao de Presente: {nome}, a musica do Cesar continua guardada. Falta so finalizar pra emocionar quem voce ama: {link}` |
-  | 3º (24 h) | `Cancao de Presente: {nome}, ainda da tempo! A musica do Cesar esta esperando por voce. Finalize aqui: {link}` |
+  | 3º (24 h, sem uso desde 06/12/2026) | `Cancao de Presente: {nome}, ainda da tempo! A musica do Cesar esta esperando por voce. Finalize aqui: {link}` |
 
   - "da/do/de" conforme o quiz; "a sua musica" (e "pra ouvir inteira" no 2º) quando é para a própria pessoa.
   - Sem urgência falsa: a música fica guardada 90 dias.

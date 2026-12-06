@@ -252,8 +252,8 @@ def para_quem_com_relacao(respostas: dict) -> str:
 
 # ------------------------------------------------------------------ lembretes (docs/MUSICA.md "Lembretes")
 # A série de cada etapa é DA PESSOA (o e-mail), guardada fora da música (repositorio.series_lembrete): uma música
-# nova, uma "outra versão" ou uma música que muda de etapa não recomeçam nem duplicam a série — no máximo 3 por etapa,
-# 9 no total, faça quantas músicas fizer.
+# nova, uma "outra versão" ou uma música que muda de etapa não recomeçam nem duplicam a série — no máximo os lembretes
+# da etapa (config.LEMBRETES_MINUTOS: hoje 2), faça quantas músicas fizer.
 
 ORDEM_ETAPAS = {'letra': 0, 'previa': 1, 'checkout': 2}
 
@@ -274,6 +274,11 @@ def chave_email(email) -> str:
     return str(email or '').strip(' ').lower()
 
 
+def minutos_da_etapa(minutos, etapa: str) -> tuple:
+    """Os tempos dos lembretes da etapa (config.LEMBRETES_MINUTOS é por etapa; uma tupla vale para todas)."""
+    return minutos[etapa] if isinstance(minutos, dict) else minutos
+
+
 def serie_acabou(serie: dict | None, agora: datetime, minutos: tuple, dias: int) -> bool:
     """A série de uma etapa já mandou todos os lembretes ou passou da validade (contada do início da série, não do
     relógio — trocar de música não estica a validade)."""
@@ -283,7 +288,7 @@ def serie_acabou(serie: dict | None, agora: datetime, minutos: tuple, dias: int)
 EM_PRODUCAO = ('escrevendo', 'gerando', 'processando')   # a música volta sozinha para a letra/prévia
 
 
-def escolher_lembretes(musicas: list[dict], series: dict, agora: datetime, minutos: tuple, dias: int) -> list[tuple]:
+def escolher_lembretes(musicas: list[dict], series: dict, agora: datetime, minutos, dias: int) -> list[tuple]:
     """Uma música por pessoa: [(música, etapa, série ou None, último lembrete da pessoa)]. `series`:
     {(chave_email, etapa): {'inicio', 'desde', 'enviados', 'ultimo_em', 'musica_id', 'musica_status'}}.
     - Escolhida: entre as músicas cuja série da etapa ainda tem lembrete pela frente, a que chegou mais longe no funil
@@ -311,7 +316,7 @@ def escolher_lembretes(musicas: list[dict], series: dict, agora: datetime, minut
         aptas = []
         for musica, etapa in grupo:
             serie = dela.get(etapa)
-            if serie_acabou(serie, agora, minutos, dias):
+            if serie_acabou(serie, agora, minutos_da_etapa(minutos, etapa), dias):
                 criada = musica.get('criado_em')
                 if not (criada and criada > serie['inicio'] + timedelta(days=dias)):
                     continue
@@ -327,17 +332,16 @@ def escolher_lembretes(musicas: list[dict], series: dict, agora: datetime, minut
     return escolhidas
 
 
-def proximo_lembrete(serie: dict | None, ultimo_da_pessoa, agora: datetime, minutos: tuple, janela: tuple, dias: int,
-                     intervalo_email: int = 0, hora_local: int | None = None):
-    """O que fazer agora com a série escolhida: ('zerar', 0) quando ela ainda não existe (o relógio começa agora);
-    ('enviar', n) com n = o lembrete mais recente já vencido (1, 2 ou 3 — se dois venceram fora do horário, sai só o
-    último, nunca dois seguidos); (None, 0) para esperar. `intervalo_email`: minutos mínimos desde o último lembrete
-    para esta pessoa, de qualquer etapa. `hora_local`: a hora no país da música (a janela de horário é a dela; o
-    resto das contas usa `agora`, o relógio do servidor); None = a de `agora` (Brasil)."""
+def proximo_lembrete(serie: dict | None, ultimo_da_pessoa, agora: datetime, minutos: tuple, dias: int,
+                     intervalo_email: int = 0):
+    """O que fazer agora com a série escolhida (`minutos` = os tempos da etapa dela): ('zerar', 0) quando ela ainda
+    não existe (o relógio começa agora); ('enviar', n) com n = o lembrete mais recente já vencido (se dois venceram —
+    rodada atrasada, troca de música —, sai só o último, nunca dois seguidos); (None, 0) para esperar.
+    `intervalo_email`: minutos mínimos desde o último lembrete para esta pessoa, de qualquer etapa. Sem janela de
+    horário: o e-mail sai a qualquer hora (a do SMS é `sms_agora`)."""
     if not serie:
         return 'zerar', 0
-    hora = agora.hour if hora_local is None else hora_local
-    if serie_acabou(serie, agora, minutos, dias) or not janela[0] <= hora < janela[1]:
+    if serie_acabou(serie, agora, minutos, dias):
         return None, 0
     vencidos = sum(1 for m in minutos if agora - serie['desde'] >= timedelta(minutes=m))
     if vencidos <= serie['enviados']:
@@ -345,3 +349,9 @@ def proximo_lembrete(serie: dict | None, ultimo_da_pessoa, agora: datetime, minu
     if ultimo_da_pessoa and agora - ultimo_da_pessoa < timedelta(minutes=intervalo_email):
         return None, 0   # acabou de receber outro
     return 'enviar', vencidos
+
+
+def sms_agora(numero: int, hora: int, janela: tuple, sem_horario_ate: int) -> bool:
+    """O SMS do lembrete nº `numero` pode sair agora (`hora` = a hora no país dela)? Até o nº `sem_horario_ate`, a
+    qualquer hora (ela acabou de sair do site); depois, só dentro da janela — fora dela fica guardado."""
+    return numero <= sem_horario_ate or janela[0] <= hora < janela[1]

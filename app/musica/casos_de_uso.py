@@ -735,16 +735,13 @@ def _avisar_video(s, musica, qual) -> bool:
 
 
 def lembrar_fotos_do_video(s) -> int:
-    """Na manutenção: quem comprou o videoclipe há mais de 24 h e ainda não fez o vídeo recebe, uma vez, "seu vídeo
-    está esperando as suas fotos" — dentro da janela dos lembretes, no horário do país dela."""
+    """Na manutenção: quem comprou o videoclipe há mais de config.VIDEO_LEMBRETE_FOTOS_HORAS, já recebeu o e-mail da
+    compra e ainda não fez o vídeo recebe, uma vez, "seu vídeo está esperando as suas fotos" — a qualquer hora (é
+    e-mail; ela acabou de comprar)."""
     enviados = 0
-    agora = _agora()
     if not s.notificador.cota_livre():
         return 0
-    for musica in s.repositorio.videos_esperando_fotos(24):
-        hora = _hora_local(_idioma(musica), agora)
-        if not config.LEMBRETES_JANELA[0] <= (agora.hour if hora is None else hora) < config.LEMBRETES_JANELA[1]:
-            continue
+    for musica in s.repositorio.videos_esperando_fotos(config.VIDEO_LEMBRETE_FOTOS_HORAS):
         try:
             enviados += _avisar_video(s, musica, 'fotos')
         except Exception:
@@ -795,10 +792,10 @@ def manutencao(s) -> dict:
             'presentes': enviar_presentes(s), 'lembretes_fotos': _sem_derrubar(lembrar_fotos_do_video, s)}
 
 
-def _sem_derrubar(rotina, s):
-    """Uma rotina secundária da manutenção que falhe não derruba o resto (o retorno vira None)."""
+def _sem_derrubar(rotina, s, *args):
+    """Uma rotina secundária que falhe não derruba o resto (o retorno vira None)."""
     try:
-        return rotina(s)
+        return rotina(s, *args)
     except Exception:
         logger.exception(f'[MUSICA] {rotina.__name__} falhou na manutenção')
         return None
@@ -814,34 +811,41 @@ def _hora_local(idioma, agora):
 
 
 def enviar_lembretes(s) -> int:
-    """Tarefa (a cada 5 min): e-mails para quem parou na letra, na prévia ou no checkout, 15 min, 3 h e 24 h depois
-    de a pessoa entrar na etapa — uma série por pessoa e etapa, de uma música só, no mínimo 2 h entre dois
-    (regras.escolher_lembretes / proximo_lembrete; docs/MUSICA.md "Lembretes"). Grava antes de enviar: uma falha no
-    Gmail não vira e-mail repetido na próxima rodada.
+    """Tarefa (a cada 5 min): lembretes para quem parou na letra, na prévia ou no checkout, nos tempos da etapa
+    (config.LEMBRETES_MINUTOS: 15 min/30 min e 3 h depois de a pessoa entrar nela) — uma série por pessoa e etapa,
+    de uma música só, no mínimo 2 h entre dois (regras.escolher_lembretes / proximo_lembrete; docs/MUSICA.md
+    "Lembretes"). Grava antes de enviar: uma falha no Gmail não vira e-mail repetido na próxima rodada.
+    O e-mail sai a qualquer hora; o SMS que o acompanha (prévia e checkout) também no 1º lembrete — do 2º em diante,
+    fora da janela de horário, fica guardado e sai na abertura dela (enviar_sms_guardados).
     Venda primeiro (cota_email.py): com a cota do Gmail estourada na última hora ou o teto do dia atingido, o
-    lembrete sai só por SMS (o e-mail fica de fora; o SMS é pela Comtele). O teto por rodada adia o resto para a
-    rodada seguinte (5 min), sem gravar nada — espalha o pico das 8h."""
+    lembrete sai só por SMS (o e-mail fica de fora; o SMS é pela Comtele). Do 2º lembrete em diante, o e-mail só usa
+    até LEMBRETES_RESERVA_DO_1O do teto: o resto fica para o 1º, que vende mais. O teto por rodada adia o resto para a
+    rodada seguinte (5 min), sem gravar nada."""
     agora, enviados, na_rodada = _agora(), 0, 0
     # Fora do Brasil o pagamento é na Hotmart (que tem a própria recuperação): lá não existe a etapa checkout — a
     # música conta como prévia (o lembrete leva à prévia, nunca ao nosso checkout em reais). Idioma que ainda não
     # vende (idiomas.py, 'vende'): nenhum lembrete.
     candidatas = [m if _idioma(m) == idiomas.IDIOMA_PADRAO else dict(m, em_checkout=0)
                   for m in s.repositorio.candidatas_lembrete() if idiomas.cfg(_idioma(m)).get('vende', True)]
+    _sem_derrubar(enviar_sms_guardados, s, candidatas, agora)
     escolhidas = regras.escolher_lembretes(candidatas, s.repositorio.series_lembrete(), agora,
                                            config.LEMBRETES_MINUTOS, config.LEMBRETES_DIAS)
     for musica, etapa, serie, ultimo in escolhidas:
         idioma = _idioma(musica)
         chave = regras.chave_email(musica['email'])
-        acao, numero = regras.proximo_lembrete(serie, ultimo, agora, config.LEMBRETES_MINUTOS, config.LEMBRETES_JANELA,
-                                               config.LEMBRETES_DIAS, config.LEMBRETES_INTERVALO_EMAIL,
-                                               _hora_local(idioma, agora))
+        acao, numero = regras.proximo_lembrete(serie, ultimo, agora,
+                                               regras.minutos_da_etapa(config.LEMBRETES_MINUTOS, etapa),
+                                               config.LEMBRETES_DIAS, config.LEMBRETES_INTERVALO_EMAIL)
         email_livre = False
         if acao == 'enviar':
             if na_rodada >= config.LEMBRETES_POR_RODADA:
                 break   # o resto fica para a próxima rodada (nada foi gravado para eles)
-            email_livre = (s.notificador.cota_livre()
-                           and s.notificador.lembrete_cabe_no_dia(config.LEMBRETES_EMAIL_POR_DIA))
-            if not email_livre and not (etapa in ETAPAS_SMS and regras.celular_br(musica.get('whatsapp'))):
+            tem_sms = etapa in ETAPAS_SMS and bool(regras.celular_br(musica.get('whatsapp')))
+            teto = config.LEMBRETES_EMAIL_POR_DIA
+            if numero > 1 and tem_sms and teto > 0:   # a reserva só vale para quem tem o SMS no lugar do e-mail
+                teto = max(1, int(teto * config.LEMBRETES_RESERVA_DO_1O))
+            email_livre = s.notificador.cota_livre() and s.notificador.lembrete_cabe_no_dia(teto)
+            if not email_livre and not tem_sms:
                 continue   # sem e-mail agora e sem SMS possível: não gasta a série, sai depois
             na_rodada += 1
         if acao == 'zerar':
@@ -862,8 +866,10 @@ def enviar_lembretes(s) -> int:
         destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
         assunto, corpo = mensagens.lembrete(etapa, numero, de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
                                             destino, links.sem_lembretes(musica), idioma)
+        sms_agora = _sms_agora(musica, numero, agora)
         if not email_livre:
-            logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS (cota/teto do e-mail)")
+            logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS "
+                        f"({'agora' if sms_agora else 'guardado até a janela'}; cota/teto do e-mail)")
         else:
             try:
                 s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo)
@@ -871,26 +877,67 @@ def enviar_lembretes(s) -> int:
                 enviados += 1
             except Exception:
                 logger.exception(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
-        _lembrete_sms(s, musica, etapa, numero, de, destino)
+        if sms_agora:
+            _lembrete_sms(s, musica, etapa, numero, de, destino)
+        elif etapa in ETAPAS_SMS and regras.celular_br(musica.get('whatsapp')):
+            try:
+                s.repositorio.guardar_sms(chave, etapa, numero)   # fora do horário: sai na abertura da janela
+            except Exception:
+                logger.exception(f"[MUSICA] SMS do lembrete {numero} ({etapa}) da música #{musica['id']} "
+                                 "não foi guardado")
     return enviados
 
 
 ETAPAS_SMS = ('previa', 'checkout')   # quem já ouviu a prévia e não pagou (pedido do Bruno, 14/11/2026)
 
 
-def _lembrete_sms(s, musica, etapa, numero, de, destino):
+def _sms_agora(musica, numero, agora) -> bool:
+    hora = _hora_local(_idioma(musica), agora)
+    return regras.sms_agora(numero, agora.hour if hora is None else hora, config.LEMBRETES_JANELA,
+                            config.LEMBRETES_SMS_SEM_HORARIO_ATE)
+
+
+def enviar_sms_guardados(s, candidatas, agora) -> int:
+    """O SMS de um lembrete que caiu fora do horário (guardado por enviar_lembretes) sai quando a janela abre — se a
+    música ainda é candidata a lembrete (não paga, sem pedido de parar, sem compra recente da pessoa) e continua na
+    mesma etapa, dentro da validade da série. Fora disso, é descartado. Fica guardado enquanto a janela não abre.
+    No máximo LEMBRETES_POR_RODADA por rodada: os da noite saem espalhados pela manhã, não todos às 8h."""
+    por_id = {m['id']: m for m in candidatas}
+    enviados = tentados = 0
+    for guardado in s.repositorio.sms_guardados():
+        if tentados >= config.LEMBRETES_POR_RODADA:
+            break   # o resto continua guardado para a rodada seguinte
+        musica, etapa, numero = por_id.get(guardado['musica_id']), guardado['etapa'], guardado['numero']
+        vale = (musica is not None and regras.etapa_lembrete(musica) == etapa
+                and agora - guardado['inicio'] <= timedelta(days=config.LEMBRETES_DIAS))
+        if vale and not _sms_agora(musica, numero, agora):
+            continue   # ainda fora do horário
+        if not s.repositorio.tirar_sms_guardado(guardado['email_chave'], etapa, numero) or not vale:
+            continue   # outra rodada já tirou (e mandou), ou não vale mais: descartado
+        de = regras.primeiro_nome(musica['respostas'].get('de'))
+        destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
+        tentados += 1
+        enviados += _lembrete_sms(s, musica, etapa, numero, de, destino)
+    if tentados:
+        logger.info(f'[MUSICA] SMS guardados da noite: {enviados} de {tentados} enviados nesta rodada')
+    return enviados
+
+
+def _lembrete_sms(s, musica, etapa, numero, de, destino) -> bool:
     """O SMS que acompanha o e-mail do lembrete (docs/SMS.md): só nas etapas prévia e checkout e com celular
-    brasileiro (o WhatsApp do quiz ou do checkout). Uma falha aqui nunca afeta o e-mail."""
+    brasileiro (o WhatsApp do quiz ou do checkout). Uma falha aqui nunca afeta o e-mail. True = saiu (None do
+    módulo de SMS = não saiu: celular que recebeu SMS há menos de 2 h, dev, desligado)."""
     telefone = regras.celular_br(musica.get('whatsapp'))
     if etapa not in ETAPAS_SMS or not telefone:
-        return
+        return False
     try:
         marca = (s.repositorio.remetente_do_produto(musica['produto_id']) or {}).get('email_nome_remetente')
-        s.notificador.sms(musica['produto_id'], telefone,
+        return bool(s.notificador.sms(musica['produto_id'], telefone,
                           lambda link: mensagens.lembrete_sms(de, musica['respostas'], link, marca, numero),
-                          destino, links.base(musica.get('dominio')), f'{etapa} {numero}', musica['id'])
+                          destino, links.base(musica.get('dominio')), f'{etapa} {numero}', musica['id']))
     except Exception:
         logger.exception(f"[MUSICA] SMS do lembrete {numero} ({etapa}) da música #{musica['id']} falhou")
+        return False
 
 
 def checkout_aberto(s, token) -> None:

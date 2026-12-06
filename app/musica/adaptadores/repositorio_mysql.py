@@ -122,11 +122,12 @@ class RepositorioMysql:
                                 "WHERE guid = %s", (guid,), fetch_one=True)
 
     def videos_esperando_fotos(self, horas):
-        """Compras com o videoclipe pagas há mais de `horas` (e há até 7 dias) cujo vídeo ainda não foi feito e que
-        ainda não receberam o lembrete das fotos."""
+        """Compras com o videoclipe pagas há mais de `horas` (e há até 7 dias), com o e-mail da compra já enviado
+        (o lembrete não chega antes da entrega que ensina a fazer o vídeo), cujo vídeo ainda não foi feito e que ainda
+        não receberam o lembrete das fotos."""
         linhas = db.execute_query(
             """SELECT DISTINCT m.* FROM musicas m
-               JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = 1000
+               JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = 1000 AND p.data_envio_ebook IS NOT NULL
                JOIN pedido_itens i ON i.pedido_id = m.pedido_id AND i.recurso = 'videoclipe'
                WHERE m.liberada_em <= NOW() - INTERVAL %s HOUR AND m.liberada_em >= NOW() - INTERVAL 7 DAY
                  AND m.video_status IS NULL AND m.video_lembrete_em IS NULL AND m.rascunho_de IS NULL
@@ -284,8 +285,25 @@ class RepositorioMysql:
             """INSERT INTO musica_lembretes (email_chave, etapa, inicio, desde, enviados, ultimo_em, musica_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON DUPLICATE KEY UPDATE inicio = VALUES(inicio), desde = VALUES(desde), enviados = VALUES(enviados),
-                                       ultimo_em = VALUES(ultimo_em), musica_id = VALUES(musica_id)""",
+                                       ultimo_em = VALUES(ultimo_em),
+                                       sms_guardado = IF(musica_id <=> VALUES(musica_id), sms_guardado, NULL),
+                                       musica_id = VALUES(musica_id)""",   # o SMS guardado é da música antiga
             (chave_email, etapa, inicio, desde, enviados, ultimo_em, musica_id))
+
+    def guardar_sms(self, chave_email, etapa, numero):
+        db.execute_query("UPDATE musica_lembretes SET sms_guardado = %s WHERE email_chave = %s AND etapa = %s",
+                         (numero, chave_email, etapa))
+
+    def tirar_sms_guardado(self, chave_email, etapa, numero):
+        return db.execute_query(
+            """UPDATE musica_lembretes SET sms_guardado = NULL
+               WHERE email_chave = %s AND etapa = %s AND sms_guardado = %s""",
+            (chave_email, etapa, numero), return_rowcount=True) == 1
+
+    def sms_guardados(self):
+        return db.execute_query(
+            """SELECT email_chave, etapa, sms_guardado AS numero, musica_id, inicio
+               FROM musica_lembretes WHERE sms_guardado IS NOT NULL""", fetch_all=True) or []
 
     # ---------------------------------------------------------- admin: músicas vendidas e rascunhos
 

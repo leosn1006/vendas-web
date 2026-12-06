@@ -108,6 +108,7 @@ class RepositorioMemoria:
         return [self.por_id(m['id']) for m in self.musicas.values()
                 if m['liberada_em'] and agora - timedelta(days=7) <= m['liberada_em'] <= limite
                 and not m['video_status'] and not m['video_lembrete_em']
+                and (self.pedidos.get(m['pedido_id']) or {}).get('data_envio_ebook', 'enviado')   # sem a chave: enviado
                 and not m.get('rascunho_de') and 'videoclipe' in self.itens.get(m['pedido_id'], ())]
 
     def marcar_liberada(self, musica_id, pedido_id):
@@ -212,8 +213,26 @@ class RepositorioMemoria:
                 for k, v in copy.deepcopy(self.series).items() if agora - v['inicio'] <= timedelta(days=8)}
 
     def salvar_serie(self, chave_email, etapa, inicio, desde, enviados, ultimo_em, musica_id):
+        anterior = self.series.get((chave_email, etapa)) or {}
         self.series[(chave_email, etapa)] = {'inicio': inicio, 'desde': desde, 'enviados': enviados,
-                                             'ultimo_em': ultimo_em, 'musica_id': musica_id}
+                                             'ultimo_em': ultimo_em, 'musica_id': musica_id,
+                                             'sms_guardado': anterior.get('sms_guardado')   # como o UPSERT: só
+                                             if anterior.get('musica_id') == musica_id else None}   # na mesma música
+
+    def guardar_sms(self, chave_email, etapa, numero):
+        if (chave_email, etapa) in self.series:
+            self.series[(chave_email, etapa)]['sms_guardado'] = numero
+
+    def tirar_sms_guardado(self, chave_email, etapa, numero):
+        serie = self.series.get((chave_email, etapa))
+        if not serie or serie.get('sms_guardado') != numero:
+            return False
+        serie['sms_guardado'] = None
+        return True
+
+    def sms_guardados(self):
+        return [{'email_chave': c, 'etapa': e, 'numero': v['sms_guardado'], 'musica_id': v['musica_id'],
+                 'inicio': v['inicio']} for (c, e), v in self.series.items() if v.get('sms_guardado') is not None]
 
     def rascunho_ativo(self, musica_id):
         return next((self.por_id(m['id']) for m in sorted(self.musicas.values(), key=lambda m: m['id'])

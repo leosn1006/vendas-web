@@ -50,10 +50,14 @@ LIMITE_AJUSTES_CLIENTE = _int('MUSICA_LIMITE_AJUSTES_CLIENTE', 3)
 TENTATIVAS_AJUSTE_CLIENTE = 3
 RECOMECOS_AJUSTE_CLIENTE = 5   # quantas vezes ela pode começar um ajuste (desistir e recomeçar custa letra da OpenAI)
 
-# Lembretes por e-mail para quem parou na letra, na prévia ou no checkout (docs/MUSICA.md "Lembretes"): minutos depois
-# de entrar na etapa, horário em que podem sair (Brasília; fora dele esperam a manhã) e por quantos dias valem.
-LEMBRETES_MINUTOS = (15, 180, 1440)
+# Lembretes para quem parou na letra, na prévia ou no checkout (docs/MUSICA.md "Lembretes"): minutos depois de entrar
+# na etapa, por etapa (dez/2026: 92% compram em 30 min e 98% em 24 h — o de 24 h saiu; o checkout espera 30 min, porque
+# muita gente ainda está pagando aos 15) e por quantos dias a série vale. O e-mail sai a qualquer hora (a Música vende
+# 24 h); o SMS do 1º lembrete também. Do 2º em diante, o SMS só sai na janela (hora do país dela): fora dela fica
+# guardado e sai na abertura da janela, se ela ainda não pagou.
+LEMBRETES_MINUTOS = {'letra': (15, 180), 'previa': (15, 180), 'checkout': (30, 180)}
 LEMBRETES_JANELA = (8, 22)
+LEMBRETES_SMS_SEM_HORARIO_ATE = 1   # SMS dos lembretes até este número saem a qualquer hora
 LEMBRETES_DIAS = 3
 # Música criada até N horas depois de uma compra (com o mesmo e-mail) nunca recebe lembrete: é ela refazendo ou
 # testando, não outra venda (dez/2026: pagou, fez outra 17 min depois e, 24 h depois, recebeu 3 lembretes dela — "já
@@ -63,6 +67,8 @@ LEMBRETES_HORAS_DEPOIS_DA_COMPRA = _int('MUSICA_LEMBRETES_HORAS_DEPOIS_DA_COMPRA
 # teto de lembretes por e-mail por dia (0 = desligados) e por rodada de 5 min (espalha o pico das 8h).
 LEMBRETES_EMAIL_POR_DIA = _int('MUSICA_LEMBRETES_EMAIL_POR_DIA', 300)
 LEMBRETES_POR_RODADA = _int('MUSICA_LEMBRETES_POR_RODADA', 20)
+# O 2º lembrete em diante só usa e-mail até esta fração do teto do dia: o resto fica para o 1º, que vende mais.
+LEMBRETES_RESERVA_DO_1O = 0.8
 LEMBRETES_INTERVALO_EMAIL = 120   # minutos mínimos entre dois lembretes para o mesmo e-mail (de qualquer música)
 
 # Presente por e-mail que não chegou (erro no envio ou devolução, quase sempre caixa lotada): até 4 envios no mesmo
@@ -72,6 +78,9 @@ PRESENTE_ESPERAS_HORAS = (1, 2, 4)
 
 # Videoclipe: letra como legenda (transcrição da OpenAI, uns R$ 0,10 por música). 0 desliga.
 LEGENDA_VIDEO = os.getenv('MUSICA_LEGENDA_VIDEO', '1') == '1'
+# Quem comprou o videoclipe e não fez o vídeo recebe "seu vídeo está esperando as suas fotos" N horas depois da compra,
+# a qualquer hora (dez/2026: quem não faz o vídeo logo não volta; antes eram 24 h).
+VIDEO_LEMBRETE_FOTOS_HORAS = _int('MUSICA_VIDEO_LEMBRETE_FOTOS_HORAS', 2)
 
 # Anti-robô (Cloudflare Turnstile, opcional).
 TURNSTILE_SITE_KEY = os.getenv('TURNSTILE_SITE_KEY', '')

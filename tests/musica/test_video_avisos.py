@@ -52,13 +52,13 @@ def test_video_pronto_em_espanhol(s):
     assert 'Ver mi video' in aviso['html']
 
 
-def test_lembrete_das_fotos_depois_de_24h_uma_vez_e_so_na_janela(s, monkeypatch):
+def test_lembrete_das_fotos_depois_de_2h_uma_vez_a_qualquer_hora(s, monkeypatch):
     musica = _com_previa(s)
     _pagar(s, musica, recursos=('musica', 'videoclipe'))
-    s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=25))
-    monkeypatch.setattr(uc, '_agora', lambda: datetime(2026, 12, 2, 3, 0))   # madrugada: fora da janela
-    assert uc.lembrar_fotos_do_video(s) == 0
-    monkeypatch.setattr(uc, '_agora', lambda: datetime(2026, 12, 2, 10, 0))
+    monkeypatch.setattr(uc, '_agora', lambda: datetime(2026, 12, 2, 3, 0))   # madrugada: também sai
+    s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=1, minutes=50))
+    assert uc.lembrar_fotos_do_video(s) == 0                          # ainda não deu 2 h
+    s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=2, minutes=5))
     antes = len(s.notificador.emails)
     assert uc.lembrar_fotos_do_video(s) == 1
     aviso = s.notificador.emails[antes]
@@ -80,7 +80,6 @@ def test_lembrete_das_fotos_nao_vai_para_quem_ja_fez_ou_nao_comprou_video(s, mon
 def test_lembrete_das_fotos_em_espanhol(s, monkeypatch):
     musica = _paga_idioma(s)
     s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=26))
-    monkeypatch.setattr(uc, '_agora', lambda: datetime(2026, 12, 2, 12, 0))   # 12h Brasília = 9h CDMX: na janela
     antes = len(s.notificador.emails)
     assert uc.lembrar_fotos_do_video(s) == 1
     aviso = s.notificador.emails[antes]
@@ -131,4 +130,15 @@ def test_aviso_do_video_espera_a_cota_e_nao_se_perde(s, monkeypatch):
     assert uc.lembrar_fotos_do_video(s) == 0
     assert s.repositorio.por_id(musica['id'])['video_lembrete_em'] is None      # não marcou: sai depois
     s.notificador.cota = True
+    assert uc.lembrar_fotos_do_video(s) == 1
+
+
+def test_lembrete_das_fotos_espera_o_email_da_compra(s, monkeypatch):
+    """Com a cota do Gmail estourada, a entrega pode atrasar: o "falta suas fotos" não chega antes dela."""
+    musica = _com_previa(s)
+    _pagar(s, musica, recursos=('musica', 'videoclipe'))
+    s.repositorio.atualizar(musica['id'], liberada_em=datetime.now() - timedelta(hours=3))
+    s.repositorio.pedidos[500]['data_envio_ebook'] = None
+    assert uc.lembrar_fotos_do_video(s) == 0
+    s.repositorio.pedidos[500]['data_envio_ebook'] = datetime.now()
     assert uc.lembrar_fotos_do_video(s) == 1

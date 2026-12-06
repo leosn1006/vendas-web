@@ -1,6 +1,7 @@
-"""Lembretes da Música: quem parou na letra, na prévia ou no checkout recebe e-mails 15 min, 3 h e 24 h depois de
-entrar na etapa, das 8h às 22h. A série é da PESSOA (o e-mail), uma por etapa: no máximo 3 por etapa, 9 no total,
-faça quantas músicas fizer (docs/MUSICA.md "Lembretes")."""
+"""Lembretes da Música: quem parou na letra ou na prévia recebe lembretes 15 min e 3 h depois de entrar na etapa; no
+checkout, 30 min e 3 h. O e-mail sai a qualquer hora; o SMS do 2º lembrete, só das 8h às 22h (fora disso fica guardado
+até a janela abrir). A série é da PESSOA (o e-mail), uma por etapa, faça quantas músicas fizer (docs/MUSICA.md
+"Lembretes")."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,7 +11,7 @@ from musica import config, links, mensagens
 from musica.dominio import regras
 from tests.musica.test_casos_de_uso import _com_previa
 
-MINUTOS, JANELA, DIAS = config.LEMBRETES_MINUTOS, config.LEMBRETES_JANELA, config.LEMBRETES_DIAS
+MINUTOS, DIAS = config.LEMBRETES_MINUTOS['previa'], config.LEMBRETES_DIAS
 DIA = datetime(2026, 10, 27, 10, 0)   # dentro da janela
 
 
@@ -42,28 +43,45 @@ def test_etapa(musica, etapa):
     (timedelta(minutes=15), 0, ('enviar', 1)),
     (timedelta(hours=2), 1, (None, 0)),
     (timedelta(hours=3), 1, ('enviar', 2)),
-    (timedelta(hours=24), 2, ('enviar', 3)),
+    (timedelta(hours=24), 2, (None, 0)),           # não existe mais o 3º (24 h)
     (timedelta(hours=5), 0, ('enviar', 2)),        # venceram dois: sai só o mais recente
 ])
 def test_tempos(depois, enviados, acao):
-    assert regras.proximo_lembrete(_serie(DIA - depois, enviados), None, DIA, MINUTOS, JANELA, DIAS) == acao
+    assert regras.proximo_lembrete(_serie(DIA - depois, enviados), None, DIA, MINUTOS, DIAS) == acao
+
+
+@pytest.mark.parametrize('etapa,primeiro', [('letra', 15), ('previa', 15), ('checkout', 30)])
+def test_tempos_por_etapa(etapa, primeiro):
+    minutos = regras.minutos_da_etapa(config.LEMBRETES_MINUTOS, etapa)
+    assert minutos == (primeiro, 180)
+    assert regras.proximo_lembrete(_serie(DIA - timedelta(minutes=primeiro - 1)), None, DIA, minutos, DIAS) == (None, 0)
+    assert regras.proximo_lembrete(_serie(DIA - timedelta(minutes=primeiro)), None, DIA, minutos, DIAS) == ('enviar', 1)
 
 
 def test_sem_serie_comeca_o_relogio():
-    assert regras.proximo_lembrete(None, None, DIA, MINUTOS, JANELA, DIAS) == ('zerar', 0)
+    assert regras.proximo_lembrete(None, None, DIA, MINUTOS, DIAS) == ('zerar', 0)
 
 
-def test_fora_do_horario_espera_a_manha():
-    serie = _serie(datetime(2026, 10, 27, 22, 30))   # entrou na etapa às 22h30
-    assert regras.proximo_lembrete(serie, None, datetime(2026, 10, 27, 23, 0), MINUTOS, JANELA, DIAS) == (None, 0)
-    assert regras.proximo_lembrete(serie, None, datetime(2026, 10, 28, 7, 55), MINUTOS, JANELA, DIAS) == (None, 0)
-    assert regras.proximo_lembrete(serie, None, datetime(2026, 10, 28, 8, 0), MINUTOS, JANELA, DIAS) == ('enviar', 2)
+def test_email_sai_a_qualquer_hora():
+    serie = _serie(datetime(2026, 10, 27, 23, 30))   # entrou na etapa às 23h30
+    assert regras.proximo_lembrete(serie, None, datetime(2026, 10, 27, 23, 45), MINUTOS, DIAS) == ('enviar', 1)
+    serie['enviados'] = 1
+    assert regras.proximo_lembrete(serie, None, datetime(2026, 10, 28, 2, 30), MINUTOS, DIAS) == ('enviar', 2)
+
+
+@pytest.mark.parametrize('numero,hora,sai', [
+    (1, 3, True), (1, 23, True),                   # o 1º sai a qualquer hora
+    (2, 3, False), (2, 7, False), (2, 22, False),  # o 2º espera a janela
+    (2, 8, True), (2, 21, True),
+])
+def test_sms_do_segundo_lembrete_so_na_janela(numero, hora, sai):
+    assert regras.sms_agora(numero, hora, config.LEMBRETES_JANELA, config.LEMBRETES_SMS_SEM_HORARIO_ATE) is sai
 
 
 def test_intervalo_minimo_por_pessoa():
     serie = _serie(DIA - timedelta(hours=3), 1)
-    assert regras.proximo_lembrete(serie, DIA - timedelta(minutes=30), DIA, MINUTOS, JANELA, DIAS, 120) == (None, 0)
-    assert regras.proximo_lembrete(serie, DIA - timedelta(hours=2), DIA, MINUTOS, JANELA, DIAS, 120) == ('enviar', 2)
+    assert regras.proximo_lembrete(serie, DIA - timedelta(minutes=30), DIA, MINUTOS, DIAS, 120) == (None, 0)
+    assert regras.proximo_lembrete(serie, DIA - timedelta(hours=2), DIA, MINUTOS, DIAS, 120) == ('enviar', 2)
 
 
 def _m(id_, status='previa_pronta', email='a@b.com', criado=DIA, **extra):
@@ -95,8 +113,8 @@ def test_musica_nova_continua_a_contagem_com_relogio_proprio():
     series = {('a@b.com', 'letra'): _serie(DIA - timedelta(days=2), 1, DIA - timedelta(days=2), musica_id=1)}
     (musica, etapa, serie, _), = regras.escolher_lembretes([_m(2, status='letra_pronta')], series, DIA, MINUTOS, DIAS)
     assert serie['desde'] == DIA and serie['enviados'] == 1 and serie['trocou']
-    assert regras.proximo_lembrete(serie, None, DIA + timedelta(minutes=20), MINUTOS, JANELA, DIAS) == (None, 0)
-    assert regras.proximo_lembrete(serie, None, DIA + timedelta(hours=3), MINUTOS, JANELA, DIAS) == ('enviar', 2)
+    assert regras.proximo_lembrete(serie, None, DIA + timedelta(minutes=20), MINUTOS, DIAS) == (None, 0)
+    assert regras.proximo_lembrete(serie, None, DIA + timedelta(hours=3), MINUTOS, DIAS) == ('enviar', 2)
 
 
 def test_musica_que_avancou_nao_volta_para_a_etapa_anterior():
@@ -133,7 +151,7 @@ def test_marca_da_musica_so_quando_o_lembrete_sai(s, monkeypatch):
     musica = _na_etapa(s, 'checkout')
     _rodar(s, monkeypatch, DIA)                                        # só começa a série
     assert s.repositorio.por_id(musica['id'])['lembrete_etapa'] is None
-    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))                # 1º lembrete saiu
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=30))                # 1º lembrete do checkout saiu
     assert s.repositorio.por_id(musica['id'])['lembrete_etapa'] == 'checkout'
 
 
@@ -155,7 +173,7 @@ def test_pedido_de_saida_vale_90_dias(s, monkeypatch):
 
 
 def test_serie_vencida_nao_envia_mesmo_chamada_direto():
-    assert regras.proximo_lembrete(_serie(DIA - timedelta(days=4), 1), None, DIA, MINUTOS, JANELA, DIAS) == (None, 0)
+    assert regras.proximo_lembrete(_serie(DIA - timedelta(days=4), 1), None, DIA, MINUTOS, DIAS) == (None, 0)
 
 
 def test_sem_nome_nao_fica_oi_oi():
@@ -186,15 +204,18 @@ def _rodar(s, monkeypatch, agora):
     return uc.enviar_lembretes(s)
 
 
-@pytest.mark.parametrize('etapa', ['letra', 'previa', 'checkout'])
-def test_tres_emails_por_etapa(s, monkeypatch, etapa):
+@pytest.mark.parametrize('etapa,primeiro', [('letra', 15), ('previa', 15), ('checkout', 30)])
+def test_dois_emails_por_etapa(s, monkeypatch, etapa, primeiro):
     musica = _na_etapa(s, etapa)
     assert _rodar(s, monkeypatch, DIA) == 0                                   # entrou na etapa: só começa o relógio
-    for depois in (timedelta(minutes=15), timedelta(hours=3), timedelta(hours=24)):
+    if primeiro > 15:
+        assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 0       # checkout: ela ainda pode estar pagando
+    for depois in (timedelta(minutes=primeiro), timedelta(hours=3)):
         assert _rodar(s, monkeypatch, DIA + depois) == 1
         assert _rodar(s, monkeypatch, DIA + depois + timedelta(minutes=5)) == 0   # nada repetido
-    assert _rodar(s, monkeypatch, DIA + timedelta(hours=48)) == 0
-    assert len(s.notificador.emails) == 3 and {e['destino'] for e in s.notificador.emails} == {musica['email']}
+    for depois in (timedelta(hours=24), timedelta(hours=48)):
+        assert _rodar(s, monkeypatch, DIA + depois) == 0                      # o de 24 h saiu
+    assert len(s.notificador.emails) == 2 and {e['destino'] for e in s.notificador.emails} == {musica['email']}
     assunto_1 = mensagens.lembrete(etapa, 1, '', regras.para_quem(musica['respostas']), 'x', 'y')[0]
     assert s.notificador.emails[0]['assunto'] == assunto_1
     html = s.notificador.emails[0]['html']
@@ -217,9 +238,9 @@ def test_avancar_de_etapa_comeca_a_serie_da_nova(s, monkeypatch):
     assert assuntos[0].startswith('A letra de') and assuntos[1].startswith('Gostou da música de')
 
 
-def test_varias_musicas_da_mesma_pessoa_tres_lembretes_na_etapa(s, monkeypatch):
-    """4 músicas na prévia (refez, ou para várias pessoas), "outra versão" no meio: 3 e-mails da prévia, não 3 por
-    música — e os seguintes falam da música mais nova."""
+def test_varias_musicas_da_mesma_pessoa_dois_lembretes_na_etapa(s, monkeypatch):
+    """4 músicas na prévia (refez, ou para várias pessoas), "outra versão" no meio: 2 e-mails da prévia, não 2 por
+    música — e o seguinte fala da música mais nova que está pronta (a da "outra versão" ainda está sendo feita)."""
     _na_etapa(s, 'previa', 'maria@gmail.com')
     _rodar(s, monkeypatch, DIA)
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1
@@ -230,8 +251,8 @@ def test_varias_musicas_da_mesma_pessoa_tres_lembretes_na_etapa(s, monkeypatch):
     s.repositorio.atualizar(novas[-1]['id'], status='previa_pronta')
     for depois in (timedelta(hours=24), timedelta(hours=30), timedelta(days=2), timedelta(days=4)):
         _rodar(s, monkeypatch, DIA + depois)
-    assert len(s.notificador.emails) == 3
-    assert f"/musica/p/{novas[-1]['token']}" in s.notificador.emails[-1]['html']
+    assert len(s.notificador.emails) == 2
+    assert f"/musica/p/{novas[1]['token']}" in s.notificador.emails[-1]['html']
 
 
 def test_parar_vale_para_a_pessoa(s, monkeypatch):
@@ -345,3 +366,183 @@ def test_sem_email_e_sem_sms_possivel_o_lembrete_espera(s, monkeypatch):
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 0
     s.notificador.cota = True
     assert _rodar(s, monkeypatch, DIA + timedelta(minutes=20)) == 1   # o 1º não se perdeu
+
+
+# ------------------------------------------------- horário do SMS e reserva do teto
+
+MADRUGADA = datetime(2026, 10, 27, 2, 0)
+
+
+def _com_celular(s, etapa, email=None):
+    musica = _na_etapa(s, etapa, email)
+    s.repositorio.atualizar(musica['id'], whatsapp='5511912345678')
+    return s.repositorio.por_id(musica['id'])
+
+
+def test_de_madrugada_o_email_e_o_1o_sms_saem_na_hora(s, monkeypatch):
+    _com_celular(s, 'previa')
+    _rodar(s, monkeypatch, MADRUGADA)
+    assert _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=15)) == 1
+    assert [x['etapa'] for x in s.notificador.smss] == ['previa 1']
+
+
+def test_sms_do_2o_lembrete_de_madrugada_espera_as_8h(s, monkeypatch):
+    musica = _com_celular(s, 'checkout')
+    _rodar(s, monkeypatch, MADRUGADA)
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=30))
+    assert _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3)) == 1        # 5h: o e-mail do 2º sai
+    assert [x['etapa'] for x in s.notificador.smss] == ['checkout 1']         # o SMS do 2º fica guardado
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 7, 55))
+    assert len(s.notificador.smss) == 1
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert [x['etapa'] for x in s.notificador.smss] == ['checkout 1', 'checkout 2']
+    assert '/pay/' in s.notificador.smss[-1]['destino'] and s.notificador.smss[-1]['musica_id'] == musica['id']
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 5))
+    assert len(s.notificador.smss) == 2                                       # uma vez só
+    assert len(s.notificador.emails) == 2
+
+
+def _segundo_de_madrugada(s, monkeypatch, etapa='previa', email=None):
+    musica = _com_celular(s, etapa, email)
+    _rodar(s, monkeypatch, MADRUGADA)
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=30))
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3))
+    assert len(s.notificador.smss) == 1
+    return musica
+
+
+def test_sms_guardado_nao_sai_se_ela_pagou(s, monkeypatch):
+    musica = _segundo_de_madrugada(s, monkeypatch)
+    s.repositorio.atualizar(musica['id'], liberada_em=datetime(2026, 10, 27, 6, 0))
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert len(s.notificador.smss) == 1
+    assert s.repositorio.sms_guardados() == []                                # descartado
+
+
+def test_sms_guardado_da_previa_nao_sai_se_ela_abriu_o_checkout(s, monkeypatch):
+    musica = _segundo_de_madrugada(s, monkeypatch)
+    uc.checkout_aberto(s, musica['token'])
+    s.repositorio.atualizar(musica['id'], pedido_aberto_id=777, pedido_aberto_plano='videoclipe')
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert [x['etapa'] for x in s.notificador.smss] == ['previa 1']
+    assert s.repositorio.sms_guardados() == []
+
+
+def test_sms_guardado_nao_sai_se_ela_pediu_para_parar(s, monkeypatch):
+    musica = _segundo_de_madrugada(s, monkeypatch)
+    uc.parar_lembretes(s, musica['token'])
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert len(s.notificador.smss) == 1
+
+
+def test_letra_nao_guarda_sms(s, monkeypatch):
+    musica = _com_celular(s, 'letra')
+    _rodar(s, monkeypatch, MADRUGADA)
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=15))
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3))
+    assert len(s.notificador.emails) == 2 and s.notificador.emails[-1]['destino'] == musica['email']
+    assert s.notificador.smss == [] and s.repositorio.sms_guardados() == []
+
+
+def test_teto_cheio_de_madrugada_o_2o_sai_so_pelo_sms_guardado(s, monkeypatch):
+    """Sem e-mail livre e fora do horário do SMS: a série conta o lembrete (o SMS sai às 8h) — não se perde nem
+    repete."""
+    _com_celular(s, 'previa')
+    _rodar(s, monkeypatch, MADRUGADA)
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=15))
+    s.notificador.cota = False
+    assert _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3)) == 0
+    assert len(s.notificador.smss) == 1 and len(s.repositorio.sms_guardados()) == 1
+    s.notificador.cota = True
+    assert _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3, minutes=5)) == 0   # não repete o e-mail
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert [x['etapa'] for x in s.notificador.smss] == ['previa 1', 'previa 2']
+
+
+def test_reserva_do_teto_para_o_1o_lembrete(s, monkeypatch):
+    """Com o dia em 80% do teto, o 2º lembrete não usa mais e-mail (o SMS sai); o 1º ainda usa."""
+    monkeypatch.setattr(config, 'LEMBRETES_EMAIL_POR_DIA', 10)
+    segundo = _com_celular(s, 'previa', 'segundo@exemplo.com')
+    _rodar(s, monkeypatch, DIA)
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))                        # 1º do "segundo"
+    s.notificador.lembretes_no_dia = 8                                         # 80% de 10
+    primeiro = _na_etapa(s, 'previa', 'primeiro@exemplo.com')
+    _rodar(s, monkeypatch, DIA + timedelta(hours=2, minutes=50))               # começa a série do "primeiro"
+    # 2º do "segundo" (só SMS) + 1º do "primeiro" (por e-mail)
+    assert _rodar(s, monkeypatch, DIA + timedelta(hours=3, minutes=5)) == 1
+    assert s.notificador.emails[-1]['destino'] == primeiro['email']
+    assert [x['etapa'] for x in s.notificador.smss] == ['previa 1', 'previa 2']
+    assert s.notificador.smss[-1]['musica_id'] == segundo['id']
+
+
+def test_duas_rodadas_juntas_nao_mandam_o_sms_guardado_duas_vezes(s, monkeypatch):
+    musica = _segundo_de_madrugada(s, monkeypatch)
+    oito = datetime(2026, 10, 27, 8, 0)
+    candidatas = s.repositorio.candidatas_lembrete()
+    guardados = s.repositorio.sms_guardados()
+    monkeypatch.setattr(s.repositorio, 'sms_guardados', lambda: guardados)   # as duas leram antes de uma tirar
+    assert uc.enviar_sms_guardados(s, candidatas, oito) == 1
+    assert uc.enviar_sms_guardados(s, candidatas, oito) == 0
+    assert [x['musica_id'] for x in s.notificador.smss] == [musica['id']] * 2   # o 1º + o guardado, uma vez
+
+
+def test_falha_ao_guardar_o_sms_nao_derruba_a_rodada(s, monkeypatch):
+    _com_celular(s, 'previa', 'a1@exemplo.com')
+    _com_celular(s, 'previa', 'a2@exemplo.com')
+    _rodar(s, monkeypatch, MADRUGADA)
+    _rodar(s, monkeypatch, MADRUGADA + timedelta(minutes=15))
+
+    def quebra(*_):
+        raise RuntimeError('coluna sms_guardado não existe')
+    monkeypatch.setattr(s.repositorio, 'guardar_sms', quebra)
+    assert _rodar(s, monkeypatch, MADRUGADA + timedelta(hours=3)) == 2   # os dois e-mails do 2º saem
+
+
+def test_teto_pequeno_nao_zera_o_2o_lembrete(s, monkeypatch):
+    monkeypatch.setattr(config, 'LEMBRETES_EMAIL_POR_DIA', 1)
+    _na_etapa(s, 'letra')
+    _rodar(s, monkeypatch, DIA)
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    s.notificador.lembretes_no_dia = 0                                     # virou o dia
+    assert _rodar(s, monkeypatch, DIA + timedelta(hours=3)) == 1
+
+
+def test_sms_guardados_saem_espalhados_pela_manha(s, monkeypatch):
+    monkeypatch.setattr(config, 'LEMBRETES_POR_RODADA', 2)
+    for i in range(3):
+        _com_celular(s, 'previa', f'n{i}@exemplo.com')
+    for depois in (timedelta(0), timedelta(minutes=15), timedelta(minutes=20), timedelta(hours=3),
+                   timedelta(hours=3, minutes=5)):
+        _rodar(s, monkeypatch, MADRUGADA + depois)
+    assert len(s.repositorio.sms_guardados()) == 3
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 0))
+    assert len(s.repositorio.sms_guardados()) == 1                            # 2 saíram, 1 espera a rodada seguinte
+    _rodar(s, monkeypatch, datetime(2026, 10, 27, 8, 5))
+    assert s.repositorio.sms_guardados() == []
+    assert sum(x['etapa'] == 'previa 2' for x in s.notificador.smss) == 3
+
+
+def test_sms_guardado_que_falha_nao_conta_como_enviado(s, monkeypatch):
+    _segundo_de_madrugada(s, monkeypatch)
+    s.notificador.falhar_sms = True
+    candidatas = s.repositorio.candidatas_lembrete()
+    assert uc.enviar_sms_guardados(s, candidatas, datetime(2026, 10, 27, 8, 0)) == 0
+
+
+def test_reserva_do_teto_nao_vale_para_quem_nao_tem_sms(s, monkeypatch):
+    """Na letra não há SMS: o 2º lembrete usa o teto inteiro (senão esperaria o dia virar)."""
+    monkeypatch.setattr(config, 'LEMBRETES_EMAIL_POR_DIA', 10)
+    _na_etapa(s, 'letra')
+    _rodar(s, monkeypatch, DIA)
+    _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
+    s.notificador.lembretes_no_dia = 8                                         # 80% de 10
+    assert _rodar(s, monkeypatch, DIA + timedelta(hours=3)) == 1
+
+
+def test_sms_guardado_e_descartado_se_outra_musica_assume_a_serie(s):
+    s.repositorio.salvar_serie('a@b.com', 'previa', DIA, DIA, 1, DIA, 1)
+    s.repositorio.guardar_sms('a@b.com', 'previa', 2)
+    s.repositorio.salvar_serie('a@b.com', 'previa', DIA, DIA, 1, DIA, 1)       # mesma música: continua guardado
+    assert len(s.repositorio.sms_guardados()) == 1
+    s.repositorio.salvar_serie('a@b.com', 'previa', DIA, DIA, 1, DIA, 2)       # outra música: o SMS era da antiga
+    assert s.repositorio.sms_guardados() == []

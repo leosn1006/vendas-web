@@ -50,11 +50,27 @@ O admin recusa recurso no papel errado e item de música no plano padrão de pro
 - **NF-e:** produto com `nfe_automatica = 0` (admin → dados básicos, só admin) fica fora da emissão diária, por PIX
   e cartão. **A Música precisa ficar assim** até a decisão fiscal (música não é livro).
 
-## Lembretes por e-mail (`musica.lembretes`, desde 27/10/2026)
+## Lembretes por e-mail e SMS (`musica.lembretes`, desde 27/10/2026)
 
-Quem parou numa etapa recebe **3 e-mails: 15 min, 3 h e 24 h** depois de entrar nela (`config.LEMBRETES_MINUTOS`),
-das **8h às 22h** (fora disso espera a manhã e, se venceram dois, sai só o mais recente), por até 3 dias.
-Regras em `regras.escolher_lembretes` / `proximo_lembrete`; textos em `mensagens._LEMBRETES`.
+Quem parou numa etapa recebe **2 lembretes**, nos tempos da etapa (`config.LEMBRETES_MINUTOS`, desde 06/12/2026):
+**letra e prévia, 15 min e 3 h; checkout, 30 min e 3 h** depois de entrar nela, por até 3 dias. Antes eram 15 min,
+3 h e 24 h para todas, das 8h às 22h. Mudou porque, em 16 dias, 92% compraram em até 30 min e só 2% depois de 24 h.
+Além disso, o checkout aos 15 min pegava quem ainda estava pagando, e a janela empurrava a noite toda para um pico
+às 8h, que esgotava o teto de e-mail até o meio-dia.
+- O **e-mail sai a qualquer hora** (a Música vende 24 h). Se venceram dois juntos (rodada atrasada, troca de música),
+  sai só o mais recente.
+- O **SMS** que acompanha o lembrete (prévia e checkout, `docs/SMS.md`) do **1º lembrete sai a qualquer hora**, porque
+  ela acabou de sair do site. **Do 2º em diante, só das 8h às 22h** (`LEMBRETES_JANELA`, no horário do país dela).
+  Fora disso, fica guardado (`musica_lembretes.sms_guardado`, migration 114) e sai quando a janela abre
+  (`casos_de_uso.enviar_sms_guardados`, no máximo `MUSICA_LEMBRETES_POR_RODADA` por rodada, espalhados pela manhã),
+  desde que ela ainda não tenha pagado nem pedido para parar e continue na mesma etapa, com a mesma música. Se não, é
+  descartado.
+- **Reserva do teto para o 1º:** do 2º lembrete em diante, o e-mail só usa até 80% do teto do dia
+  (`LEMBRETES_RESERVA_DO_1O`). Depois disso, esses saem só por SMS, e o resto do teto fica para o 1º, que vende mais.
+  Quem não tem SMS (letra, sem celular) usa o teto inteiro.
+
+Regras em `regras.escolher_lembretes` / `proximo_lembrete` / `sms_agora`; textos em `mensagens._LEMBRETES` (o 3º texto
+de cada etapa ficou sem uso; volta se `LEMBRETES_MINUTOS` voltar a ter 3 tempos).
 
 **Venda primeiro (desde 02/12/2026, `app/cota_email.py`).** Todos os e-mails do sistema saem pelo Gmail do `admin@`
 (os endereços dos produtos, como `musica@`, são apelidos da mesma caixa, com a mesma cota). Em 01/12 os lembretes eram
@@ -64,7 +80,7 @@ o e-mail de entrega. Agora:
   esperam, e os **lembretes da Música saem só por SMS** (Comtele, fora da cota do Gmail);
 - teto de lembretes da Música **por e-mail** por dia (`MUSICA_LEMBRETES_EMAIL_POR_DIA`, padrão 300; passou dele, só
   SMS; **0 = só SMS**) e por rodada de 5 min (`MUSICA_LEMBRETES_POR_RODADA`, padrão 20: o resto, e-mail e SMS, fica
-  para a rodada seguinte — espalha o pico das 8h);
+  para a rodada seguinte);
 - a **entrega de quem pagou** insiste de 30 em 30 min por até 24 h quando a recusa é de cota, e a varredura
   `tasks.reenviar_entregas_pendentes` (a cada 30 min) reenvia toda compra paga do site (`fluxo_inicial = 'web'`) dos
   últimos 3 dias sem o e-mail de entrega, pelo mesmo caminho da tarefa (`tasks._entregar_pedido`: libera apps e
@@ -79,7 +95,7 @@ A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou ou
 
 - **A série é da pessoa (o e-mail), não da música** — tabela `musica_lembretes` (e-mail + etapa: quando começou,
   quantos saíram, o último, a música; migration 096). Faça quantas músicas fizer, mude de etapa, peça "outra versão":
-  no máximo 3 por etapa, 9 no total, em cada visita. Os e-mails falam da música que chegou mais longe no funil (checkout > prévia > letra) e,
+  no máximo os lembretes da etapa (hoje 2), em cada visita. Os e-mails falam da música que chegou mais longe no funil (checkout > prévia > letra) e,
   empatando, da mais recente. A **contagem** é da pessoa e o **relógio** é da música: se ela faz outra música, a série
   continua no próximo lembrete, contado de quando a nova assumiu ("outra versão" da música da vez não mexe no
   relógio: aquela etapa espera a versão ficar pronta e as outras seguem; música da vez parada em erro, paga ou em
@@ -328,9 +344,11 @@ compradores do vídeo escrevia "paguei e só veio o áudio" / "como faço?" / "�
   "📸 Falta só você" enquanto o vídeo não foi feito;
 - **"Seu videoclipe ficou pronto 🎬"**: e-mail para quem comprou quando a montagem termina, uma vez
   (`musicas.video_avisado_em`, migration 112; refazer o vídeo não avisa de novo);
-- **"Seu videoclipe está esperando as suas fotos 📸"**: quem comprou o vídeo há mais de 24 h (e até 7 dias) e não fez
-  recebe uma vez (`video_lembrete_em`), na janela dos lembretes, no horário do país dela (`lembrar_fotos_do_video`, na
-  manutenção de 5 em 5 min).
+- **"Seu videoclipe está esperando as suas fotos 📸"**: quem comprou o vídeo há mais de 2 h
+  (`MUSICA_VIDEO_LEMBRETE_FOTOS_HORAS`; até 7 dias), já recebeu o e-mail da compra (`pedidos.data_envio_ebook`) e
+  não fez recebe uma vez (`video_lembrete_em`), a qualquer hora
+  (`lembrar_fotos_do_video`, na manutenção de 5 em 5 min). Até 06/12/2026 eram 24 h, só das 8h às 22h; mudou porque
+  quem não faz o vídeo logo depois da compra não volta.
 
 ## Idiomas (desde 18/11/2026; Fase 1 = o site do México)
 
@@ -342,7 +360,7 @@ Cada idioma = idioma + país (`pt-BR`, `es-MX`; depois `es-US`, `en-US`), regist
 | Conteúdo | `conteudo/pt-BR/` | `conteudo/es-MX/` |
 | Produto | `produtos.idioma = 'pt-BR'` (padrão) | um produto próprio com `idioma = 'es-MX'` |
 | Celular do quiz | `55` + DDD + 9 + 8 | `52` + 10 (aceita `+52` e `52 1`) |
-| Lembretes | 8h–22h de Brasília, com SMS | 8h–22h da Cidade do México, só e-mail, sem a etapa checkout (`'vende': True` desde a Hotmart, 26/11/2026) |
+| Lembretes | e-mail a qualquer hora; SMS (o 2º, 8h–22h de Brasília) | só e-mail, a qualquer hora, sem a etapa checkout (`'vende': True` desde a Hotmart, 26/11/2026) |
 | Analytics Web | `musica-v2` | `musica-mx` (mesmas etapas) |
 | Checkout | o nosso (`/pay`, PIX/cartão) | Hotmart: `/mx/cancion/comprar/<token>/<oferta>` → pay.hotmart.com com o `xcod`; obrigado em `/mx/cancion/gracias` (docs/HOTMART.md) |
 | WhatsApp (avisos, presente) | `MUSICA_WHATSAPP_ATIVO` | desligado (`'whatsapp': False`) até os templates em es_MX |
