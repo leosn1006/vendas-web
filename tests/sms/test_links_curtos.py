@@ -50,8 +50,59 @@ def test_maiuscula_e_minuscula_sao_codigos_diferentes(banco, cliente):
     assert r.headers['Location'] == '/' and banco.acessos[-1]['link_id'] is None
 
 
+@pytest.mark.parametrize('ua', [
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7.5',
+    'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36',
+    # tablet Android e "site para computador" do Chrome: o mesmo UA do Google, mas da operadora
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'])
+def test_celular_tablet_e_chromebook_nao_sao_robo(ua):
+    assert not links_curtos.eh_robo(ua, ip='177.1.2.3')
+
+
+GOOGLE_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36'
+
+
+@pytest.mark.parametrize('ip', ['66.249.66.1', '66.102.8.3', '192.178.5.9', '192.179.1.1', '74.125.210.7',
+                                '64.233.172.4'])
+def test_chrome_de_servidor_nas_redes_do_google_e_robo(ip):
+    assert links_curtos.eh_robo(GOOGLE_UA, ip=ip)
+
+
+def test_redes_do_google_iguais_na_migration_116():
+    """A recontagem do histórico (migration 116) usa as mesmas redes do filtro."""
+    import ipaddress
+    import re
+    from pathlib import Path
+    sql = (Path(__file__).resolve().parents[2] / 'migrations' / '116_links_curtos_robo_google.sql').read_text()
+    faixas = re.findall(r"\(INET_ATON\('([\d.]+)'\), INET_ATON\('([\d.]+)'\)\)", sql)
+    redes = {next(ipaddress.summarize_address_range(ipaddress.ip_address(a), ipaddress.ip_address(b)))
+             for a, b in faixas}
+    ipv4 = {r for r in links_curtos.REDES_GOOGLE if r.version == 4}
+    assert len(faixas) == len(ipv4) and redes == ipv4
+
+
+@pytest.mark.parametrize('ip', ['::ffff:66.249.66.1', '2001:4860:4801::1', '209.85.238.10'])
+def test_robo_do_google_por_ipv6_e_outras_redes(ip):
+    assert links_curtos.eh_robo(GOOGLE_UA, ip=ip)
+
+
+@pytest.mark.parametrize('ip', ['177.1.2.3', '66.249.0.1', '', None, 'lixo'])
+def test_mesmo_ua_fora_do_google_conta_como_gente(ip):
+    assert not links_curtos.eh_robo(GOOGLE_UA, ip=ip)
+
+
+def test_robo_do_google_no_link_nao_conta_clique(banco, cliente):
+    link = links_curtos.criar('https://x.com.br/a', 'teste')
+    cliente.get(f"/m/{link['codigo']}", headers={'User-Agent': GOOGLE_UA, 'X-Real-IP': '66.249.66.1'})
+    assert banco.links[link['id']]['cliques_humanos'] == 0 and banco.acessos[-1]['robo'] == 1
+    cliente.get(f"/m/{link['codigo']}", headers={'User-Agent': GOOGLE_UA, 'X-Real-IP': '177.1.2.3'})   # tablet
+    assert banco.links[link['id']]['cliques_humanos'] == 1 and banco.acessos[-1]['robo'] == 0
+
+
 @pytest.mark.parametrize('ua', ['WhatsApp/2.24.1 A', 'facebookexternalhit/1.1 Facebot Twitterbot/1.0',
-                                'TelegramBot (like TwitterBot)', 'curl/8.4.0', ''])
+                                'TelegramBot (like TwitterBot)', 'curl/8.4.0', '', 'antispam/1.0.0'])
 def test_robo_nao_conta_clique(banco, cliente, ua):
     link = links_curtos.criar('https://x.com.br/a', 'teste')
     r = cliente.get(f"/m/{link['codigo']}", headers={'User-Agent': ua})

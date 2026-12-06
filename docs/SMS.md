@@ -55,6 +55,26 @@ Comtele a cada 15 min.
   14/11 mostrou que o iPhone não fez o link clicável. Custa 8 caracteres, e os textos ainda cabem em 1 SMS.
 - **Cada acesso fica em `links_curtos_acessos`** (código tentado, se existe, IP, navegador, robô).
   - Robôs (pré-visualização do WhatsApp/iMessage, verificadores de e-mail, curl) não contam como clique.
+  - **O Google abre todo link de SMS** (app Mensagens do Android: pré-visualização e checagem de golpe), com um Chrome
+    de servidor Linux (`X11; Linux x86_64`, das redes do Google: vistas 66.249, 66.102, 192.178, 74.125, 64.233), de segundos a horas depois
+    da entrega. Até dez/2026 contava como clique: 3401 de 5870 SMS "clicados" (58%), 279 por gente (4,8%). Desde a
+    migration 116 é robô, e o histórico guardado foi recontado.
+  - A regra é UA de servidor Linux **e** rede do Google (`links_curtos.REDES_GOOGLE`): tablet Android e o "site para
+    computador" do Chrome mandam o mesmo UA, mas da rede da operadora, e continuam contando como gente. A lista de
+    redes é parcial (as vistas + outras conhecidas do Google); a conferência abaixo mostra se aparecer outra.
+  - Não há alarme (decisão de dez/2026): a conferência é manual, de tempos em tempos, com a consulta abaixo. Sinais
+    de robô novo: taxa de clique do SMS muito acima de ~5%, ou um mesmo navegador + rede com boa parte dos cliques.
+
+    ```sql
+    -- Últimos 7 dias: taxa de clique por canal e os navegadores/redes que mais "clicam" (só leitura)
+    SELECT LEFT(marca, LOCATE('-', marca) - 1) AS canal, COUNT(*) AS enviados,
+           SUM(cliques_humanos > 0) AS clicados, ROUND(100 * SUM(cliques_humanos > 0) / COUNT(*), 1) AS pct
+    FROM links_curtos WHERE marca IS NOT NULL AND criado_em >= NOW() - INTERVAL 7 DAY GROUP BY 1;
+    SELECT LEFT(a.user_agent, 90) AS navegador, SUBSTRING_INDEX(a.ip, '.', 2) AS rede, COUNT(*) AS cliques
+    FROM links_curtos_acessos a JOIN links_curtos l ON l.id = a.link_id
+    WHERE a.robo = 0 AND l.marca IS NOT NULL AND a.criado_em >= NOW() - INTERVAL 7 DAY
+    GROUP BY 1, 2 ORDER BY cliques DESC LIMIT 15;
+    ```
   - Código inexistente ou expirado leva à página inicial do domínio.
   - Os acessos são apagados em 90 dias (`sms.limpeza`, 04h23), porque IP é dado pessoal.
 - **Sem bloqueio por IP:** as operadoras põem milhares de clientes no mesmo IP (CGNAT). O admin mostra os códigos

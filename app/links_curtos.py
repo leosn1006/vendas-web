@@ -4,6 +4,7 @@ Nasceu para o SMS (160 caracteres não comportam o link da prévia ou do checkou
 acesso fica registrado (links_curtos_acessos), existente ou não, para avaliarmos com dados o risco de alguém chutar
 códigos: não há bloqueio por IP porque as operadoras põem milhares de clientes atrás do mesmo IP (CGNAT).
 """
+import ipaddress
 import logging
 import re
 import secrets
@@ -26,7 +27,16 @@ CLIQUE_MINIMO_SEGUNDOS = 10
 # Quem "clica" sem ser gente: pré-visualização de link (WhatsApp, iMessage = facebookexternalhit, Telegram...),
 # verificadores de e-mail/antivírus e clientes HTTP. Não contam como clique (o acesso fica registrado como robô).
 _ROBOS = ('bot', 'crawler', 'spider', 'preview', 'facebookexternalhit', 'whatsapp', 'curl', 'wget', 'python',
-          'httpclient', 'go-http', 'okhttp', 'java/', 'headless', 'proofpoint', 'barracuda', 'mimecast', 'scanner')
+          'httpclient', 'go-http', 'okhttp', 'java/', 'headless', 'proofpoint', 'barracuda', 'mimecast', 'scanner',
+          'antispam')
+# O Google (app Mensagens do Android) abre todo link de SMS, de segundos a horas depois da entrega, com um Chrome de
+# servidor Linux ("X11; Linux x86_64") das redes dele (dez/2026: 3401 de 5870 SMS "clicados", 279 por gente; migration
+# 116). Só o UA não basta: tablet Android e o "site para computador" do Chrome mandam o mesmo — por isso, UA E rede.
+_UA_SERVIDOR_GOOGLE = 'x11; linux x86_64'
+# IPv4: as mesmas da migration 116 (teste confere); IPv6 só aqui (o nginx hoje só escuta IPv4).
+REDES_GOOGLE = tuple(ipaddress.ip_network(r) for r in (
+    '66.249.64.0/19', '66.102.0.0/20', '64.233.160.0/19', '74.125.0.0/16', '192.178.0.0/15', '209.85.128.0/17',
+    '72.14.192.0/18', '216.239.32.0/19', '2001:4860::/32', '2404:6800::/32'))
 
 bp = Blueprint('links_curtos', __name__)
 
@@ -38,9 +48,23 @@ def gerar_codigo() -> str:
             return codigo
 
 
-def eh_robo(user_agent: str | None, metodo: str = 'GET') -> bool:
+def _rede_google(ip: str | None) -> bool:
+    try:
+        endereco = ipaddress.ip_address((ip or '').strip())
+    except ValueError:
+        return False
+    endereco = getattr(endereco, 'ipv4_mapped', None) or endereco   # ::ffff:66.249.66.1
+    return any(endereco in rede for rede in REDES_GOOGLE)
+
+
+def eh_robo(user_agent: str | None, metodo: str = 'GET', ip: str | None = None) -> bool:
     ua = (user_agent or '').lower()
-    return metodo != 'GET' or not ua or any(marca in ua for marca in _ROBOS)
+    return (metodo != 'GET' or not ua or any(marca in ua for marca in _ROBOS)
+            or (_UA_SERVIDOR_GOOGLE in ua and _rede_google(ip)))
+
+
+def _ip() -> str:
+    return (request.headers.get('X-Real-IP') or request.remote_addr or '')[:45]   # nginx manda X-Real-IP
 
 
 def criar(url_destino: str, origem: str, ref_tipo: str | None = None, ref_id: int | None = None,
@@ -75,7 +99,7 @@ def endereco(dominio_base: str, codigo: str) -> str:
 
 def _registrar(codigo, link, robo):
     from database import db
-    ip = (request.headers.get('X-Real-IP') or request.remote_addr or '')[:45]   # nginx manda X-Real-IP
+    ip = _ip()
     db.execute_query("INSERT INTO links_curtos_acessos (codigo_tentado, link_id, ip, user_agent, robo) "
                      "VALUES (%s, %s, %s, %s, %s)",
                      (codigo[:40], link['id'] if link else None, ip or None,
@@ -101,7 +125,8 @@ def abrir(codigo):
             link = db.execute_query("SELECT id, url_destino, criado_em > NOW() - INTERVAL %s SECOND AS recem_criado "
                                     "FROM links_curtos WHERE codigo = %s AND (expira_em IS NULL OR expira_em > NOW())",
                                     (CLIQUE_MINIMO_SEGUNDOS, codigo), fetch_one=True)
-        robo = eh_robo(request.headers.get('User-Agent'), request.method) or bool(link and link.get('recem_criado'))
+        robo = (eh_robo(request.headers.get('User-Agent'), request.method, _ip())
+                or bool(link and link.get('recem_criado')))
         _registrar(codigo, link, robo)
     except Exception:
         logger.exception(f'[LINK CURTO] Falha ao abrir /m/{codigo[:40]}')
