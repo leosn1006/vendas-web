@@ -397,17 +397,17 @@
 {% endif %}
 {% endfor %}
 
-{% if origem and (origem.total or origem.lembretes) %}
+{% if origem_compra and (origem_compra.total or origem_compra.lembretes) %}
 {# De onde veio a compra (Música, docs/MUSICA.md) #}
 {% set nomes_canal = {'email': 'E-mail', 'sms': 'SMS'} %}
 {% set nomes_etapa = {'letra': 'Letra', 'previa': 'Prévia', 'checkout': 'Checkout'} %}
 <div class="section-title">De onde veio a compra — por data_pagamento</div>
 <div class="section-subtitle" style="margin-top:-8px; margin-bottom:16px; color:#888; font-size:13px; line-height:1.6;">
-    {{ origem.total }} compra{{ 's' if origem.total != 1 else '' }} paga{{ 's' if origem.total != 1 else '' }} no período (fecha com a Receita abaixo; o quiz acima conta pela visita, e quem voltou
+    {{ origem_compra.total }} compra{{ 's' if origem_compra.total != 1 else '' }} paga{{ 's' if origem_compra.total != 1 else '' }} no período (fecha com a Receita abaixo; o quiz acima conta pela visita, e quem voltou
     em outro aparelho vira outro pedido). Compra que veio de lembrete vai para o <strong>último lembrete que ela clicou</strong>
     antes de pagar. O SMS é medido desde 14/11/2026; o e-mail, desde dez/2026 (antes disso, o e-mail não tinha link marcado).
 </div>
-{% if origem.total %}
+{% if origem_compra.total %}
 <div class="card">
     <div class="table-wrap">
         <table>
@@ -420,7 +420,7 @@
                 </tr>
             </thead>
             <tbody>
-                {% for g in origem.grupos %}
+                {% for g in origem_compra.grupos %}
                 <tr>
                     <td style="min-width:180px;"><strong>{{ g.nome }}</strong><div style="color:var(--muted); font-size:12px;">{{ g.explica }}</div></td>
                     <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ g.vendas }}</td>
@@ -433,7 +433,7 @@
     </div>
 </div>
 {% endif %}
-{% if origem.lembretes %}
+{% if origem_compra.lembretes %}
 <div class="card">
     <div class="table-wrap">
         <table>
@@ -450,7 +450,7 @@
                 </tr>
             </thead>
             <tbody>
-                {% for m in origem.lembretes %}
+                {% for m in origem_compra.lembretes %}
                 <tr>
                     <td style="white-space:nowrap;">{{ nomes_canal.get(m.canal, m.canal) }} · {{ nomes_etapa.get(m.etapa, m.etapa) }} · {{ m.numero }}º</td>
                     <td style="text-align:right; font-family:var(--mono);">{{ m.enviados }}</td>
@@ -478,7 +478,7 @@
                 </tr>
             </thead>
             <tbody>
-                {% for f in origem.faixas %}
+                {% for f in origem_compra.faixas %}
                 <tr>
                     <td>{{ f.faixa|capitalize }}</td>
                     <td style="text-align:right; font-family:var(--mono);">{{ f.enviados }}</td>
@@ -494,7 +494,7 @@
 <div class="section-subtitle" style="margin-top:-6px; margin-bottom:24px; font-size:13px; line-height:1.6;">
     Madrugada 0h–6h · manhã 6h–12h · tarde 12h–18h · noite 18h–24h. "Clicaram": links com clique de pessoa (sem robôs e
     sem clique nos primeiros {{ clique_minimo }} s, que é verificador de e-mail); "Cliques" soma todas as voltas (nos SMS de antes de dez/2026, pode incluir verificador).
-    {% if origem.voltas_media is not none %}Quem comprou por lembrete clicou, em média, <strong>{{ origem.voltas_media }}</strong> vez(es) nos lembretes (somando os cliques de depois da compra, quando ela volta para ouvir).{% endif %}
+    {% if origem_compra.voltas_media is not none %}Quem comprou por lembrete clicou, em média, <strong>{{ origem_compra.voltas_media }}</strong> vez(es) nos lembretes (somando os cliques de depois da compra, quando ela volta para ouvir).{% endif %}
     Custo do SMS a R$ {{ '%.2f'|format(custo_sms) }} por parte (SMS_CUSTO_UNITARIO).
 </div>
 {% endif %}

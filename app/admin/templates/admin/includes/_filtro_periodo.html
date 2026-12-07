@@ -1,8 +1,10 @@
 <form method="GET" action="{{ request.path }}" class="period-form">
-    {% if origem is defined %}
+    {# Filtros de Pagamentos/Financeiro, repetidos ao trocar o período: só texto (outra tela com uma variável "origem"
+       ou "forma" de outro tipo mandaria tudo na URL — dez/2026, "Request Line is too large") #}
+    {% if origem is defined and origem is string %}
     <input type="hidden" name="origem" value="{{ origem }}">
     {% endif %}
-    {% if forma is defined %}
+    {% if forma is defined and forma is string %}
     <input type="hidden" name="forma" value="{{ forma }}">
     {% endif %}
     <div class="form-group">

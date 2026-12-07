@@ -2759,7 +2759,7 @@ def analytics_web_produto(produto_id):
 
     # De onde veio a compra (Música: site × lembrete, por canal, etapa, nº e horário — docs/MUSICA.md). Separado: um
     # erro aqui não apaga o resto da tela.
-    origem, custo_sms, clique_minimo = None, 0.0, 0
+    origem_compra, custo_sms, clique_minimo = None, 0.0, 0
     try:
         from musica.dominio import regras as regras_musica
         from sms import config as config_sms
@@ -2768,10 +2768,10 @@ def analytics_web_produto(produto_id):
         s_musica = servicos_musica()
         if s_musica.repositorio.produto_vende_musica(produto_id):
             from musica.casos_de_uso import origem_das_vendas
-            origem = origem_das_vendas(s_musica, produto_id, data_ini, data_fim, custo_sms)
+            origem_compra = origem_das_vendas(s_musica, produto_id, data_ini, data_fim, custo_sms)
     except Exception as e:
         logger.error(f"[ADMIN] ❌ Erro em 'De onde veio a compra' do produto #{produto_id}: {e}")
-        origem = None
+        origem_compra = None
 
     conv_pedidos_pagos = 0.0
     conv_landing_checkout = 0.0
@@ -2803,7 +2803,7 @@ def analytics_web_produto(produto_id):
         teste_contribuicao    = teste_contribuicao,
         cliques_google_ads    = cliques_google_ads,
         conv_landing_checkout = conv_landing_checkout,
-        origem                = origem,
+        origem_compra         = origem_compra,
         custo_sms             = custo_sms,
         clique_minimo         = clique_minimo,
         conv_checkout_pedido  = conv_checkout_pedido,
