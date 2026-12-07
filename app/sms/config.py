@@ -16,4 +16,4 @@ COMTELE_ROTA = int(os.getenv('SMS_COMTELE_ROTA', '17') or 17)
 WEBHOOK_SEGREDO = os.getenv('SMS_WEBHOOK_SEGREDO', '')
 # Fora de produção, só estes números recebem SMS de verdade (com DDI, separados por vírgula); os demais vão para o log.
 DEV_PERMITIDOS = _lista('SMS_DEV_PERMITIDOS')
-CUSTO_UNITARIO = float(os.getenv('SMS_CUSTO_UNITARIO', '0.12') or 0.12)
+CUSTO_UNITARIO = float(os.getenv('SMS_CUSTO_UNITARIO', '0.09') or 0.09)

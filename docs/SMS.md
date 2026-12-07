@@ -127,7 +127,7 @@ Comtele a cada 15 min.
 | `SMS_COMTELE_ROTA` | id da rota da Comtele (padrão 17, o do exemplo deles; conferir no painel) |
 | `SMS_WEBHOOK_SEGREDO` | segredo no caminho do webhook de entrega |
 | `SMS_DEV_PERMITIDOS` | dev: números que recebem de verdade (com 55, separados por vírgula) |
-| `SMS_CUSTO_UNITARIO` | custo por parte para o admin (padrão 0,12) |
+| `SMS_CUSTO_UNITARIO` | custo por parte para o admin (padrão 0,09: tarifa da Comtele desde nov/2026; resposta recebida custa 0,12) |
 
 ## Colocar no ar
 
