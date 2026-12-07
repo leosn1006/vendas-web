@@ -102,6 +102,7 @@
                     <th style="text-align:right;">Recebido (Hotmart)</th>
                     <th style="text-align:right;">Custo WPP (US$){% if cotacao_wpp %}<div style="font-size:11px; font-weight:400; color:var(--muted); text-transform:none; letter-spacing:0;">× {{ '%.4f'|format(cotacao_wpp.fator) }} em R$ (PTAX + IOF)</div>{% endif %}</th>
                     <th style="text-align:right;">Custo WPP (R$)</th>
+                    <th style="text-align:right;">Custos variáveis<div style="font-size:11px; font-weight:400; color:var(--muted); text-transform:none; letter-spacing:0;">ApiFrame + SMS (R$)</div></th>
                     <th style="text-align:right;">Imposto ({{ '%.1f'|format(taxa_imposto) }}%)</th>
                     <th style="text-align:right;">ROI</th>
                     <th style="text-align:right;">Lucro Líquido</th>
@@ -165,6 +166,15 @@
                     </td>
 
                     <td style="text-align:right; font-family:var(--mono); font-size:13px;">
+                        {% if r.custo_var %}
+                            R$ {{ '%.2f'|format(r.custo_var_reais) }}
+                            <div class="roi-muted" style="font-size:11px;">ApiFrame {{ '%.2f'|format(r.custo_var.apiframe_reais) }} · SMS {{ '%.2f'|format(r.custo_var.sms_reais) }}</div>
+                        {% else %}
+                            <span class="roi-muted">—</span>
+                        {% endif %}
+                    </td>
+
+                    <td style="text-align:right; font-family:var(--mono); font-size:13px;">
                         {% if imposto > 0.005 %}
                             R$ {{ '%.2f'|format(imposto) }}
                         {% else %}
@@ -207,7 +217,8 @@
             {% set tot_wpp_usd   = rows | sum(attribute='custo_wpp_usd')   | float %}
             {% set tot_wpp_brl   = rows | sum(attribute='custo_wpp_brl')   | float %}
             {% set tot_wpp_reais = rows | sum(attribute='custo_wpp_reais') | float %}
-            {% set tot_lucro     = tot_pix + tot_web + tot_cartao + tot_hotmart - tot_investido - tot_imposto - tot_wpp_reais %}
+            {% set tot_custo_var = rows | sum(attribute='custo_var_reais') | float %}
+            {% set tot_lucro     = rows | sum(attribute='lucro_liquido')   | float %}{# a mesma conta das linhas (views.roi_todos_produtos) #}
             <tfoot>
                 <tr>
                     <td>Total</td>
@@ -233,6 +244,13 @@
                         R$ {{ '%.2f'|format(tot_wpp_brl) }}
                     </td>
                     <td style="text-align:right; font-family:var(--mono); font-size:13px;">
+                        {% if tot_custo_var > 0.005 %}
+                            R$ {{ '%.2f'|format(tot_custo_var) }}
+                        {% else %}
+                            <span class="roi-muted">—</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align:right; font-family:var(--mono); font-size:13px;">
                         {% if tot_imposto > 0.005 %}
                             R$ {{ '%.2f'|format(tot_imposto) }}
                         {% else %}
@@ -241,7 +259,7 @@
                     </td>
                     <td style="text-align:right; font-family:var(--mono); font-size:13px;">
                         {% if tot_investido > 0 %}
-                            {% set roi_tot = (tot_pix + tot_web + tot_cartao + tot_hotmart - tot_imposto - tot_wpp_reais) / tot_investido %}
+                            {% set roi_tot = (tot_pix + tot_web + tot_cartao + tot_hotmart - tot_imposto - tot_wpp_reais - tot_custo_var) / tot_investido %}
                             {% if roi_tot < 1 %}
                                 <span class="roi-red">{{ '%.2f'|format(roi_tot) }}×</span>
                             {% elif roi_tot <= 1.005 %}
@@ -271,6 +289,14 @@
         ROI e Lucro Líquido já descontam o custo do WhatsApp; US$ × {{ '%.4f'|format(cotacao_wpp.fator) }} = PTAX R$ {{ '%.4f'|format(cotacao_wpp.ptax) }}
         {% if cotacao_wpp.ptax_fallback %}(cotação padrão, PTAX indisponível){% else %}de {{ cotacao_wpp.ptax_data.strftime('%d/%m') }}{% endif %}
         + IOF {{ '%.1f'|format(cotacao_wpp.iof) }}%.
+    </div>
+    {% endif %}
+    {% if tot_custo_var > 0.005 %}
+    <div class="imposto-label" style="padding:6px 4px 0; white-space:normal;">
+        ROI e Lucro Líquido também descontam os custos variáveis: SMS a R$ {{ '%.2f'|format(custo_sms_unitario) }}
+        {% if cotacao_apiframe %}e ApiFrame (créditos × US$ por crédito × {{ '%.4f'|format(cotacao_apiframe.fator) }} = PTAX
+        {% if cotacao_apiframe.ptax_fallback %}padrão{% else %}de {{ cotacao_apiframe.ptax_data.strftime('%d/%m') }}{% endif %}
+        + IOF {{ '%.1f'|format(cotacao_apiframe.iof) }}%){% endif %}. Antes do registro de cada geração (dez/2026), o ApiFrame é estimado (desde 20/11).
     </div>
     {% endif %}
 </div>

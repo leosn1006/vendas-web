@@ -33,6 +33,7 @@ def cliente_roi(monkeypatch):
     monkeypatch.setattr(views, 'db', banco)
     monkeypatch.setitem(sys.modules, 'database', types.SimpleNamespace(db=banco))
     monkeypatch.setattr(views, '_custo_wpp_periodo', lambda *a, **k: {})
+    monkeypatch.setattr(views, 'custos_variaveis_periodo', lambda *a, **k: {})
     app = Flask(__name__, template_folder=str(RAIZ / 'app' / 'admin' / 'templates'))
     app.secret_key = 'teste'
     app.add_template_filter(lambda v: f'R$ {float(v or 0):.2f}', 'brl')

@@ -18,6 +18,7 @@ from wpp_web_gateway import (
     buscar_qr as buscar_qr_gateway, reiniciar_chip as reiniciar_chip_gateway,
 )
 from Whatsapp_config import ativa_whatsapp
+from custos_variaveis import custos_variaveis_periodo, cotacao_apiframe
 from database import (db,
     listar_telefones_produto, adicionar_telefone_produto, remover_telefone_produto, atualizar_telefone_produto,
     contar_notificacoes_telefone_recentes, listar_notificacoes_telefone,
@@ -3076,6 +3077,11 @@ def _custo_wpp_periodo(data_ini_date, data_fim_date, produto_id=None):
     return {pid: custo_wpp_para_tela(v['usd'], v['brl']) for pid, v in somas.items()}
 
 
+def _custo_sms_unitario():
+    from sms import config as config_sms
+    return config_sms.CUSTO_UNITARIO
+
+
 @admin_bp.route('/roi-produtos')
 @requer_admin
 def roi_todos_produtos():
@@ -3108,6 +3114,7 @@ def roi_todos_produtos():
 
     taxa = _parse_taxa_imposto()
     custos_wpp = _custo_wpp_periodo(data_ini_date, data_fim_date)
+    custos_var = custos_variaveis_periodo(data_ini_date, data_fim_date)
 
     for r in rows:
         investido = float(r['total_investido'])
@@ -3123,13 +3130,19 @@ def roi_todos_produtos():
         r['custo_wpp_brl'] = custo_wpp['brl']
         r['custo_wpp_reais'] = custo_wpp_reais
         r['imposto_valor'] = imposto_valor
-        r['roi_multiplier'] = ((total_recebido - imposto_valor - custo_wpp_reais) / investido) if investido > 0 else None
-        r['lucro_liquido'] = total_recebido - investido - imposto_valor - custo_wpp_reais
+        custo_var = custos_var.get(r['id'])   # ApiFrame + SMS (custos_variaveis.py)
+        custo_var_reais = custo_var['total_reais'] if custo_var else 0.0
+        r['custo_var'] = custo_var
+        r['custo_var_reais'] = custo_var_reais
+        descontos = imposto_valor + custo_wpp_reais + custo_var_reais
+        r['roi_multiplier'] = ((total_recebido - descontos) / investido) if investido > 0 else None
+        r['lucro_liquido'] = total_recebido - investido - descontos
 
     cotacao_wpp = next((c for c in custos_wpp.values() if c['usd']), None)
+    cotacao_af = cotacao_apiframe() if any(c['geracoes'] for c in custos_var.values()) else None
     return render_template('admin/roi_todos_produtos.html',
         rows=rows, data_ini=data_ini_str, data_fim=data_fim_str, taxa_imposto=taxa,
-        cotacao_wpp=cotacao_wpp)
+        cotacao_wpp=cotacao_wpp, cotacao_apiframe=cotacao_af, custo_sms_unitario=_custo_sms_unitario())
 
 
 @admin_bp.route('/produto/<int:produto_id>/orcamento')
@@ -3215,6 +3228,48 @@ def remover_orcamento(produto_id):
     return redirect(url_for('admin.orcamento_produto', produto_id=produto_id, data=data_str))
 
 
+def _funil_previas(produto_id, data_ini, data_fim):
+    """Música: clientes que fizeram prévia no período (músicas criadas nele, sem os ajustes pós-venda) por faixa de
+    prévias vistas (1, 2, 3, 4+ = 1 por música + outras versões; as novas tentativas automáticas não contam), quantas
+    compraram e o ApiFrame delas (créditos de musica_geracoes). A cliente = e-mail (ou WhatsApp); música sem os dois
+    fica à parte. Só cobre 90 dias: as músicas não pagas são apagadas depois disso (limpar_antigas). None em erro."""
+    from custos_variaveis import usd_por_credito
+    from musica import config as config_musica
+    try:
+        linhas = db.execute_query(
+            """SELECT MAX(COALESCE(m.email, m.whatsapp)) AS cliente, SUM(1 + m.outras_versoes) AS previas,
+                      MAX(m.pedido_id IS NOT NULL) AS comprou,
+                      COALESCE(SUM(g.n), 0) AS geracoes, COALESCE(SUM(g.creditos), 0) AS creditos
+               FROM musicas m
+               LEFT JOIN (SELECT musica_id, COUNT(*) AS n, SUM(creditos) AS creditos FROM musica_geracoes
+                          WHERE produto_id = %s AND criado_em >= %s GROUP BY musica_id) g ON g.musica_id = m.id
+               WHERE m.produto_id = %s AND m.criado_em BETWEEN %s AND %s AND m.geracoes > 0
+                 AND m.rascunho_de IS NULL
+               GROUP BY CASE WHEN COALESCE(m.email, m.whatsapp) IS NULL THEN CONCAT('sem-id-', m.id)
+                             ELSE COALESCE(m.email, m.whatsapp) END""",
+            (produto_id, data_ini, produto_id, data_ini, data_fim), fetch_all=True) or []
+    except Exception as e:
+        logger.error(f"[ADMIN] ❌ Erro no funil de prévias do produto #{produto_id}: {e}")
+        return None
+    reais_por_credito = usd_por_credito() * cotacao_apiframe()['fator']
+    faixas = {n: {'faixa': f'{n}+' if n == 4 else str(n), 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'creditos': 0}
+              for n in (1, 2, 3, 4)}
+    sem_id = {'faixa': 'sem identificação', 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'creditos': 0}
+    for l in linhas:
+        alvo = sem_id if l['cliente'] is None else faixas[max(1, min(int(l['previas'] or 1), 4))]
+        alvo['clientes'] += 1
+        alvo['compraram'] += int(l['comprou'] or 0)
+        alvo['geracoes'] += int(l['geracoes'] or 0)
+        alvo['creditos'] += int(l['creditos'] or 0)
+    resultado = [f for f in faixas.values() if f['clientes']] + ([sem_id] if sem_id['clientes'] else [])
+    for f in resultado:
+        f['pct_compra'] = 100.0 * f['compraram'] / f['clientes']
+        f['custo_reais'] = f['creditos'] * reais_por_credito
+        f['custo_por_venda'] = f['custo_reais'] / f['compraram'] if f['compraram'] else None
+    return {'faixas': resultado, 'custo_geracao': config_musica.APIFRAME_CREDITOS_GERACAO * reais_por_credito,
+            'clientes': sum(f['clientes'] for f in resultado), 'compraram': sum(f['compraram'] for f in resultado)}
+
+
 @admin_bp.route('/produto/<int:produto_id>/roi')
 @requer_acesso_produto
 def roi_produto(produto_id):
@@ -3272,6 +3327,8 @@ def roi_produto(produto_id):
 
     taxa_imposto = _parse_taxa_imposto()
     custo_wpp = _custo_wpp_periodo(data_ini_date, data_fim_date, produto_id).get(produto_id)
+    custo_var = custos_variaveis_periodo(data_ini_date, data_fim_date, produto_id).get(produto_id)
+    funil_previas = _funil_previas(produto_id, data_ini, data_fim) if custo_var and custo_var['geracoes'] else None
 
     try:
         rows = db.execute_query(
@@ -3321,7 +3378,10 @@ def roi_produto(produto_id):
         logger.error(f"[ADMIN] ❌ Erro na configuração da contribuição do produto #{produto_id}: {e}")
         config_contribuicao = None
 
+    cotacao_af = cotacao_apiframe() if custo_var and custo_var['geracoes'] else None
     return render_template('admin/roi_produto.html',
+        custo_var=custo_var, funil_previas=funil_previas, cotacao_apiframe=cotacao_af,
+        custo_sms_unitario=_custo_sms_unitario(),
         produto=produto, rows=rows, vendas_planos=vendas_planos,
         config_contribuicao=config_contribuicao,
         roi_real=roi_real, roi_real_erro=roi_real_erro,

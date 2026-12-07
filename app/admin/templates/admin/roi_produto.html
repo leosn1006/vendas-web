@@ -32,6 +32,9 @@
     .roi-summary-grid-7 {
         grid-template-columns: repeat(7, minmax(0, 1fr));
     }
+    .roi-summary-grid-8 {
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
     .roi-summary-nota { font-size: 12px; color: var(--muted); margin-top: 10px; }
     .roi-summary-item {
         border: 1px solid var(--border);
@@ -81,12 +84,12 @@
     }
 
     @media (max-width: 900px) {
-        .roi-summary-grid, .roi-summary-grid-6, .roi-summary-grid-7 { grid-template-columns: 1fr; }
+        .roi-summary-grid, .roi-summary-grid-6, .roi-summary-grid-7, .roi-summary-grid-8 { grid-template-columns: 1fr; }
     }
 </style>
 {% endblock %}
 
-{% macro roi_summary_card(titulo, subtitulo, recebido_label, recebido, investido, taxa, erro=false, extra_label=none, extra_value=none, recebido_display=none, custo_wpp=none, extra2_label=none, extra2_value=none) %}
+{% macro roi_summary_card(titulo, subtitulo, recebido_label, recebido, investido, taxa, erro=false, extra_label=none, extra_value=none, recebido_display=none, custo_wpp=none, extra2_label=none, extra2_value=none, custo_var=none) %}
 <div class="card roi-summary-card">
     {% if erro %}
         <div class="roi-summary-head">
@@ -98,8 +101,10 @@
         {% set imposto = recebido * taxa / 100 %}
         {# Custo das mensagens da Meta: mostrado em US$ e R$ como cobrado; o total em Real (PTAX + IOF) sai do resultado #}
         {% set wpp_reais = custo_wpp.convertido if custo_wpp else 0 %}
-        {% set resultado = recebido - imposto - investido - wpp_reais %}
-        {% set n_colunas = 5 + (1 if extra_label else 0) + (1 if extra2_label else 0) + (2 if custo_wpp else 0) %}
+        {# Custos variáveis (ApiFrame + SMS, custos_variaveis.py): só nos cards Web e Total, para não descontar 2x #}
+        {% set var_reais = custo_var.total_reais if custo_var else 0 %}
+        {% set resultado = recebido - imposto - investido - wpp_reais - var_reais %}
+        {% set n_colunas = 5 + (1 if extra_label else 0) + (1 if extra2_label else 0) + (2 if custo_wpp else 0) + (1 if custo_var else 0) %}
         {% set exibido = recebido_display if recebido_display is not none else recebido %}
         <div class="roi-summary-head">
             <div class="roi-summary-title">{{ titulo }}</div>
@@ -136,6 +141,13 @@
                 <div class="roi-summary-value">R$ {{ '%.2f'|format(custo_wpp.brl) }}</div>
             </div>
             {% endif %}
+            {% if custo_var %}
+            <div class="roi-summary-item">
+                <div class="roi-summary-label">Custos variáveis</div>
+                <div class="roi-summary-value">R$ {{ '%.2f'|format(var_reais) }}</div>
+                <div class="roi-summary-nota" style="margin-top:4px;">ApiFrame {{ '%.2f'|format(custo_var.apiframe_reais) }} · SMS {{ '%.2f'|format(custo_var.sms_reais) }}</div>
+            </div>
+            {% endif %}
             <div class="roi-summary-item">
                 <div class="roi-summary-label">Imposto ({{ '%.1f'|format(taxa) }}%)</div>
                 <div class="roi-summary-value">
@@ -150,7 +162,7 @@
                 <div class="roi-summary-label">ROI Real</div>
                 <div class="roi-summary-value">
                     {% if investido > 0 %}
-                        {% set roi_val = (recebido - imposto - wpp_reais) / investido %}
+                        {% set roi_val = (recebido - imposto - wpp_reais - var_reais) / investido %}
                         {% if roi_val < 1 %}
                             <span class="roi-red">{{ '%.2f'|format(roi_val) }}×</span>
                         {% elif roi_val <= 1.005 %}
@@ -229,11 +241,81 @@
 {{ roi_summary_card('ROI Real Web', 'Pedidos com status pago (estado 1000) no período — PIX (BB Pay) + Cartão (Cielo) + Hotmart (em reais, sem o IVA da cliente) somados — contra campanhas marcadas como Venda Web (Imposto, ROI Real e Resultado Real usam a soma dos três)',
     'Recebido via Pix', web_total_recebido, web_investido, taxa_imposto, roi_real_web_erro,
     extra_label='Recebido via Cartão', extra_value=cartao_recebido, recebido_display=web_recebido,
-    extra2_label='Recebido via Hotmart', extra2_value=hotmart_recebido) }}
+    extra2_label='Recebido via Hotmart', extra2_value=hotmart_recebido, custo_var=custo_var) }}
 
 {{ roi_summary_card('ROI Real Total', 'Todas as campanhas do produto, contra PIX + Web recebidos no período (sem contar 2x o mesmo PIX; Web já inclui Cartão)',
     'Recebido (PIX + Web)', pix_recebido_sem_duplicidade + web_total_recebido, pix_investido + web_investido, taxa_imposto, total_erro,
-    custo_wpp=wpp) }}
+    custo_wpp=wpp, custo_var=custo_var) }}
+
+{% if custo_var %}
+{% set vendas_qtd = (vendas_planos | sum(attribute='site_qtd')) + (vendas_planos | sum(attribute='wpp_qtd')) %}
+<div class="card">
+    <div class="roi-summary-head">
+        <div class="roi-summary-title">Custo da prévia</div>
+        <div class="roi-summary-sub">Custos variáveis do período (já descontados nos cards Web e Total)</div>
+    </div>
+    <div class="roi-summary-grid">
+        <div class="roi-summary-item">
+            <div class="roi-summary-label">Gerações (ApiFrame)</div>
+            <div class="roi-summary-value">{{ custo_var.geracoes }}</div>
+            <div class="roi-summary-nota" style="margin-top:4px;">{{ custo_var.creditos }} créditos · US$ {{ '%.2f'|format(custo_var.apiframe_usd) }}</div>
+        </div>
+        <div class="roi-summary-item">
+            <div class="roi-summary-label">Custo por geração</div>
+            <div class="roi-summary-value">{% if custo_var.geracoes %}R$ {{ '%.2f'|format(custo_var.apiframe_reais / custo_var.geracoes) }}{% else %}<span class="roi-muted">—</span>{% endif %}</div>
+        </div>
+        <div class="roi-summary-item">
+            <div class="roi-summary-label">SMS enviados</div>
+            <div class="roi-summary-value">{{ custo_var.sms_qtd }}</div>
+            <div class="roi-summary-nota" style="margin-top:4px;">× R$ {{ '%.2f'|format(custo_sms_unitario) }} = R$ {{ '%.2f'|format(custo_var.sms_reais) }}</div>
+        </div>
+        <div class="roi-summary-item">
+            <div class="roi-summary-label">Vendas pagas</div>
+            <div class="roi-summary-value">{{ vendas_qtd }}</div>
+        </div>
+        <div class="roi-summary-item">
+            <div class="roi-summary-label">Custo variável por venda</div>
+            <div class="roi-summary-value">{% if vendas_qtd %}R$ {{ '%.2f'|format(custo_var.total_reais / vendas_qtd) }}{% else %}<span class="roi-muted">—</span>{% endif %}</div>
+        </div>
+    </div>
+
+    {% if funil_previas and funil_previas.faixas %}
+    <table class="table" style="margin-top:14px;">
+        <thead>
+            <tr>
+                <th>Prévias por cliente</th>
+                <th style="text-align:right;">Clientes</th>
+                <th style="text-align:right;">Compraram</th>
+                <th style="text-align:right;">% compra</th>
+                <th style="text-align:right;">Gerações</th>
+                <th style="text-align:right;">ApiFrame (R$)</th>
+                <th style="text-align:right;">ApiFrame por venda</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for f in funil_previas.faixas %}
+            <tr>
+                <td>{{ f.faixa }}</td>
+                <td style="text-align:right; font-family:var(--mono);">{{ f.clientes }}</td>
+                <td style="text-align:right; font-family:var(--mono);">{{ f.compraram }}</td>
+                <td style="text-align:right; font-family:var(--mono);">{{ '%.1f'|format(f.pct_compra) }}%</td>
+                <td style="text-align:right; font-family:var(--mono);">{{ f.geracoes }}</td>
+                <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(f.custo_reais) }}</td>
+                <td style="text-align:right; font-family:var(--mono);">{% if f.custo_por_venda is not none %}{{ '%.2f'|format(f.custo_por_venda) }}{% else %}<span class="roi-muted">—</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+    <div class="roi-summary-nota">
+        Funil: músicas criadas no período (sem os ajustes pós-venda), por cliente (e-mail ou WhatsApp), a R$ {{ '%.2f'|format(funil_previas.custo_geracao if funil_previas else 0) }} por geração.
+        Só cobre os últimos 90 dias: as músicas não pagas são apagadas depois disso (o custo continua acima).
+        {% if cotacao_apiframe %}ApiFrame: créditos × US$ por crédito × {{ '%.4f'|format(cotacao_apiframe.fator) }}
+        (PTAX {% if cotacao_apiframe.ptax_fallback %}padrão{% else %}de {{ cotacao_apiframe.ptax_data.strftime('%d/%m') }}{% endif %} + IOF {{ '%.1f'|format(cotacao_apiframe.iof) }}%).{% endif %}
+        Antes do registro de cada geração (dez/2026), o ApiFrame é estimado (desde 20/11).
+    </div>
+</div>
+{% endif %}
 
 {% if config_contribuicao %}
 {# A/B da contribuição no site: aqui só o status; o resultado (funil, pagos, receita por clique) fica na Analytics Web,

@@ -154,6 +154,45 @@ tarde, noite) e a média de cliques de quem comprou por lembrete.
 conta por visita). 5,5% das vendas (16 dias até 06/12) foram pagas em outro pedido: ela voltou em outro aparelho ou
 depois de 24 h, que é exatamente quem os lembretes trazem.
 
+## Custos no ROI: ApiFrame e SMS (desde dez/2026)
+
+O ROI de Produtos tem a coluna **"Custos variáveis"** (ApiFrame + SMS), descontada do ROI e do Lucro Líquido; no ROI do
+produto ela entra nos cards Web e Total (nunca no PIX, para não descontar 2x) e o quadro **"Custo da prévia"** mostra
+gerações, custo por geração, SMS, custo variável por venda e o funil por cliente (1, 2, 3, 4+ prévias × % de compra;
+prévias = as que ela viu, 1 por música + outras versões; as novas tentativas automáticas só entram no custo).
+Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
+
+- **ApiFrame:** cada pedido de geração aceito pelo gerador vira uma linha em `musica_geracoes` (migration 117), gravada
+  em `casos_de_uso._mandar_gerar` logo depois do aceite, com o motivo (`primeira`, `nova_tentativa`, `outra_versao`, `ajuste`) e os créditos.
+  Recusa do gerador não grava (não gasta crédito); erro ao gravar só vai para o log (nunca trava a música).
+  Custo = créditos × `APIFRAME_USD_POR_CREDITO` × PTAX × (1 + `APIFRAME_IOF`/100).
+- **SMS:** `sms_envios` que saíram (`enviado_em` preenchido, a mesma regra de Admin → SMS enviados, inclusive o que a
+  operadora recusou depois) × `SMS_CUSTO_UNITARIO` (resposta recebida custa R$ 0,12 na Comtele e fica de fora: é pouco).
+- **Sem FK para `musicas`:** as músicas não pagas são apagadas depois de 90 dias (`limpar_antigas`) e o custo delas tem
+  de ficar. O funil por cliente, que lê `musicas`, só cobre esses 90 dias. A tabela não guarda e-mail nem telefone.
+- **Passado:** a migration 117 estimou as gerações desde 20/11/2026 (início do ciclo do financeiro) a partir de
+  `musicas.geracoes` menos as linhas que o código já gravou (`estimado = 1`, motivo `estimado`). Fica um pouco abaixo
+  do real: o contador zera no ajuste. **Deploy: código novo primeiro, a migration logo depois** (o que escapar entre
+  os dois entra na estimativa; rodar de novo não duplica).
+
+| Variável | Padrão | O que é |
+|---|---|---|
+| `MUSICA_APIFRAME_CREDITOS_GERACAO` | 11 | créditos por geração (o par de músicas), gravado em cada linha |
+| `APIFRAME_USD_POR_CREDITO` | 0.0099 | plano Pro US$ 99/10.000 e recarga US$ 100 ≈ 10.000 (dez/2026) |
+| `APIFRAME_IOF` | 0 | IOF (%) do cartão que paga o ApiFrame (o do Leo não cobra); separado do IOF da Meta |
+| `SMS_CUSTO_UNITARIO` | 0.09 | tarifa da Comtele desde nov/2026 |
+
+**Conferência mensal** (sem alarme): gerações do ciclo × 11 × US$ 0,0099 contra as faturas do ApiFrame (Billing →
+Invoices), e SMS do ciclo × R$ 0,09 contra o extrato da Comtele (Financeiro → Extrato de Saldo). Em dez/2026 bateu:
+3.589 gerações ≈ US$ 391 × US$ 399 pagos (23/11 a 06/12). Fora da conta: as ferramentas `gerar_amostras`/`gerar_exemplos`.
+
+```sql
+SELECT produto_id, COUNT(*) geracoes, SUM(creditos) creditos, ROUND(SUM(creditos) * 0.0099, 2) usd
+FROM musica_geracoes WHERE criado_em >= '2026-11-20' AND criado_em < '2026-12-20' GROUP BY produto_id;
+SELECT produto_id, SUM(partes) sms, ROUND(SUM(partes) * 0.09, 2) reais FROM sms_envios
+WHERE enviado_em IS NOT NULL AND criado_em >= '2026-11-20' AND criado_em < '2026-12-20' GROUP BY produto_id;
+```
+
 ## Refazer a música de uma compra (admin, desde 29/10/2026)
 
 Quando a cliente pede mudança depois de pagar (letra, nome, pronúncia, voz…): **Admin → 🎵 Músicas vendidas**

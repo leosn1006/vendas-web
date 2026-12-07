@@ -69,6 +69,11 @@ class RepositorioMysql:
         return db.execute_query("UPDATE musicas SET status = %s WHERE id = %s AND status = %s",
                                 (para, musica_id, de), return_rowcount=True) == 1
 
+    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
+        """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica)."""
+        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos) "
+                         "VALUES (%s, %s, %s, %s, %s)", (musica_id, produto_id, job_id, motivo, creditos))
+
     def geracoes_recentes(self, email, ip, horas=24):
         """Gerações que a CLIENTE pediu ('criar a música' + 'outra versão'). As novas tentativas automáticas
         depois de uma falha do gerador são nossas e não contam no limite dela."""

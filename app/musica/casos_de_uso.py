@@ -148,12 +148,19 @@ def pedir_ajuste(s, token, ajuste):
     s.agenda.escrever_letra(musica['id'], ajuste)
 
 
-def _mandar_gerar(s, musica):
+def _mandar_gerar(s, musica, motivo):
+    """Pede a geração ao gerador. `motivo` (primeira | nova_tentativa | outra_versao | ajuste) vai para
+    musica_geracoes, o custo no ROI: só depois que o gerador aceitou (recusa não gasta crédito)."""
     _, estilos = _instrucoes_e_estilos(s, musica)
     titulo = musica['titulo'] or idiomas.textos(_idioma(musica))['video']['titulo_padrao']   # Brasil: "Música de presente"
     pedido = regras.montar_geracao(musica['respostas'], titulo, musica['letra_suno'], estilos,
                                    _quiz.do_idioma(_idioma(musica)))
     job_id = s.gerador.criar(pedido, links.webhook(s.gerador.nome))
+    try:   # logo depois do aceite (o crédito já foi gasto); o custo nunca pode travar a música da cliente
+        s.repositorio.registrar_geracao(musica['id'], musica['produto_id'], job_id, motivo,
+                                        config.APIFRAME_CREDITOS_GERACAO)
+    except Exception:
+        logger.exception(f"[MUSICA] Não registrou o custo da geração da música #{musica['id']} ({motivo})")
     s.repositorio.atualizar(musica['id'], status=m_.GERANDO, job_id=job_id, provedor=s.gerador.nome,
                             geracoes=musica['geracoes'] + 1, gerando_desde=_agora(), erro=None)
     s.agenda.consultar(musica['id'], 20)
@@ -170,7 +177,7 @@ def gerar(s, token, ip):
         raise Recusa('Esta música já está sendo criada.')
     s.repositorio.atualizar(musica['id'], job_id=None)
     try:
-        _mandar_gerar(s, musica)
+        _mandar_gerar(s, musica, 'primeira')
     except m_.ErroGerador as erro:
         s.repositorio.atualizar(musica['id'], status=m_.LETRA_PRONTA)
         s.notificador.equipe(f"Gerador recusou a música #{musica['id']}: {erro}")
@@ -186,7 +193,7 @@ def outra_versao(s, token):
         raise Recusa('A outra versão já está sendo criada.')
     s.repositorio.atualizar(musica['id'], job_id=None)   # para não ler o resultado da versão anterior
     try:
-        _mandar_gerar(s, musica)
+        _mandar_gerar(s, musica, 'outra_versao')
     except m_.ErroGerador as erro:
         s.repositorio.atualizar(musica['id'], status=m_.PREVIA_PRONTA, job_id=musica['job_id'])
         s.notificador.equipe(f"Gerador recusou outra versão da música #{musica['id']}: {erro}")
@@ -223,7 +230,7 @@ def tratar_resultado(s, musica, resultado):
         logger.warning(f"[MUSICA] Gerador falhou na música #{musica['id']}: {resultado.erro}")
         if musica['geracoes'] < config.MAX_TENTATIVAS_GERACAO:
             try:
-                _mandar_gerar(s, musica)
+                _mandar_gerar(s, musica, 'nova_tentativa')
                 return
             except m_.ErroGerador as erro:
                 resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=str(erro))
@@ -1227,7 +1234,7 @@ def gerar_rascunho(s, rascunho_id):
         raise Recusa('A música já está sendo criada.')
     s.repositorio.atualizar(rascunho['id'], job_id=None, geracoes=0)   # as novas tentativas automáticas valem de novo
     try:
-        _mandar_gerar(s, s.repositorio.por_id(rascunho['id']))
+        _mandar_gerar(s, s.repositorio.por_id(rascunho['id']), 'ajuste')
     except m_.ErroGerador as erro:
         s.repositorio.atualizar(rascunho['id'], status=rascunho['status'], job_id=rascunho['job_id'],
                                 geracoes=rascunho['geracoes'])

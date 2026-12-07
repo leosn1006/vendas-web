@@ -93,9 +93,9 @@ WHATSAPP_ATIVO = os.getenv('MUSICA_WHATSAPP_ATIVO', '0') == '1'
 # também "leo+teste@gmail.com"). Vazio = nenhum sai, só vai para o log. Produção ignora.
 EMAIL_DEV_PERMITIDOS = {e.strip().lower() for e in os.getenv('MUSICA_EMAIL_DEV_PERMITIDOS', '').split(',') if e.strip()}
 
-# Custo estimado por geração/letra (centavos), para o ROI do produto.
-CUSTO_GERACAO_CENTAVOS = _int('MUSICA_CUSTO_GERACAO_CENTAVOS', 60)
-CUSTO_LETRA_CENTAVOS = _int('MUSICA_CUSTO_LETRA_CENTAVOS', 25)
+# Créditos do gerador gastos por geração (o par de músicas): gravado em musica_geracoes, para o custo no ROI
+# (custos_variaveis.py converte créditos em US$/R$). ApiFrame em dez/2026: 11.
+APIFRAME_CREDITOS_GERACAO = _int('MUSICA_APIFRAME_CREDITOS_GERACAO', 11)
 
 # Arquivos (privados; o volume ./storage é compartilhado entre o app e os workers).
 PASTA_ARQUIVOS = Path(os.getenv('MUSICA_PASTA_ARQUIVOS', PASTA_MODULO.parent / 'storage' / 'musica'))

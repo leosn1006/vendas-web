@@ -27,6 +27,7 @@ class RepositorioMemoria:
     def __init__(self):
         self.musicas, self.vinculos, self.pedidos, self.itens = {}, {}, {}, {}
         self.geracoes_24h = 0
+        self.geracoes_registradas = []   # musica_geracoes: (musica_id, produto_id, job_id, motivo, creditos)
         self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
         self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
@@ -82,6 +83,9 @@ class RepositorioMemoria:
 
     def geracoes_recentes(self, email, ip, horas=24):
         return self.geracoes_24h
+
+    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
+        self.geracoes_registradas.append((musica_id, produto_id, job_id, motivo, creditos))
 
     def musicas_criadas_recentes(self, email, ip, horas=24):
         return sum(1 for m in self.musicas.values() if m['email'] == email or m['ip'] == ip)
