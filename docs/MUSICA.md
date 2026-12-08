@@ -59,7 +59,8 @@ Além disso, o checkout aos 15 min pegava quem ainda estava pagando, e a janela 
 às 8h, que esgotava o teto de e-mail até o meio-dia.
 - O **e-mail sai a qualquer hora** (a Música vende 24 h). Se venceram dois juntos (rodada atrasada, troca de música),
   sai só o mais recente.
-- O **SMS** que acompanha o lembrete (prévia e checkout, `docs/SMS.md`) do **1º lembrete sai a qualquer hora**, porque
+- O **SMS** que acompanha o lembrete (`config.LEMBRETES_SMS`: o 1º da prévia e o 1º e o 2º do checkout; o 2º da
+  prévia ficou só por e-mail em 08/12/2026, porque não vendia, `docs/SMS.md`) do **1º lembrete sai a qualquer hora**, porque
   ela acabou de sair do site. **Do 2º em diante, só das 8h às 22h** (`LEMBRETES_JANELA`, no horário do país dela).
   Fora disso, fica guardado (`musica_lembretes.sms_guardado`, migration 114) e sai quando a janela abre
   (`casos_de_uso.enviar_sms_guardados`, no máximo `MUSICA_LEMBRETES_POR_RODADA` por rodada, espalhados pela manhã),
@@ -67,7 +68,7 @@ Além disso, o checkout aos 15 min pegava quem ainda estava pagando, e a janela 
   descartado.
 - **Reserva do teto para o 1º:** do 2º lembrete em diante, o e-mail só usa até 80% do teto do dia
   (`LEMBRETES_RESERVA_DO_1O`). Depois disso, esses saem só por SMS, e o resto do teto fica para o 1º, que vende mais.
-  Quem não tem SMS (letra, sem celular) usa o teto inteiro.
+  Quem não tem SMS no lembrete (letra, 2º da prévia, sem celular) usa o teto inteiro.
 
 Regras em `regras.escolher_lembretes` / `proximo_lembrete` / `sms_agora`; textos em `mensagens._LEMBRETES` (o 3º texto
 de cada etapa ficou sem uso; volta se `LEMBRETES_MINUTOS` voltar a ter 3 tempos).

@@ -89,9 +89,11 @@ Comtele a cada 15 min.
 
 ## Música
 
-- SMS **junto com cada lembrete** das etapas `previa` e `checkout`: 2 por etapa, 4 por visita. A etapa `letra` não
-  recebe. O SMS do 1º lembrete sai a qualquer hora; o do 2º, só das 8h às 22h. Fora disso, fica guardado até a janela
-  abrir, se ela ainda não pagou (desde 06/12/2026; `docs/MUSICA.md` "Lembretes").
+- SMS **junto com os lembretes** de `config.LEMBRETES_SMS`: o 1º da prévia e o 1º e o 2º do checkout, 3 por visita.
+  A etapa `letra` não recebe. O 2º da prévia saiu em 08/12/2026: de 20/11 a 06/12 trouxe R$ 0,10 de venda por R$ 1
+  de SMS e, em 06–07/12, já nos tempos novos, teve 279 envios, 3 cliques e nenhuma venda (o e-mail dele continua).
+  O SMS do 1º lembrete sai a qualquer hora; o do 2º, só das 8h às 22h. Fora disso, fica guardado até a janela abrir,
+  se ela ainda não pagou (desde 06/12/2026; `docs/MUSICA.md` "Lembretes").
 - O número é o WhatsApp do quiz ou do checkout (`regras.celular_br`). O quiz avisa: "Vamos te avisar por SMS quando
   sua música estiver pronta."
 - Textos em `musica/mensagens.lembrete_sms`, **um para cada lembrete**. A marca vem primeiro, porque o remetente
@@ -100,7 +102,7 @@ Comtele a cada 15 min.
   | Lembrete | Texto |
   |---|---|
   | 1º (15 min) | `Cancao de Presente: {nome}, a musica do Cesar ficou pronta e esta guardada pra voce. Ouca de novo e finalize: {link}` |
-  | 2º (3 h) | `Cancao de Presente: {nome}, a musica do Cesar continua guardada. Falta so finalizar pra emocionar quem voce ama: {link}` |
+  | 2º (3 h; só no checkout desde 08/12/2026) | `Cancao de Presente: {nome}, a musica do Cesar continua guardada. Falta so finalizar pra emocionar quem voce ama: {link}` |
   | 3º (24 h, sem uso desde 06/12/2026) | `Cancao de Presente: {nome}, ainda da tempo! A musica do Cesar esta esperando por voce. Finalize aqui: {link}` |
 
   - "da/do/de" conforme o quiz; "a sua musica" (e "pra ouvir inteira" no 2º) quando é para a própria pessoa.

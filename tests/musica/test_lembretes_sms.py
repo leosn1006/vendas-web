@@ -11,21 +11,23 @@ LINK = 'https://lsnlivros.com.br/m/Ab3dEf9'
 
 
 @pytest.mark.parametrize('etapa', ['previa', 'checkout'])
-def test_sms_acompanha_cada_email_da_etapa(s, monkeypatch, etapa):
+def test_sms_acompanha_os_emails_da_etapa(s, monkeypatch, etapa):
+    """O SMS vai junto dos lembretes de config.LEMBRETES_SMS: no checkout, os dois; na prévia, só o 1º (desde 08/12)."""
     musica = _na_etapa(s, etapa)
     s.repositorio.atualizar(musica['id'], whatsapp='(61) 98269-6770')
     _rodar(s, monkeypatch, DIA)
     for depois in (timedelta(minutes=30), timedelta(hours=3), timedelta(hours=24)):
         _rodar(s, monkeypatch, DIA + depois)
-    assert len(s.notificador.emails) == 2 and len(s.notificador.smss) == 2
-    assert [x['etapa'] for x in s.notificador.smss] == [f'{etapa} 1', f'{etapa} 2']
+    esperados = {'previa': [1], 'checkout': [1, 2]}[etapa]
+    assert len(s.notificador.emails) == 2
+    assert [x['etapa'] for x in s.notificador.smss] == [f'{etapa} {n}' for n in esperados]
     primeiro = s.notificador.smss[0]
     assert primeiro['telefone'] == '5561982696770' and primeiro['musica_id'] == musica['id']
     assert primeiro['texto'] == ('Cancao de Presente: Patricia, a musica da Dona Lena ficou pronta e esta guardada '
                                  f'pra voce. Ouca de novo e finalize: {LINK}')
-    # um texto para cada lembrete (o mesmo duas vezes parece robô)
-    assert len({x['texto'] for x in s.notificador.smss}) == 2
-    assert 'continua guardada' in s.notificador.smss[1]['texto']
+    if etapa == 'checkout':   # um texto para cada lembrete (o mesmo duas vezes parece robô)
+        assert len({x['texto'] for x in s.notificador.smss}) == 2
+        assert 'continua guardada' in s.notificador.smss[1]['texto']
     if etapa == 'checkout':
         assert '/pay/' in primeiro['destino'] and musica['token'] in primeiro['destino']
     else:

@@ -822,8 +822,9 @@ def enviar_lembretes(s) -> int:
     (config.LEMBRETES_MINUTOS: 15 min/30 min e 3 h depois de a pessoa entrar nela) — uma série por pessoa e etapa,
     de uma música só, no mínimo 2 h entre dois (regras.escolher_lembretes / proximo_lembrete; docs/MUSICA.md
     "Lembretes"). Grava antes de enviar: uma falha no Gmail não vira e-mail repetido na próxima rodada.
-    O e-mail sai a qualquer hora; o SMS que o acompanha (prévia e checkout) também no 1º lembrete — do 2º em diante,
-    fora da janela de horário, fica guardado e sai na abertura dela (enviar_sms_guardados).
+    O e-mail sai a qualquer hora; o SMS que o acompanha (config.LEMBRETES_SMS: o 1º da prévia, o 1º e o 2º do
+    checkout) também no 1º lembrete — do 2º em diante, fora da janela de horário, fica guardado e sai na abertura dela
+    (enviar_sms_guardados).
     Venda primeiro (cota_email.py): com a cota do Gmail estourada na última hora ou o teto do dia atingido, o
     lembrete sai só por SMS (o e-mail fica de fora; o SMS é pela Comtele). Do 2º lembrete em diante, o e-mail só usa
     até LEMBRETES_RESERVA_DO_1O do teto: o resto fica para o 1º, que vende mais. O teto por rodada adia o resto para a
@@ -847,7 +848,7 @@ def enviar_lembretes(s) -> int:
         if acao == 'enviar':
             if na_rodada >= config.LEMBRETES_POR_RODADA:
                 break   # o resto fica para a próxima rodada (nada foi gravado para eles)
-            tem_sms = etapa in ETAPAS_SMS and bool(regras.celular_br(musica.get('whatsapp')))
+            tem_sms = _leva_sms(etapa, numero) and bool(regras.celular_br(musica.get('whatsapp')))
             teto = config.LEMBRETES_EMAIL_POR_DIA
             if numero > 1 and tem_sms and teto > 0:   # a reserva só vale para quem tem o SMS no lugar do e-mail
                 teto = max(1, int(teto * config.LEMBRETES_RESERVA_DO_1O))
@@ -871,7 +872,7 @@ def enviar_lembretes(s) -> int:
         respostas = musica['respostas']
         de = regras.primeiro_nome(respostas.get('de'))
         destino = links.checkout(musica) if etapa == 'checkout' else links.previa(musica)
-        sms_agora = _sms_agora(musica, numero, agora)
+        sms_agora = tem_sms and _sms_agora(musica, numero, agora)
         if not email_livre:
             logger.info(f"[MUSICA] Lembrete {numero} ({etapa}) da música #{musica['id']} só por SMS "
                         f"({'agora' if sms_agora else 'guardado até a janela'}; cota/teto do e-mail)")
@@ -909,7 +910,7 @@ def enviar_lembretes(s) -> int:
                     logger.exception(f"[MUSICA] Link {link['id']} do lembrete que não saiu não foi apagado")
         if sms_agora:
             _lembrete_sms(s, musica, etapa, numero, de, destino)
-        elif etapa in ETAPAS_SMS and regras.celular_br(musica.get('whatsapp')):
+        elif tem_sms:
             try:
                 s.repositorio.guardar_sms(chave, etapa, numero)   # fora do horário: sai na abertura da janela
             except Exception:
@@ -918,7 +919,9 @@ def enviar_lembretes(s) -> int:
     return enviados
 
 
-ETAPAS_SMS = ('previa', 'checkout')   # quem já ouviu a prévia e não pagou (pedido do Bruno, 14/11/2026)
+def _leva_sms(etapa, numero) -> bool:
+    """Este lembrete leva SMS? (config.LEMBRETES_SMS: o 1º da prévia e o 1º e o 2º do checkout; a letra não leva.)"""
+    return numero in config.LEMBRETES_SMS.get(etapa, ())
 
 
 def _talvez_saiu(erro) -> bool:
@@ -959,7 +962,7 @@ def enviar_sms_guardados(s, candidatas, agora) -> int:
         if tentados >= config.LEMBRETES_POR_RODADA:
             break   # o resto continua guardado para a rodada seguinte
         musica, etapa, numero = por_id.get(guardado['musica_id']), guardado['etapa'], guardado['numero']
-        vale = (musica is not None and regras.etapa_lembrete(musica) == etapa
+        vale = (musica is not None and regras.etapa_lembrete(musica) == etapa and _leva_sms(etapa, numero)
                 and agora - guardado['inicio'] <= timedelta(days=config.LEMBRETES_DIAS))
         if vale and not _sms_agora(musica, numero, agora):
             continue   # ainda fora do horário
@@ -975,11 +978,11 @@ def enviar_sms_guardados(s, candidatas, agora) -> int:
 
 
 def _lembrete_sms(s, musica, etapa, numero, de, destino) -> bool:
-    """O SMS que acompanha o e-mail do lembrete (docs/SMS.md): só nas etapas prévia e checkout e com celular
+    """O SMS que acompanha o e-mail do lembrete (docs/SMS.md): só nos lembretes de config.LEMBRETES_SMS e com celular
     brasileiro (o WhatsApp do quiz ou do checkout). Uma falha aqui nunca afeta o e-mail. True = saiu (None do
     módulo de SMS = não saiu: celular que recebeu SMS há menos de 2 h, dev, desligado)."""
     telefone = regras.celular_br(musica.get('whatsapp'))
-    if etapa not in ETAPAS_SMS or not telefone:
+    if not _leva_sms(etapa, numero) or not telefone:
         return False
     try:
         marca = (s.repositorio.remetente_do_produto(musica['produto_id']) or {}).get('email_nome_remetente')

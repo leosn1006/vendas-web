@@ -59,6 +59,9 @@ LEMBRETES_MINUTOS = {'letra': (15, 180), 'previa': (15, 180), 'checkout': (30, 1
 LEMBRETES_JANELA = (8, 22)
 LEMBRETES_SMS_SEM_HORARIO_ATE = 1   # SMS dos lembretes até este número saem a qualquer hora
 LEMBRETES_DIAS = 3
+# Lembretes que levam SMS, por etapa (docs/SMS.md); a letra não leva. O 2º da prévia saiu em 08/12/2026: de 20/11 a
+# 06/12, R$ 0,10 de venda por R$ 1 de SMS; em 06–07/12, já nos tempos novos, 279 enviados, 3 cliques e nenhuma venda.
+LEMBRETES_SMS = {'previa': (1,), 'checkout': (1, 2)}
 # Música criada até N horas depois de uma compra (com o mesmo e-mail) nunca recebe lembrete: é ela refazendo ou
 # testando, não outra venda (dez/2026: pagou, fez outra 17 min depois e, 24 h depois, recebeu 3 lembretes dela — "já
 # está pago"). Música começada mais tarde (outra pessoa, outra ocasião) recebe os lembretes normalmente.
