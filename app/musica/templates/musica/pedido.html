@@ -20,6 +20,11 @@
 .ajuste{margin-top:16px;display:none}
 .ajuste textarea{min-height:120px}
 .nota{color:var(--suave);font-size:.9rem;margin-top:10px}
+/* TESTE do preço antes de gerar (MVP, 08/12/2026; docs/MUSICA.md "Testes de preço"): só no Brasil (o es-MX não tem o texto) */
+.aviso-preco{border:1.5px solid var(--cor);background:var(--cor-clara);border-radius:16px;padding:16px 18px;margin:20px 0 0;line-height:1.5}
+.aviso-preco p{margin:0}
+.aviso-preco .titulo-aviso{font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+.aviso-preco .titulo-aviso i{color:var(--cor-forte);font-size:1.3rem}
 .espera{text-align:center;padding:24px 0}
 .disco{width:180px;height:180px;margin:10px auto 34px;border-radius:50%;background:
   radial-gradient(circle at center, var(--cor) 0 17%, var(--fundo) 17% 19%, #1C1917 19% 100%);
@@ -141,6 +146,10 @@ function desenhar(p){
         <p class="para">${fmt(T.para, {para: esc(p.para)})}</p>
         <div class="versos">${versos(p.letra)}</div>
       </article>
+      ${T.aviso_preco ? `<div class="aviso-preco">
+        <p class="titulo-aviso"><i class="ti ti-gift" aria-hidden="true"></i>${T.aviso_preco_titulo}</p>
+        <p>${T.aviso_preco}</p>
+      </div>` : ""}
       <div class="botoes">
         <button class="botao" id="gerar">${T.criar_musica} <i class="ti ti-arrow-right" aria-hidden="true"></i></button>
         ${p.ajustes_restantes ? `<button class="botao secundario" id="mudar"><i class="ti ti-pencil" aria-hidden="true"></i> ${T.mudar}</button>` : ""}

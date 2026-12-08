@@ -337,3 +337,13 @@ def test_pronuncia_vai_para_a_ia_no_idioma():
     pt = _quiz.do_idioma()
     bruto = {'para_quem': 'Mãe', 'pessoas': [{'nome': 'Theo', 'pronuncia': 'Téo'}]}
     assert regras.montar_respostas(bruto, pt.CHAVES_VALIDAS, pt.MAX_PESSOAS)['pronuncia'] == 'Theo se fala Téo'
+
+
+def test_aviso_do_preco_na_letra_so_no_brasil():
+    """TESTE do preço antes de gerar (MVP de 08/12/2026, docs/MUSICA.md "Testes de preço"): o quadro aparece só com o texto do
+    idioma; no México o texto é vazio (o JS não mostra o quadro) e lá o preço é outro (Hotmart)."""
+    pt, mx = idiomas.textos('pt-BR')['previa']['js'], idiomas.textos('es-MX')['previa']['js']
+    assert 'R$ 19,90' in pt['aviso_preco'] and pt['aviso_preco_titulo']
+    assert mx['aviso_preco'] == '' and mx['aviso_preco_titulo'] == ''
+    pagina = (Path(idiomas.__file__).parent / 'templates' / 'musica' / 'pedido.html').read_text(encoding='utf-8')
+    assert 'T.aviso_preco ?' in pagina and 'aviso-preco' in pagina

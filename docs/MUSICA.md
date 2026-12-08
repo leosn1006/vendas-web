@@ -268,12 +268,20 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
 - E-mail pedindo para mudar algo ("errei o nome") recebe sozinho o link do ajuste, se ainda pode: ver
   `ATENDIMENTO_EMAIL.md`, seção "Música" (respostas da fila de atendimento em pt-BR e es-MX).
 
-## Testes na landing (`inicio.html`)
+## Testes de preço (landing `inicio.html` e tela da letra `pedido.html`)
 
 - **Preço fora da landing (desde o deploy do commit 728c172 — use a data e hora do deploy como corte):** o cartão "Um presente que ninguém esquece" mostra "Você ouve antes e
   só paga se gostar" no lugar do valor; a prévia, o checkout e os e-mails continuam com o preço. Hipótese do Leo:
   quem ouve a própria música paga. Para voltar, descomente o bloco marcado "TESTE" em
   `inicio.html`. Medir em Analytics Web: visitas → "começaram o quiz" e prévia → checkout, antes × depois.
+- **Preço antes de gerar (MVP, desde o deploy de 08/12/2026; ideia do Bruno):** na tela "A letra ficou pronta", um
+  quadro acima de "Criar a música": "Ouvir um trecho é grátis. Se você amar, a música completa sai por R$ 19,90, com
+  as duas versões. Você só paga depois de ouvir." Hipótese: menos gente gera sem intenção de comprar (cada geração custa
+  ~R$ 0,62), sem perder venda. **Valor fixo no texto** (`previa.js.aviso_preco` do pt-BR): se o preço do plano padrão
+  mudar, trocar o texto. Só no Brasil: no es-MX o texto é vazio e o quadro não aparece. Medir, do horário do deploy em
+  diante e contra as mesmas horas de dias anteriores: vendas por quiz começado (a principal), "viu a letra → gerou",
+  prévia → checkout e Apiframe por venda. Para voltar, reverter o commit. Se der certo, fazer direito (preço do plano,
+  es-MX).
 - **Marca no site e nos e-mails:** vem de `produtos.email_nome_remetente` ("Canção de Presente", migration 092); o
   nome interno do produto continua "Música de Presente".
 
