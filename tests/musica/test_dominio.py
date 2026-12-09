@@ -111,6 +111,69 @@ def test_apiframe_confere_a_assinatura_do_webhook():
     assert g.webhook_valido(corpo, {}) is None
 
 
+def _pedido_enviado(monkeypatch, gerador, letra='[Verse]\nLena, meu bem'):
+    """Chama criar() e devolve o corpo que iria para o Apiframe (sem rede)."""
+    from musica.adaptadores import gerador_apiframe as ga
+    from musica.dominio.modelos import PedidoGeracao
+    enviado = {}
+
+    class _Resposta:
+        status_code = 202
+        text = ''
+
+        @staticmethod
+        def json():
+            return {'jobId': 'job-9'}
+
+    def post(url, headers, json, timeout):
+        enviado.update(url=url, corpo=json)
+        return _Resposta()
+    monkeypatch.setattr(ga.requests, 'post', post)
+    pedido = PedidoGeracao(titulo='Lena', letra=letra, estilo='modern Brazilian sertanejo, warm female vocals',
+                           genero_vocal='f', negativo='rap')
+    assert gerador.criar(pedido, 'https://x/webhook') == 'job-9'
+    return enviado['corpo']
+
+
+def test_apiframe_suno_continua_igual(monkeypatch):
+    corpo = _pedido_enviado(monkeypatch, GeradorApiframe('k', 'V5_5'))
+    assert corpo['model'] == 'suno' and corpo['prompt'].startswith('[Verse]')
+    assert corpo['sunoParams']['style'].startswith('modern Brazilian sertanejo')
+    assert corpo['sunoParams']['negative_tags'] == 'rap' and corpo['sunoParams']['vocal_gender'] == 'f'
+    assert corpo['webhookEvents'] == ['completed', 'failed']
+
+
+def test_apiframe_mureka_manda_a_letra_em_lyrics_e_o_estilo_no_prompt(monkeypatch):
+    """Plano B da queda do Suno (08/12/2026): só os campos que o Mureka aceita (campo a mais = 400)."""
+    corpo = _pedido_enviado(monkeypatch, GeradorApiframe('k', 'V5_5', 'mureka', 'auto'))
+    assert set(corpo) == {'model', 'prompt', 'murekaParams', 'webhookUrl', 'webhookEvents'}
+    assert corpo['model'] == 'mureka'
+    assert corpo['murekaParams'] == {'model_version': 'auto', 'lyrics': '[Verse]\nLena, meu bem'}
+    assert corpo['prompt'] == 'modern Brazilian sertanejo, warm female vocals'   # voz e idioma já vêm no estilo
+
+
+def test_apiframe_mureka_recusa_letra_maior_que_o_limite(monkeypatch):
+    from musica.dominio.modelos import ErroGerador
+    with pytest.raises(ErroGerador):
+        _pedido_enviado(monkeypatch, GeradorApiframe('k', 'V5_5', 'mureka'), letra='la ' * 1001)
+
+
+def test_apiframe_modelo_desconhecido_nao_sobe():
+    with pytest.raises(ValueError):
+        GeradorApiframe('k', 'V5_5', 'udio')
+
+
+def test_creditos_por_geracao_seguem_o_modelo():
+    import importlib
+    from musica import config
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv('MUSICA_APIFRAME_CREDITOS_GERACAO', raising=False)
+        mp.setenv('MUSICA_APIFRAME_MODELO', 'mureka')
+        assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 6
+        mp.setenv('MUSICA_APIFRAME_MODELO', 'suno')
+        assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 11
+    importlib.reload(config)   # depois de devolver o ambiente original
+
 
 def test_nomes_quem_recebe_de_uma_pessoa_e_do_grupo():
     assert regras.nomes_quem_recebe({'nome': 'Helena', 'apelido': 'Lena'}) == ['Helena', 'Lena']

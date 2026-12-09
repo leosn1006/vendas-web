@@ -19,6 +19,10 @@ def _int(nome, padrao):
 GERADOR = os.getenv('MUSICA_GERADOR', 'simulado').strip().lower()
 APIFRAME_API_KEY = os.getenv('APIFRAME_API_KEY', '')
 SUNO_VERSAO = os.getenv('MUSICA_SUNO_VERSAO', 'V5_5')
+# Modelo dentro do Apiframe (docs/MUSICA.md "Gerador"): 'suno' (padrão) ou 'mureka' — o plano B da queda do Suno de
+# 08/12/2026 (metade do preço; o Suno soou um pouco melhor lado a lado). Trocar = mudar a variável e recriar app/workers.
+APIFRAME_MODELO = os.getenv('MUSICA_APIFRAME_MODELO', 'suno').strip().lower()
+MUREKA_VERSAO = os.getenv('MUSICA_MUREKA_VERSAO', 'auto')
 
 # Letra: a nossa integração com a OpenAI (OPENAI_API_KEY, a mesma dos agentes). Sem chave: letra simulada.
 MODELO_LETRA = os.getenv('MUSICA_MODELO_LETRA', 'gpt-6.1-sol')
@@ -97,8 +101,8 @@ WHATSAPP_ATIVO = os.getenv('MUSICA_WHATSAPP_ATIVO', '0') == '1'
 EMAIL_DEV_PERMITIDOS = {e.strip().lower() for e in os.getenv('MUSICA_EMAIL_DEV_PERMITIDOS', '').split(',') if e.strip()}
 
 # Créditos do gerador gastos por geração (o par de músicas): gravado em musica_geracoes, para o custo no ROI
-# (custos_variaveis.py converte créditos em US$/R$). ApiFrame em dez/2026: 11.
-APIFRAME_CREDITOS_GERACAO = _int('MUSICA_APIFRAME_CREDITOS_GERACAO', 11)
+# (custos_variaveis.py converte créditos em US$/R$). ApiFrame em dez/2026: Suno 11, Mureka 6.
+APIFRAME_CREDITOS_GERACAO = _int('MUSICA_APIFRAME_CREDITOS_GERACAO', 6 if APIFRAME_MODELO == 'mureka' else 11)
 
 # Arquivos (privados; o volume ./storage é compartilhado entre o app e os workers).
 PASTA_ARQUIVOS = Path(os.getenv('MUSICA_PASTA_ARQUIVOS', PASTA_MODULO.parent / 'storage' / 'musica'))

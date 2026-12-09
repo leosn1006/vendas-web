@@ -65,6 +65,7 @@ def test_funil_de_previas_por_faixa(monkeypatch):
     monkeypatch.setattr(views, 'db', types.SimpleNamespace(
         execute_query=lambda sql, params, **k: chamadas.append(sql) or linhas))
     monkeypatch.setattr(views, 'cotacao_apiframe', lambda: {'fator': 5.0})
+    monkeypatch.setattr('musica.config.APIFRAME_CREDITOS_GERACAO', 11)   # Suno (o .env do dev pode estar no Mureka)
     monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
     funil = views._funil_previas(17, 'ini', 'fim')
     assert 'rascunho_de IS NULL' in chamadas[0]       # ajuste pós-venda não é prévia

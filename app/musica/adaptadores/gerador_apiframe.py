@@ -1,7 +1,9 @@
-"""GeradorMusica pela Apiframe → Suno (MVP). Para trocar de provedor, ver gerador_suno.py.
+"""GeradorMusica pela Apiframe → Suno (padrão) ou Mureka (config.APIFRAME_MODELO). Para trocar de provedor, ver
+gerador_suno.py.
 
-Documentação: https://apiframe.ai/docs/music/suno e https://apiframe.ai/docs/webhooks
-Cada geração custa 11 créditos e devolve 2 versões (faixas).
+Documentação: https://apiframe.ai/docs/music/suno, https://apiframe.ai/docs/music/mureka e
+https://apiframe.ai/docs/webhooks. Cada geração devolve 2 versões (faixas): Suno 11 créditos, Mureka 6. A consulta do
+job e o webhook são iguais nos dois.
 """
 import hashlib
 import hmac
@@ -22,13 +24,39 @@ STATUS_FALHA = {'FAILED', 'ERROR', 'CANCELED', 'CANCELLED', 'TIMEOUT'}
 class GeradorApiframe:
     nome = 'apiframe'
 
-    def __init__(self, chave: str, versao_suno: str):
-        self.chave, self.versao_suno = chave, versao_suno
+    def __init__(self, chave: str, versao_suno: str, modelo: str = 'suno', versao_mureka: str = 'auto'):
+        if modelo not in ('suno', 'mureka'):
+            raise ValueError(f'MUSICA_APIFRAME_MODELO inválido: {modelo!r} (suno ou mureka)')
+        self.chave, self.versao_suno, self.modelo, self.versao_mureka = chave, versao_suno, modelo, versao_mureka
 
     def criar(self, pedido: PedidoGeracao, webhook_url: str | None) -> str:
         if not self.chave:
             raise ErroGerador('APIFRAME_API_KEY não configurada')
-        corpo = {
+        corpo = self._corpo_mureka(pedido) if self.modelo == 'mureka' else self._corpo_suno(pedido)
+        if webhook_url:
+            corpo['webhookUrl'] = webhook_url
+            corpo['webhookEvents'] = ['completed', 'failed']
+        try:
+            resposta = requests.post(f'{URL_API}/music/generate', headers={'X-API-Key': self.chave}, json=corpo,
+                                     timeout=30)
+        except requests.RequestException as erro:
+            raise ErroGerador('sem conexão com a Apiframe') from erro
+        if resposta.status_code >= 400:
+            raise ErroGerador(f'Apiframe recusou o pedido ({resposta.status_code}): {resposta.text[:300]}')
+        return resposta.json()['jobId']
+
+    def _corpo_mureka(self, pedido: PedidoGeracao) -> dict:
+        """Mureka: a letra vai em murekaParams.lyrics (até 3.000) e o estilo no prompt (até 1.024). Não há campo de
+        voz, título nem negative_tags: a voz (dupla, coral...) e o idioma já estão no estilo (conteudo/<idioma>/
+        estilos.json). Letra maior que o limite: recusa, nunca canta cortada (a letra da IA tem ~700; a editada já é
+        limitada a 3.000)."""
+        if len(pedido.letra) > 3000:
+            raise ErroGerador(f'letra com {len(pedido.letra)} caracteres (o Mureka aceita até 3.000)')
+        return {'model': 'mureka', 'prompt': pedido.estilo[:1024],
+                'murekaParams': {'model_version': self.versao_mureka, 'lyrics': pedido.letra}}
+
+    def _corpo_suno(self, pedido: PedidoGeracao) -> dict:
+        return {
             'model': 'suno',
             'prompt': pedido.letra,
             'sunoParams': {
@@ -42,17 +70,6 @@ class GeradorApiframe:
                 'vocal_gender': pedido.genero_vocal,
             },
         }
-        if webhook_url:
-            corpo['webhookUrl'] = webhook_url
-            corpo['webhookEvents'] = ['completed', 'failed']
-        try:
-            resposta = requests.post(f'{URL_API}/music/generate', headers={'X-API-Key': self.chave}, json=corpo,
-                                     timeout=30)
-        except requests.RequestException as erro:
-            raise ErroGerador('sem conexão com a Apiframe') from erro
-        if resposta.status_code >= 400:
-            raise ErroGerador(f'Apiframe recusou o pedido ({resposta.status_code}): {resposta.text[:300]}')
-        return resposta.json()['jobId']
 
     def consultar(self, job_id: str) -> ResultadoGeracao:
         try:

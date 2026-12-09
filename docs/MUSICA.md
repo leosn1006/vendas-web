@@ -178,7 +178,7 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
 
 | Variável | Padrão | O que é |
 |---|---|---|
-| `MUSICA_APIFRAME_CREDITOS_GERACAO` | 11 | créditos por geração (o par de músicas), gravado em cada linha |
+| `MUSICA_APIFRAME_CREDITOS_GERACAO` | 11 Suno / 6 Mureka | créditos por geração (o par de músicas), gravado em cada linha |
 | `APIFRAME_USD_POR_CREDITO` | 0.0099 | plano Pro US$ 99/10.000 e recarga US$ 100 ≈ 10.000 (dez/2026) |
 | `APIFRAME_IOF` | 0 | IOF (%) do cartão que paga o ApiFrame (o do Leo não cobra); separado do IOF da Meta |
 | `SMS_CUSTO_UNITARIO` | 0.09 | tarifa da Comtele desde nov/2026 |
@@ -393,6 +393,14 @@ templates/musica/legal/<idioma>.html   termos e privacidade (texto jurídico, re
 **Trocar a Apiframe por uma conta própria do Suno:** implementar os 3 métodos de `adaptadores/gerador_suno.py`
 (`criar`, `consultar`, `webhook_valido`, devolvendo os objetos de `dominio/modelos.py`) e `MUSICA_GERADOR=suno`.
 Nada mais muda. Antes, confirmar se existe acesso oficial do Suno por API para uso comercial.
+
+**Suno ou Mureka (pela mesma Apiframe):** `MUSICA_APIFRAME_MODELO=suno` (padrão) ou `mureka`, no `.env` de produção,
+e recriar app/workers/beat (+ `make reload-nginx`). Criado na queda do Suno de 08/12/2026 (todo job falhando desde
+21h04). O Mureka custa 6 créditos por geração (Suno 11) e também devolve 2 versões; no ROI, os créditos seguem o
+modelo sozinhos — **deixe `MUSICA_APIFRAME_CREDITOS_GERACAO` vazio/fora do `.env`**, senão o valor fixo vence.
+Diferenças: o Mureka não tem título, campo de voz nem `negative_tags` (a voz e o idioma já vão no estilo, em
+`conteudo/<idioma>/estilos.json`), e a letra tem limite de 3.000 caracteres (a da IA tem ~700). Versão em
+`MUSICA_MUREKA_VERSAO` (padrão `auto`). Para voltar: `MUSICA_APIFRAME_MODELO=suno` e recriar os serviços.
 
 **Letra:** a nossa integração OpenAI (`OPENAI_API_KEY`, `chat.completions`, saída `json_schema`), modelo em
 `MUSICA_MODELO_LETRA` (padrão `gpt-6.1-sol`, o que venceu o teste do Bruno; testado em 17/10/2026 com o

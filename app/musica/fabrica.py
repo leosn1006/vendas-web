@@ -27,7 +27,7 @@ class Servicos:
 def criar_gerador(nome: str) -> portas.GeradorMusica:
     if nome == 'apiframe':
         from musica.adaptadores.gerador_apiframe import GeradorApiframe
-        return GeradorApiframe(config.APIFRAME_API_KEY, config.SUNO_VERSAO)
+        return GeradorApiframe(config.APIFRAME_API_KEY, config.SUNO_VERSAO, config.APIFRAME_MODELO, config.MUREKA_VERSAO)
     if nome == 'suno':
         from musica.adaptadores.gerador_suno import GeradorSuno
         return GeradorSuno()
