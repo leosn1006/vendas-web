@@ -92,6 +92,11 @@ class RepositorioMysql:
                ORDER BY m.id""", (desde, desde, desde), fetch_all=True) or []
         return [_musica(l) for l in linhas]
 
+    def sms_ja_tentado(self, musica_id, etapa):
+        """Já existe um SMS desta etapa para esta música (saído, pendente ou recusado pela operadora)?"""
+        return bool(db.execute_query("SELECT 1 FROM sms_envios WHERE ref_tipo = 'musica' AND ref_id = %s AND etapa = %s "
+                                     "LIMIT 1", (musica_id, etapa), fetch_one=True))
+
     def geracoes_recentes(self, email, ip, horas=24):
         """Gerações que a CLIENTE pediu ('criar a música' + 'outra versão'). As novas tentativas automáticas
         depois de uma falha do gerador são nossas e não contam no limite dela."""

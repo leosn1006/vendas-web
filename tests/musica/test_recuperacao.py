@@ -129,3 +129,55 @@ def test_sms_da_recuperacao_respeita_a_janela_de_horario(s, monkeypatch):
     monkeypatch.setattr(uc, '_sms_agora', lambda m, numero, agora: False)   # madrugada
     assert uc.avisar_recuperada(s, musica['id']) == {'email': True, 'sms': False}
     assert s.notificador.smss == []
+
+
+def _avisada_de_madrugada(s, monkeypatch, **campos):
+    """Recuperada e avisada fora da janela do SMS: só o e-mail saiu."""
+    musica = _recuperada(s, **campos)
+    with monkeypatch.context() as mp:
+        mp.setattr(uc, '_sms_agora', lambda m, numero, agora: False)
+        assert uc.avisar_recuperada(s, musica['id'])['sms'] is False
+    return musica
+
+
+def test_so_o_sms_depois_para_quem_ficou_sem(s, monkeypatch):
+    com = _avisada_de_madrugada(s, monkeypatch, whatsapp='11999998888')
+    sem = _avisada_de_madrugada(s, monkeypatch, email='outra@exemplo.com')
+    paga = _avisada_de_madrugada(s, monkeypatch, whatsapp='11988887777', email='paga@exemplo.com')
+    s.repositorio.atualizar(paga['id'], liberada_em=DIA)
+    ids = [com['id'], sem['id'], paga['id']]
+    assert uc.sms_das_recuperadas(s, ids, enviar=False) == {com['id']: 'vai_sair', sem['id']: 'sem_celular',
+                                                            paga['id']: 'fora'}
+    assert s.notificador.smss == []                                   # sem --executar, nada sai
+    assert uc.sms_das_recuperadas(s, ids)[com['id']] == 'ok'
+    [sms] = s.notificador.smss
+    assert 'ficou pronta! Desculpe a demora' in sms['texto']
+    assert len(s.notificador.emails) == 3                             # só os 3 avisos; nenhum e-mail novo
+
+
+def test_so_o_sms_nao_repete(s, monkeypatch):
+    musica = _avisada_de_madrugada(s, monkeypatch, whatsapp='11999998888')
+    s.repositorio.sms_tentados = {(musica['id'], 'recuperacao 1')}
+    assert uc.sms_das_recuperadas(s, [musica['id']]) == {musica['id']: 'ja_saiu'}
+    assert s.notificador.smss == []
+
+
+def test_so_o_sms_exige_o_aviso_da_recuperacao(s, monkeypatch):
+    musica = _recuperada(s, whatsapp='11999998888')   # prévia pronta, mas o aviso não saiu
+    assert uc.sms_das_recuperadas(s, [musica['id']]) == {musica['id']: 'sem_aviso'}
+
+
+def test_so_o_sms_pula_quem_abriu_o_checkout(s, monkeypatch):
+    musica = _avisada_de_madrugada(s, monkeypatch, whatsapp='11999998888')
+    uc.checkout_aberto(s, musica['token'])
+    assert uc.sms_das_recuperadas(s, [musica['id']]) == {musica['id']: 'fora'}
+
+
+def test_so_o_sms_respeita_horario_e_pedido_de_parar(s, monkeypatch):
+    musica = _avisada_de_madrugada(s, monkeypatch, whatsapp='11999998888')
+    with monkeypatch.context() as mp:
+        mp.setattr(uc, '_sms_agora', lambda m, numero, agora: False)
+        assert uc.sms_das_recuperadas(s, [musica['id']]) == {musica['id']: 'fora_do_horario'}
+    s.repositorio.lembretes_saida[regras.chave_email(musica['email'])] = DIA
+    assert uc.sms_das_recuperadas(s, [musica['id']]) == {musica['id']: 'fora'}
+    assert s.notificador.smss == []

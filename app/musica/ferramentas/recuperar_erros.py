@@ -4,13 +4,15 @@ a espera" (+ SMS com celular do Brasil), que leva à PRÉVIA — ela paga se ama
 1º lembrete da prévia; o 2º sai no tempo normal. Quem entra: musicas.para_recuperar (uma por pessoa, sem compra nem
 outra música pronta). docs/MUSICA.md "Recuperar músicas que não geraram".
 
-Uso (no container app; sem --executar só lista, não gasta crédito nem manda nada):
+Uso (no container app; sem --executar só lista, não gasta crédito nem manda nada — --sms também; --avisar manda na hora):
     docker compose exec app python -m musica.ferramentas.recuperar_erros --desde "2026-12-08 21:00" --fora 6280
     docker compose exec app python -m musica.ferramentas.recuperar_erros --desde "2026-12-08 21:00" --fora 6280 --executar
 
 Gera de LOTE em LOTE (padrão 5) e para de começar novas depois de 3 falhas seguidas (o gerador ainda fora): quem não
 gerou não recebe nada e pode entrar numa rodada seguinte. A que passar de 30 min gerando sai como SEM AVISO: quando
-ficar pronta, `--avisar <ids>` manda só o e-mail.
+ficar pronta, `--avisar <ids>` manda só o e-mail. Aviso que saiu fora do horário do SMS (8h–22h): `--sms <ids>` manda
+só o SMS depois, dentro do horário:
+    docker compose exec app python -m musica.ferramentas.recuperar_erros --sms 6221,6227 [--executar]
 """
 import argparse
 import sys
@@ -36,22 +38,38 @@ def _linha(m):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--desde', required=True, help='criadas a partir de (hora de Brasília), ex.: "2026-12-08 21:00"')
+    p.add_argument('--desde', help='criadas a partir de (hora de Brasília), ex.: "2026-12-08 21:00"')
     p.add_argument('--fora', default='', help='ids que não entram, separados por vírgula (ex.: música de teste)')
     p.add_argument('--so', default='', help='só estes ids (para testar com uma música antes)')
     p.add_argument('--lote', type=int, default=5)
     p.add_argument('--executar', action='store_true', help='sem isto, só lista')
     p.add_argument('--avisar', default='', help='só manda o aviso destas (já com a prévia pronta), sem gerar')
+    p.add_argument('--sms', default='', help='só o SMS da recuperação destas (o aviso saiu fora do horário do SMS)')
     a = p.parse_args(argv)
-    desde = datetime.strptime(a.desde, '%Y-%m-%d %H:%M')
     fora = {int(x) for x in a.fora.split(',') if x.strip()}
     so = {int(x) for x in a.so.split(',') if x.strip()}
 
     s = servicos()
+    if a.sms:
+        resultado = casos_de_uso.sms_das_recuperadas(s, [int(x) for x in a.sms.split(',') if x.strip()],
+                                                     enviar=a.executar)
+        for musica_id, situacao in resultado.items():
+            print(f'#{musica_id}: {situacao}')
+        contagem = {}
+        for situacao in resultado.values():
+            contagem[situacao] = contagem.get(situacao, 0) + 1
+        print(f'\nResumo: {contagem}  (fora = pagou, comprou outra, pediu para parar ou abriu o checkout; '
+              f'sem_aviso = não recebeu o e-mail da recuperação; ja_saiu = este SMS já foi)')
+        if not a.executar:
+            print('Só listei. Para mandar os SMS "vai_sair", rode de novo com --executar.')
+        return 0
+    if not a.avisar and not a.desde:
+        p.error('--desde é obrigatório (menos com --sms ou --avisar)')
     if a.avisar:
         for musica_id in [int(x) for x in a.avisar.split(',') if x.strip()]:
             print(f'#{musica_id}: {casos_de_uso.avisar_recuperada(s, musica_id)}')
         return 0
+    desde = datetime.strptime(a.desde, '%Y-%m-%d %H:%M')
     musicas = [m for m in s.repositorio.para_recuperar(desde) if m['id'] not in fora and (not so or m['id'] in so)]
     print(f'{len(musicas)} música(s) para recuperar (gerador: {s.gerador.nome}):')
     for m in musicas:

@@ -1000,6 +1000,52 @@ def avisar_recuperada(s, musica_id) -> dict:
     return resultado
 
 
+def sms_das_recuperadas(s, ids, enviar=True) -> dict:
+    """Só o SMS da recuperação, depois (o aviso saiu fora da janela de horário e o SMS ficou de fora). Vai só para
+    quem recebeu o aviso (a série da prévia é desta música), ainda está na prévia (não pagou, não abriu o checkout,
+    não pediu para parar), tem celular do Brasil, não recebeu este SMS antes e está dentro da janela.
+    `enviar=False`: só diz o que faria. {id: 'ok' | 'vai_sair' | 'nao_saiu' | 'fora' | 'sem_aviso' | 'ja_saiu' |
+    'sem_celular' | 'fora_do_horario'}."""
+    agora = _agora()
+    candidatas = {m['id']: m for m in s.repositorio.candidatas_lembrete()}
+    series = s.repositorio.series_lembrete()
+    resultado = {}
+    for musica_id in ids:
+        musica = candidatas.get(musica_id)
+        if not musica or regras.etapa_lembrete(musica) != 'previa':
+            resultado[musica_id] = 'fora'
+            continue
+        serie = series.get((regras.chave_email(musica['email']), 'previa'))
+        if not serie or serie.get('musica_id') != musica_id:
+            resultado[musica_id] = 'sem_aviso'
+            continue
+        telefone = regras.celular_br(musica.get('whatsapp'))
+        if not telefone:
+            resultado[musica_id] = 'sem_celular'
+            continue
+        if s.repositorio.sms_ja_tentado(musica_id, 'recuperacao 1'):
+            resultado[musica_id] = 'ja_saiu'
+            continue
+        if not _sms_agora(musica, 2, agora):
+            resultado[musica_id] = 'fora_do_horario'
+            continue
+        if not enviar:
+            resultado[musica_id] = 'vai_sair'
+            continue
+        de, respostas = regras.primeiro_nome(musica['respostas'].get('de')), musica['respostas']
+        try:
+            marca = (s.repositorio.remetente_do_produto(musica['produto_id']) or {}).get('email_nome_remetente')
+            saiu = s.notificador.sms(musica['produto_id'], telefone,
+                                     lambda l: mensagens.lembrete_sms(de, respostas, l, marca, 0),
+                                     links.previa(musica), links.base(musica.get('dominio')), 'recuperacao 1',
+                                     musica_id)
+        except Exception:
+            logger.exception(f"[MUSICA] Recuperação: o SMS da música #{musica_id} falhou")
+            saiu = False
+        resultado[musica_id] = 'ok' if saiu else 'nao_saiu'
+    return resultado
+
+
 def _leva_sms(etapa, numero) -> bool:
     """Este lembrete leva SMS? (config.LEMBRETES_SMS: o 1º da prévia e o 1º e o 2º do checkout; a letra não leva.)"""
     return numero in config.LEMBRETES_SMS.get(etapa, ())

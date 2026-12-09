@@ -84,6 +84,9 @@ class RepositorioMemoria:
     def geracoes_recentes(self, email, ip, horas=24):
         return self.geracoes_24h
 
+    def sms_ja_tentado(self, musica_id, etapa):
+        return (musica_id, etapa) in getattr(self, 'sms_tentados', set())
+
     def para_recuperar(self, desde):
         """Simplificado: em erro, não paga, com e-mail e letra (os filtros de pessoa ficam no SQL)."""
         return [copy.deepcopy(m) for m in sorted(self.musicas.values(), key=lambda m: m['id'])
