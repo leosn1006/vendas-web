@@ -166,13 +166,18 @@ def test_apiframe_modelo_desconhecido_nao_sobe():
 def test_creditos_por_geracao_seguem_o_modelo():
     import importlib
     from musica import config
-    with pytest.MonkeyPatch.context() as mp:
-        mp.delenv('MUSICA_APIFRAME_CREDITOS_GERACAO', raising=False)
-        mp.setenv('MUSICA_APIFRAME_MODELO', 'mureka')
-        assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 6
-        mp.setenv('MUSICA_APIFRAME_MODELO', 'suno')
-        assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 11
-    importlib.reload(config)   # depois de devolver o ambiente original
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.delenv('MUSICA_APIFRAME_CREDITOS_GERACAO', raising=False)
+            mp.setenv('MUSICA_APIFRAME_MODELO', 'mureka')
+            assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 6
+            mp.setenv('MUSICA_APIFRAME_MODELO', 'suno')
+            assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 11
+            mp.setenv('MUSICA_APIFRAME_MODELO', 'mureca')   # erro de digitação: volta ao Suno, não derruba a Música
+            recarregado = importlib.reload(config)
+            assert (recarregado.APIFRAME_MODELO, recarregado.APIFRAME_CREDITOS_GERACAO) == ('suno', 11)
+    finally:
+        importlib.reload(config)   # depois de devolver o ambiente original, mesmo se um assert falhar
 
 
 def test_nomes_quem_recebe_de_uma_pessoa_e_do_grupo():

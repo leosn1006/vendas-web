@@ -3266,7 +3266,10 @@ def _funil_previas(produto_id, data_ini, data_fim):
         f['pct_compra'] = 100.0 * f['compraram'] / f['clientes']
         f['custo_reais'] = f['creditos'] * reais_por_credito
         f['custo_por_venda'] = f['custo_reais'] / f['compraram'] if f['compraram'] else None
-    return {'faixas': resultado, 'custo_geracao': config_musica.APIFRAME_CREDITOS_GERACAO * reais_por_credito,
+    # créditos médios gravados no período (Suno 11, Mureka 6); sem geração no período, o do modelo atual
+    geracoes, creditos = sum(f['geracoes'] for f in resultado), sum(f['creditos'] for f in resultado)
+    por_geracao = creditos / geracoes if geracoes else config_musica.APIFRAME_CREDITOS_GERACAO
+    return {'faixas': resultado, 'custo_geracao': por_geracao * reais_por_credito,
             'clientes': sum(f['clientes'] for f in resultado), 'compraram': sum(f['compraram'] for f in resultado)}
 
 

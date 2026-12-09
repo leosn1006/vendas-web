@@ -14,12 +14,13 @@ def _motivos(s):
     return [g[3] for g in s.repositorio.geracoes_registradas]
 
 
-def test_primeira_geracao_registra_musica_produto_job_e_creditos(s):
+def test_primeira_geracao_registra_musica_produto_job_e_creditos(s, monkeypatch):
+    monkeypatch.setattr(config, 'APIFRAME_CREDITOS_GERACAO', 7)
     musica = _com_previa(s)
     [(musica_id, produto_id, job_id, motivo, creditos)] = s.repositorio.geracoes_registradas
     assert (musica_id, produto_id, motivo) == (musica['id'], PRODUTO, 'primeira')
     assert job_id == musica['job_id'] and job_id
-    assert creditos == config.APIFRAME_CREDITOS_GERACAO   # 11 no Suno, 6 no Mureka (test_dominio)
+    assert creditos == 7   # o valor da configuração (11 no Suno, 6 no Mureka: test_dominio)
 
 
 def test_outra_versao_e_nova_tentativa_tem_motivo_proprio(s):

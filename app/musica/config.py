@@ -1,6 +1,7 @@
 """Configuração técnica do módulo Música (lida do .env): provedores, limites e chaves. O que é do PRODUTO fica no
 banco: qual produto vende (o que tem plano de música), preços (plano e order bumps), remetente e a empresa
 (configuração fiscal ligada ao produto). Ver docs/MUSICA.md."""
+import logging
 import os
 from pathlib import Path
 
@@ -21,7 +22,10 @@ APIFRAME_API_KEY = os.getenv('APIFRAME_API_KEY', '')
 SUNO_VERSAO = os.getenv('MUSICA_SUNO_VERSAO', 'V5_5')
 # Modelo dentro do Apiframe (docs/MUSICA.md "Gerador"): 'suno' (padrão) ou 'mureka' — o plano B da queda do Suno de
 # 08/12/2026 (metade do preço; o Suno soou um pouco melhor lado a lado). Trocar = mudar a variável e recriar app/workers.
-APIFRAME_MODELO = os.getenv('MUSICA_APIFRAME_MODELO', 'suno').strip().lower()
+APIFRAME_MODELO = os.getenv('MUSICA_APIFRAME_MODELO', 'suno').strip().lower() or 'suno'
+if APIFRAME_MODELO not in ('suno', 'mureka'):   # erro de digitação no .env: não derruba a Música inteira
+    logging.getLogger(__name__).error(f'[MUSICA] MUSICA_APIFRAME_MODELO inválido ({APIFRAME_MODELO!r}): usando suno')
+    APIFRAME_MODELO = 'suno'
 MUREKA_VERSAO = os.getenv('MUSICA_MUREKA_VERSAO', 'auto')
 
 # Letra: a nossa integração com a OpenAI (OPENAI_API_KEY, a mesma dos agentes). Sem chave: letra simulada.
