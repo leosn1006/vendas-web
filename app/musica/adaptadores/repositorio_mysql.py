@@ -74,6 +74,24 @@ class RepositorioMysql:
         db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos) "
                          "VALUES (%s, %s, %s, %s, %s)", (musica_id, produto_id, job_id, motivo, creditos))
 
+    def para_recuperar(self, desde):
+        """Músicas paradas em erro criadas desde `desde` (queda do gerador), para gerar de novo e avisar: uma por
+        pessoa (a mais recente), não paga, com letra e e-mail, sem pedido de parar os lembretes e sem outra música da
+        pessoa criada desde a véspera em andamento, pronta ou paga (ela já refez ou comprou)."""
+        linhas = db.execute_query(
+            """SELECT m.* FROM musicas m
+               WHERE m.status = 'erro' AND m.criado_em >= %s AND m.email IS NOT NULL AND m.liberada_em IS NULL
+                 AND m.rascunho_de IS NULL AND COALESCE(m.letra_suno, '') <> ''
+                 AND NOT EXISTS (SELECT 1 FROM musica_lembretes_saida x WHERE x.email_chave = m.email)
+                 AND NOT EXISTS (SELECT 1 FROM musicas o WHERE o.email = m.email AND o.id <> m.id
+                                 AND o.criado_em >= %s - INTERVAL 1 DAY
+                                 AND (o.liberada_em IS NOT NULL
+                                      OR o.status IN ('escrevendo', 'letra_pronta', 'previa_pronta', 'gerando', 'processando')))
+                 AND m.id = (SELECT MAX(o2.id) FROM musicas o2 WHERE o2.email = m.email AND o2.status = 'erro'
+                             AND o2.criado_em >= %s AND o2.rascunho_de IS NULL)
+               ORDER BY m.id""", (desde, desde, desde), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
     def geracoes_recentes(self, email, ip, horas=24):
         """Gerações que a CLIENTE pediu ('criar a música' + 'outra versão'). As novas tentativas automáticas
         depois de uma falha do gerador são nossas e não contam no limite dela."""

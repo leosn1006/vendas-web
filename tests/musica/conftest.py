@@ -84,6 +84,11 @@ class RepositorioMemoria:
     def geracoes_recentes(self, email, ip, horas=24):
         return self.geracoes_24h
 
+    def para_recuperar(self, desde):
+        """Simplificado: em erro, não paga, com e-mail e letra (os filtros de pessoa ficam no SQL)."""
+        return [copy.deepcopy(m) for m in sorted(self.musicas.values(), key=lambda m: m['id'])
+                if m['status'] == 'erro' and not m.get('liberada_em') and m.get('email') and m.get('letra_suno')]
+
     def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
         self.geracoes_registradas.append((musica_id, produto_id, job_id, motivo, creditos))
 

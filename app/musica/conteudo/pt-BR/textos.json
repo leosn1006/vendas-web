@@ -519,5 +519,17 @@
     "copiar": "Se o botão não funcionar, copie e cole este link no navegador:",
     "duvidas": "Ficou alguma dúvida? É só responder este e-mail.",
     "fim": "Com carinho,"
+  },
+  "recuperacao": {
+    "_como_usar": "E-mail de quem ficou sem música numa queda do gerador (ferramentas/recuperar_erros.py), levando à prévia.",
+    "assunto": "A música de {para} ficou pronta 🎵",
+    "oi": "Oi!",
+    "oi_nome": "Oi, {de}!",
+    "paragrafos": [
+      "{oi} Nosso estúdio teve um problema e a música que você criou para <b>{para}</b> não ficou pronta na hora. Desculpe pela espera 💛",
+      "Agora ela está pronta, e ouvir um trecho é grátis."
+    ],
+    "botao": "Ouvir a minha música",
+    "rodape": "Não quer mais estes lembretes? <a href=\"{link}\" style=\"color:#888;\">Clique aqui</a>."
   }
 }

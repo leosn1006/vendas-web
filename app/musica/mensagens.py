@@ -138,12 +138,27 @@ def lembrete(etapa, numero, de, para, link, link_sair, idioma=None):
     return assunto.format(de=de or '', para=para or sem_nome), corpo
 
 
+def recuperacao(de, para, link, link_sair, idioma=None):
+    """Quem ficou sem música numa queda do gerador: "ficou pronta, desculpe a espera", com o botão para a prévia
+    (ferramentas/recuperar_erros.py). Textos em conteudo/<idioma>/textos.json ("recuperacao")."""
+    from musica import idiomas
+    e = html.escape
+    r = idiomas.textos(idioma)['recuperacao']
+    trocas = {'oi': r['oi_nome'].format(de=e(de)) if de else r['oi'], 'para': e(para)}
+    corpo = ''.join(_p(_maiuscula(t.format(**trocas))) for t in r['paragrafos']) + _botao(r['botao'], link)
+    rodape = r['rodape'].format(link=e(link_sair))
+    corpo += f'<p style="font-size:13px; color:#888; margin:24px 0 0; text-align:center;">{rodape}</p>'
+    return r['assunto'].format(para=para), corpo
+
+
 MARCA_SMS = 'Cancao de Presente'
 
 
 def _sms_frase(numero, inicio, musica, para_mim):
-    """O corpo de cada lembrete (1º avisa, 2º emociona, 3º último empurrão, sem urgência falsa; o 3º está sem uso desde
+    """numero 0 = recuperação (queda do gerador: ela nunca ouviu, então nada de "ouça de novo"). O corpo de cada lembrete (1º avisa, 2º emociona, 3º último empurrão, sem urgência falsa; o 3º está sem uso desde
     06/12/2026 — config.LEMBRETES_MINUTOS tem 2 tempos)."""
+    if numero == 0:
+        return f'{_maiuscula(inicio + musica)} ficou pronta! Desculpe a demora. Ouca um trecho gratis:'
     if numero == 1:
         return f'{_maiuscula(inicio + musica)} ficou pronta e esta guardada pra voce. Ouca de novo e finalize:'
     if numero == 2:
@@ -166,7 +181,7 @@ def lembrete_sms(de, respostas, link, marca=None, numero=1):
     genero = next((r['genero'] for r in quiz.RELACOES if r['valor'] == relacao), 'x')
     marca = sem_acento(marca or MARCA_SMS)
     nome, para = sem_acento(de or ''), sem_acento(regras.para_quem(respostas))
-    numero = numero if numero in (1, 2, 3) else 1
+    numero = numero if numero in (0, 1, 2, 3) else 1   # 0 = recuperação (_sms_frase)
 
     def montar(nome, para):
         if relacao == quiz.PARA_MIM:

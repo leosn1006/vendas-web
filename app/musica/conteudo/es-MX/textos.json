@@ -665,5 +665,17 @@
     "copiar": "Si el botón no funciona, copia y pega este enlace en tu navegador:",
     "duvidas": "¿Tienes alguna duda? Solo responde este correo.",
     "fim": "Con cariño,"
+  },
+  "recuperacao": {
+    "_como_usar": "Correo para quien se quedó sin canción por una falla del generador (ferramentas/recuperar_erros.py), lleva al adelanto.",
+    "assunto": "La canción de {para} ya está lista 🎵",
+    "oi": "¡Hola!",
+    "oi_nome": "¡Hola, {de}!",
+    "paragrafos": [
+      "{oi} Nuestro estudio tuvo un problema y la canción que creaste para <b>{para}</b> no quedó lista a tiempo. Perdón por la espera 💛",
+      "Ya está lista, y escuchar un adelanto es gratis."
+    ],
+    "botao": "Escuchar mi canción",
+    "rodape": "¿Ya no quieres recibir estos recordatorios? <a href=\"{link}\" style=\"color:#888;\">Haz clic aquí</a>."
   }
 }

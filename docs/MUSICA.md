@@ -402,6 +402,18 @@ Diferenças: o Mureka não tem título, campo de voz nem `negative_tags` (a voz 
 `conteudo/<idioma>/estilos.json`), e a letra tem limite de 3.000 caracteres (a da IA tem ~700). Versão em
 `MUSICA_MUREKA_VERSAO` (padrão `auto`). Para voltar: `MUSICA_APIFRAME_MODELO=suno` e recriar os serviços.
 
+**Recuperar músicas que não geraram** (queda do gerador; `ferramentas/recuperar_erros.py`): gera de novo as músicas
+em `erro` criadas desde uma hora (uma por pessoa; fora quem pediu para parar os lembretes e quem já refez outra
+música, está com uma em produção ou comprou) e, com a prévia pronta, manda o e-mail "ficou pronta, desculpe a espera"
+(`textos.json` → `recuperacao`, pt-BR e es-MX) + SMS com celular do Brasil, levando à **prévia** (paga se amar, como
+todo mundo). Conta como o 1º lembrete da prévia; o 2º sai no tempo normal. Custo no ROI com motivo `recuperacao`;
+links marcados `email-recuperacao-1`/`sms-recuperacao-1` ("De onde veio a compra"). Sem `--executar` só lista;
+`--so <id>` testa uma; para depois de 3 falhas seguidas.
+```bash
+docker compose exec app python -m musica.ferramentas.recuperar_erros --desde "2026-12-08 21:00" --fora 6280
+docker compose exec app python -m musica.ferramentas.recuperar_erros --desde "2026-12-08 21:00" --fora 6280 --executar
+```
+
 **Letra:** a nossa integração OpenAI (`OPENAI_API_KEY`, `chat.completions`, saída `json_schema`), modelo em
 `MUSICA_MODELO_LETRA` (padrão `gpt-6.1-sol`, o que venceu o teste do Bruno; testado em 17/10/2026 com o
 `openai==1.59.7` atual). Regras de composição em `conteudo/<idioma>/instrucoes_letra.md`, estilos em

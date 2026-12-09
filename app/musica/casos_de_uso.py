@@ -6,6 +6,7 @@ Depois de pagar: liberar_do_pedido (tasks.enviar_email_entrega) → compra (QR, 
                  → ajuste_da_compra/cliente_* (ela refaz a música uma vez, grátis)
 Rotinas:         manutencao (destravar, reconciliar), enviar_presentes, enviar_lembretes, limpar_antigas
 """
+import html
 import logging
 import shutil
 import tempfile
@@ -917,6 +918,86 @@ def enviar_lembretes(s) -> int:
                 logger.exception(f"[MUSICA] SMS do lembrete {numero} ({etapa}) da música #{musica['id']} "
                                  "não foi guardado")
     return enviados
+
+
+# ======================================================= recuperação (queda do gerador)
+# ferramentas/recuperar_erros.py: quem ficou com a música em erro numa queda do gerador recebe a música gerada de novo
+# e um e-mail (+ SMS) "ficou pronta, desculpe a espera" que leva à PRÉVIA (paga se amar, como todo mundo).
+
+def regerar_recuperacao(s, musica_id) -> str:
+    """Gera de novo uma música parada em erro: 'gerando' (o gerador aceitou; o resto segue o caminho normal:
+    consultar → prévia pronta), 'recusou' (ErroGerador: volta a erro) ou 'fora' (não está mais em erro, foi paga ou
+    está sem letra). O contador de gerações volta a zero (como no rascunho do admin): as novas tentativas automáticas
+    valem de novo. Custo no ROI com motivo 'recuperacao'."""
+    musica = s.repositorio.por_id(musica_id)
+    if (not musica or musica['status'] != m_.ERRO or musica['liberada_em'] or not musica['letra_suno']
+            or not s.repositorio.trocar_status(musica_id, m_.ERRO, m_.GERANDO)):
+        return 'fora'
+    s.repositorio.atualizar(musica_id, job_id=None)
+    try:
+        _mandar_gerar(s, {**musica, 'geracoes': 0}, 'recuperacao')
+    except m_.ErroGerador as erro:
+        s.repositorio.atualizar(musica_id, status=m_.ERRO, erro=str(erro)[:500])
+        logger.warning(f"[MUSICA] Recuperação: o gerador recusou a música #{musica_id}: {erro}")
+        return 'recusou'
+    return 'gerando'
+
+
+def avisar_recuperada(s, musica_id) -> dict:
+    """O e-mail (e o SMS, com celular do Brasil e dentro da janela de horário — ela saiu do site há horas) da música
+    recuperada, para a prévia. Conta como o 1º lembrete da prévia (grava a série antes de enviar, como
+    enviar_lembretes): o automático de 15 min não sai junto e o 2º (3 h) segue normal. Sem e-mail (cota/teto) nem
+    SMS possível agora, não grava nada: o lembrete normal cuida dela. {'email': saiu?, 'sms': saiu?}."""
+    resultado = {'email': False, 'sms': False}
+    musica = s.repositorio.por_id(musica_id)
+    if not musica or musica['status'] != m_.PREVIA_PRONTA or musica['liberada_em'] or not musica['email']:
+        return resultado
+    agora, idioma, respostas = _agora(), _idioma(musica), musica['respostas']
+    telefone = regras.celular_br(musica.get('whatsapp'))
+    sms_agora = bool(telefone) and _sms_agora(musica, 2, agora)   # 2 = respeita a janela (não é "acabou de sair")
+    email_livre = (s.notificador.cota_livre()
+                   and s.notificador.lembrete_cabe_no_dia(config.LEMBRETES_EMAIL_POR_DIA))
+    if not email_livre and not sms_agora:
+        return resultado
+    s.repositorio.salvar_serie(regras.chave_email(musica['email']), 'previa', inicio=agora, desde=agora, enviados=1,
+                               ultimo_em=agora, musica_id=musica_id)
+    if regras.ORDEM_ETAPAS['previa'] > regras.ORDEM_ETAPAS.get(musica.get('lembrete_etapa'), -1):
+        s.repositorio.atualizar(musica_id, lembrete_etapa='previa')
+    de = regras.primeiro_nome(respostas.get('de'))
+    destino = links.previa(musica)
+    if email_livre:
+        try:
+            assunto, corpo = mensagens.recuperacao(
+                de, regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')), '{LINK}',
+                links.sem_lembretes(musica), idioma)
+        except Exception:
+            logger.exception(f"[MUSICA] Recuperação: o e-mail da música #{musica_id} não foi montado")
+            assunto = None
+        if assunto is not None:
+            link = _link_do_lembrete(s, musica, 'recuperacao', 1, destino)
+            corpo = corpo.replace('{LINK}', html.escape(link['endereco'] if link else destino))
+            saiu = False
+            try:
+                saiu = s.notificador.email(musica['produto_id'], musica['email'], assunto, corpo) != 'dev-sem-envio'
+                resultado['email'] = saiu
+                s.notificador.contar_lembrete()
+            except Exception as erro:
+                logger.exception(f"[MUSICA] Recuperação: o e-mail da música #{musica_id} falhou")
+                saiu = _talvez_saiu(erro)
+            if link and not saiu:
+                try:
+                    s.notificador.apagar_link(link['id'])
+                except Exception:
+                    logger.exception(f"[MUSICA] Link {link['id']} da recuperação que não saiu não foi apagado")
+    if sms_agora:
+        try:
+            marca = (s.repositorio.remetente_do_produto(musica['produto_id']) or {}).get('email_nome_remetente')
+            resultado['sms'] = bool(s.notificador.sms(
+                musica['produto_id'], telefone, lambda l: mensagens.lembrete_sms(de, respostas, l, marca, 0),
+                destino, links.base(musica.get('dominio')), 'recuperacao 1', musica_id))
+        except Exception:
+            logger.exception(f"[MUSICA] Recuperação: o SMS da música #{musica_id} falhou")
+    return resultado
 
 
 def _leva_sms(etapa, numero) -> bool:
