@@ -641,7 +641,7 @@ def _compra_com_video(s, guid):
     if VIDEOCLIPE not in recursos:
         raise Recusa('O videoclipe não faz parte desta compra.', 403)
     if musica['video_status'] == 'fazendo':
-        raise Recusa('O vídeo já está sendo feito.')
+        raise Recusa('O vídeo já está sendo feito.', 409)   # não é problema da foto: a página só pula foto em 413/422
     return musica
 
 
@@ -656,11 +656,16 @@ def receber_foto(s, guid, arquivo, primeira):
     guardadas = len(list(pasta.glob('*.jpg')))
     if guardadas >= s.video.max_fotos:
         raise Recusa(f'Escolha até {s.video.max_fotos} fotos.')
+    destino = pasta / f'{guardadas:02d}.jpg'
     try:
-        s.video.preparar_foto(arquivo, pasta / f'{guardadas:02d}.jpg')
-    except Exception:
+        s.video.preparar_foto(arquivo, destino)
+    except Exception as erro:
+        destino.unlink(missing_ok=True)   # meio arquivo entraria na contagem e na montagem
+        if isinstance(erro, OSError) and erro.errno:
+            raise   # disco cheio, permissão: problema nosso (500), não da foto dela
         logger.warning(f"[MUSICA] Foto {guardadas} da música #{musica['id']} não abriu")
-        raise Recusa('Não conseguimos abrir uma das fotos. Use fotos em JPG ou PNG.')
+        # 422 = só ESTA foto: a página deixa a foto de fora e segue com as outras (400 é erro de verdade)
+        raise Recusa('Não conseguimos abrir uma das fotos. Use fotos em JPG ou PNG.', 422)
     return guardadas + 1
 
 
@@ -669,9 +674,58 @@ def iniciar_video(s, guid, versao, com_legenda):
     musica = _compra_com_video(s, guid)
     if not list((s.arquivos.pasta_video(musica['token']) / 'fotos').glob('*.jpg')):
         raise Recusa('Escolha pelo menos uma foto.')
-    s.repositorio.atualizar(musica['id'], video_status='fazendo', video_versao=2 if versao == 2 else 1,
-                            video_legenda=1 if com_legenda else 0, video_erro=None)
+    # Troca condicional: duas montagens ao mesmo tempo (outra aba, a recuperação) estragariam o mesmo arquivo.
+    if not s.repositorio.comecar_video(musica['id'], video_versao=2 if versao == 2 else 1,
+                                       video_legenda=1 if com_legenda else 0, video_erro=None):
+        raise Recusa('O vídeo já está sendo feito.', 409)
     s.agenda.fazer_video(musica['id'])
+
+
+def fotos_guardadas(s, musica) -> int:
+    """Fotos que ela já mandou para um vídeo que nunca começou (saiu da página no meio do envio, uma foto travou):
+    a área da compra oferece "criar o vídeo com essas fotos" sem escolher de novo. Zero se o vídeo já foi feito,
+    está sendo feito ou deu erro (aí ela escolhe de novo)."""
+    if musica.get('video_status'):
+        return 0
+    return s.arquivos.quantas_fotos(musica['token'])
+
+
+EVENTOS_VIDEO = ('abriu', 'escolheu', 'erro')
+_MARCA_DO_EVENTO = {'abriu': 'compra_aberta_em', 'escolheu': 'video_escolheu_em'}
+
+
+def evento_do_video(s, guid, tipo, detalhe=''):
+    """Medição do vídeo, do que só o navegador dela vê: 'abriu' (a área da compra, no navegador — robô que só baixa o
+    link, como antivírus e prévia de link, não conta) e 'escolheu' (escolheu as fotos), cada um a 1ª vez; 'erro'
+    (foto que não deu para usar, internet que caiu; fica o último). Compra sem o videoclipe: ignora."""
+    if tipo not in EVENTOS_VIDEO:
+        raise Recusa('Evento inválido.')
+    _, musica, recursos = compra(s, guid)
+    if VIDEOCLIPE not in recursos:
+        return
+    # marcar_medicao não mexe no atualizado_em: a manutenção usa para achar montagem parada
+    if tipo in _MARCA_DO_EVENTO:
+        if not musica.get(_MARCA_DO_EVENTO[tipo]):
+            s.repositorio.marcar_medicao(musica['id'], **{_MARCA_DO_EVENTO[tipo]: _agora()})
+        return
+    detalhe = ' '.join(str(detalhe or '').split())[:300] or '?'   # uma linha: vai para o log
+    if detalhe == musica.get('video_erro_navegador'):
+        return   # o mesmo erro de novo (ela tentou outra vez): nem grava nem enche o log
+    s.repositorio.marcar_medicao(musica['id'], video_erro_navegador=detalhe)
+    logger.warning(f"[MUSICA] Vídeo da música #{musica['id']}: erro no celular dela: {detalhe}")
+
+
+def _video_falhou(s, musica, motivo, alertar_equipe=True):
+    """Montagem que não deu: a página mostra "não conseguimos montar, tente com outras fotos". Se a montagem era da
+    recuperação (ela não estava na página), sem o e-mail ela nunca saberia."""
+    s.repositorio.atualizar(musica['id'], video_status='erro', video_erro=motivo[:500])
+    if alertar_equipe:
+        s.notificador.equipe(f"Videoclipe da música #{musica['id']} falhou: {motivo}")
+    if musica.get('video_erro') in (MONTAGEM_DA_RECUPERACAO, 'retomado-recuperacao'):
+        try:
+            _avisar_video(s, musica, 'recuperacao')
+        except Exception:
+            logger.exception(f"[MUSICA] Aviso da recuperação do vídeo #{musica['id']} (montagem falhou) não saiu")
 
 
 def fazer_video(s, musica_id):
@@ -682,6 +736,12 @@ def fazer_video(s, musica_id):
     token = musica['token']
     pasta = s.arquivos.pasta_video(token)
     fotos = sorted((pasta / 'fotos').glob('*.jpg'))
+    if not fotos:   # pasta apagada (limpeza, à mão) depois de agendar: as fotos dela recomeçam pela página
+        _video_falhou(s, musica, 'sem fotos (a escolha recomeçou)', alertar_equipe=False)
+        return
+    # A espera na fila não conta como "parada": a manutenção (20 min sem mudança) mede a partir daqui. Sem isso,
+    # várias montagens da recuperação na fila baixa seriam retomadas em dobro ou viravam erro sem ter rodado.
+    s.repositorio.atualizar(musica_id, atualizado_em=_agora())
     mp3 = s.arquivos.completa(token, musica['video_versao'] or 1)
     arquivo_legenda = None
     idioma = _idioma(musica)
@@ -703,8 +763,7 @@ def fazer_video(s, musica_id):
                        legenda_ass=arquivo_legenda, textos=idiomas.textos(idioma)['video'])
     except Exception as erro:
         logger.exception(f'[MUSICA] Videoclipe #{musica_id} falhou')
-        s.repositorio.atualizar(musica_id, video_status='erro', video_erro=str(erro)[:500])
-        s.notificador.equipe(f'Videoclipe da música #{musica_id} falhou: {erro}')
+        _video_falhou(s, musica, str(erro))
         return
     s.repositorio.atualizar(musica_id, video_status='pronto', video_erro=None)
     if not musica.get('video_avisado_em'):
@@ -717,7 +776,7 @@ def fazer_video(s, musica_id):
 def _avisar_video(s, musica, qual) -> bool:
     """E-mail para quem comprou: 'pronto' (o videoclipe ficou pronto) ou 'fotos' (o vídeo está esperando as fotos
     dela). Uma vez cada (video_avisado_em / video_lembrete_em). O link leva direto ao vídeo da área da compra."""
-    marca = 'video_avisado_em' if qual == 'pronto' else 'video_lembrete_em'
+    marca = {'pronto': 'video_avisado_em', 'fotos': 'video_lembrete_em', 'recuperacao': 'video_recuperacao_em'}[qual]
     if not s.notificador.cota_livre():
         return False   # cota do Gmail estourada: não marca; o lembrete das fotos sai numa rodada seguinte
     pedido = s.repositorio.pedido_pago(musica['pedido_id']) if musica.get('pedido_id') else None
@@ -730,6 +789,8 @@ def _avisar_video(s, musica, qual) -> bool:
     para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
     if qual == 'pronto':
         assunto, corpo = mensagens.video_pronto(nome, para, link, idioma)
+    elif qual == 'recuperacao':
+        assunto, corpo = mensagens.video_recuperacao(nome, para, link, s.video.max_fotos, idioma)
     else:
         assunto, corpo = mensagens.video_esperando_fotos(nome, para, link, s.video.max_fotos, idioma)
     s.repositorio.atualizar(musica['id'], **{marca: _agora()})   # antes de enviar: uma falha nunca vira e-mail repetido
@@ -740,6 +801,45 @@ def _avisar_video(s, musica, qual) -> bool:
         logger.exception(f"[MUSICA] Aviso do videoclipe ({qual}) da música #{musica['id']} não saiu")
         s.repositorio.atualizar(musica['id'], **{marca: None})   # não saiu: tenta numa rodada seguinte
         return False
+
+
+MONTAGEM_DA_RECUPERACAO = 'recuperacao'
+
+
+def recuperar_video(s, musica_id, executar=False) -> str:
+    """Recuperação (dez/2026) de quem pagou o videoclipe e não fez. Com fotos guardadas (travou no meio do envio):
+    monta com elas — o aviso "ficou pronto" sai sozinho no fim, e na página ela pode trocar as fotos. Sem fotos: o
+    e-mail único "o videoclipe ainda está esperando você". Sem `executar`, só diz o que faria.
+    Devolve 'montar' | 'email' | 'sem_cota' | 'nao_saiu' | 'fotos_recentes' (mandou foto há menos de 1 h: pode estar
+    escolhendo agora) | 'sem_fotos' (as fotos sumiram no meio: ela recomeçou a escolha) | 'pulada' (já fez, já entrou, ou o pedido não está pago)."""
+    musica = s.repositorio.por_id(musica_id)
+    if not musica or musica['video_status'] or musica.get('video_recuperacao_em') or not musica.get('pedido_id') \
+            or not s.repositorio.pedido_pago(musica['pedido_id']) \
+            or VIDEOCLIPE not in s.repositorio.recursos_do_pedido(musica['pedido_id']):
+        return 'pulada'
+    if not s.notificador.cota_livre():   # também na montagem: o aviso "ficou pronto" não tem segunda chance
+        return 'sem_cota'
+    paradas = s.arquivos.fotos_paradas_ha_minutos(musica['token'])
+    if paradas is not None:
+        if paradas < 60:
+            return 'fotos_recentes'
+        if executar:
+            # Versão 1 (a página não guarda qual ela preferia; na página ela refaz com a outra). Só se o vídeo ainda
+            # não começou (ela pode estar criando agora) e com as fotos ainda lá (uma escolha nova apaga as antigas).
+            # video_erro = 'recuperacao' marca ESTA montagem (iniciar_video zera): se falhar, fazer_video avisa por e-mail
+            if not s.repositorio.comecar_video(musica_id, nunca_comecou=True, video_recuperacao_em=_agora(),
+                                               video_versao=1, video_legenda=1 if config.LEGENDA_VIDEO else 0,
+                                               video_erro=MONTAGEM_DA_RECUPERACAO):
+                return 'pulada'
+            agora_paradas = s.arquivos.fotos_paradas_ha_minutos(musica['token'])
+            if agora_paradas is None or agora_paradas < 60:   # ela recomeçou a escolha agora mesmo: devolve para ela
+                s.repositorio.atualizar(musica_id, video_status=None, video_recuperacao_em=None, video_erro=None)
+                return 'sem_fotos'
+            s.agenda.fazer_video(musica_id)
+        return 'montar'
+    if not executar:
+        return 'email'
+    return 'email' if _avisar_video(s, musica, 'recuperacao') else 'nao_saiu'
 
 
 def lembrar_fotos_do_video(s) -> int:
@@ -775,12 +875,14 @@ def manutencao(s) -> dict:
     for musica in s.repositorio.videos_parados(20):
         # Montagem perdida (worker reiniciado no meio): as fotos continuam no disco — retoma uma vez; se parar de
         # novo, libera para ela tentar outra vez e avisa a equipe.
-        if musica['video_erro'] != 'retomado':
-            s.repositorio.atualizar(musica['id'], video_erro='retomado')
+        if not (musica['video_erro'] or '').startswith('retomado'):
+            # 'retomado-recuperacao' guarda que a montagem é da recuperação (se falhar, ela é avisada por e-mail)
+            s.repositorio.atualizar(musica['id'], video_erro='retomado-recuperacao'
+                                    if musica['video_erro'] == MONTAGEM_DA_RECUPERACAO else 'retomado')
             s.agenda.fazer_video(musica['id'])
         else:
-            s.repositorio.atualizar(musica['id'], video_status='erro', video_erro='a montagem parou duas vezes')
-            s.notificador.equipe(f"Videoclipe da música #{musica['id']} parou duas vezes")
+            # videos_parados só traz id e video_erro; o aviso da recuperação precisa da música inteira
+            _video_falhou(s, s.repositorio.por_id(musica['id']) or musica, 'a montagem parou duas vezes')
         videos += 1
     consultas = 0
     # Só música parada além do tempo de trava: antes disso a própria cadeia de consultas resolve (e uma segunda

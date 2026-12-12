@@ -339,3 +339,13 @@ def video_esperando_fotos(nome_quem_comprou, para, link_video, max_fotos, idioma
                'as suas fotos. 📸')
     corpo += _p(_passos_video(max_fotos, idioma)) + _botao('🎬 Fazer o meu vídeo', link_video)
     return 'Seu videoclipe está esperando as suas fotos 📸', corpo
+
+
+def video_recuperacao(nome_quem_comprou, para, link_video, max_fotos, idioma=None):
+    """Recuperação (dez/2026), uma vez: pagou o videoclipe, recebeu o lembrete e não fez. A área da compra agora mostra
+    o vídeo em cima; este e-mail leva direto para lá."""
+    corpo = _p(_txt(idioma, 'video_recuperacao_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+               else _txt(idioma, 'video_recuperacao_texto_sem_nome', para=para))
+    corpo += _p(_txt(idioma, 'video_recuperacao_texto2')) + _p(_passos_video(max_fotos, idioma))
+    botao = _txt(idioma, 'video_botao_fazer', escapar=False) if not _brasil(idioma) else '🎬 Fazer o meu vídeo'
+    return _txt(idioma, 'video_recuperacao_assunto', escapar=False, para=para), corpo + _botao(botao, link_video)

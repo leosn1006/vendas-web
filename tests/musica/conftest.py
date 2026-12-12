@@ -124,6 +124,26 @@ class RepositorioMemoria:
                 and (self.pedidos.get(m['pedido_id']) or {}).get('data_envio_ebook', 'enviado')   # sem a chave: enviado
                 and not m.get('rascunho_de') and 'videoclipe' in self.itens.get(m['pedido_id'], ())]
 
+    def marcar_medicao(self, musica_id, **campos):
+        self.musicas[musica_id].update(campos)
+
+    def comecar_video(self, musica_id, nunca_comecou=False, **campos):
+        status = self.musicas[musica_id]['video_status']
+        if status == 'fazendo' or (nunca_comecou and status):
+            return False
+        self.musicas[musica_id].update(campos, video_status='fazendo')
+        return True
+
+    def videos_para_recuperar(self, desde):
+        agora = self.agora or datetime.now()
+        return [self.por_id(m['id']) for m in self.musicas.values()
+                if m['liberada_em'] and m['liberada_em'] >= desde
+                and not m['video_status'] and not m.get('video_recuperacao_em')
+                and m.get('video_lembrete_em') and m['video_lembrete_em'] <= agora - timedelta(hours=1)
+                and (self.pedidos.get(m['pedido_id']) or {}).get('estado_id') == 1000
+                and (self.pedidos.get(m['pedido_id']) or {}).get('data_envio_ebook', 'enviado')
+                and not m.get('rascunho_de') and 'videoclipe' in self.itens.get(m['pedido_id'], ())]
+
     def marcar_liberada(self, musica_id, pedido_id):
         m = self.musicas[musica_id]
         if m['liberada_em']:

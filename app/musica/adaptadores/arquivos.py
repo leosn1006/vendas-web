@@ -7,6 +7,7 @@ storage/musica/<token>/video/             fotos/, letra.ass, videoclipe.mp4, cap
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 
@@ -68,6 +69,19 @@ class Arquivos:
 
     def tem_fotos(self, token: str) -> bool:
         return any((self.pasta_video(token) / 'fotos').glob('*.jpg'))
+
+    def quantas_fotos(self, token: str) -> int:
+        return sum(1 for _ in (self.pasta_video(token) / 'fotos').glob('*.jpg'))
+
+    def fotos_paradas_ha_minutos(self, token: str) -> float | None:
+        """Minutos desde a última foto guardada (None sem fotos): o envio dela já acabou há tanto tempo."""
+        tempos = []
+        for f in (self.pasta_video(token) / 'fotos').glob('*.jpg'):
+            try:
+                tempos.append(f.stat().st_mtime)
+            except FileNotFoundError:   # ela recomeçou a escolha (o servidor apagou as antigas) no meio da leitura
+                pass
+        return (time.time() - max(tempos)) / 60 if tempos else None
 
     def apagar(self, token: str) -> None:
         shutil.rmtree(self.pasta(token), ignore_errors=True)

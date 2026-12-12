@@ -69,6 +69,21 @@ class RepositorioMysql:
         return db.execute_query("UPDATE musicas SET status = %s WHERE id = %s AND status = %s",
                                 (para, musica_id, de), return_rowcount=True) == 1
 
+    def marcar_medicao(self, musica_id, **campos):
+        """Marcas de medição (área da compra aberta, fotos escolhidas, erro no navegador) sem mexer no atualizado_em —
+        a manutenção usa essa data para achar montagem de vídeo parada."""
+        colunas = ''.join(f'{nome} = %s, ' for nome in campos)   # nomes vêm do código, nunca do usuário
+        db.execute_query(f"UPDATE musicas SET {colunas}atualizado_em = atualizado_em WHERE id = %s",
+                         (*campos.values(), musica_id))
+
+    def comecar_video(self, musica_id, nunca_comecou=False, **campos):
+        """video_status = 'fazendo' (+ campos) só se não houver uma montagem em andamento — ou, com `nunca_comecou`
+        (a recuperação), só se o vídeo nunca começou. Duas montagens ao mesmo tempo estragariam o mesmo arquivo."""
+        colunas = ''.join(f', {nome} = %s' for nome in campos)   # nomes vêm do código, nunca do usuário
+        condicao = 'video_status IS NULL' if nunca_comecou else "(video_status IS NULL OR video_status <> 'fazendo')"
+        return db.execute_query(f"UPDATE musicas SET video_status = 'fazendo'{colunas} WHERE id = %s AND {condicao}",
+                                (*campos.values(), musica_id), return_rowcount=True) == 1
+
     def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
         """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica)."""
         db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos) "
@@ -160,6 +175,20 @@ class RepositorioMysql:
                WHERE m.liberada_em <= NOW() - INTERVAL %s HOUR AND m.liberada_em >= NOW() - INTERVAL 7 DAY
                  AND m.video_status IS NULL AND m.video_lembrete_em IS NULL AND m.rascunho_de IS NULL
                ORDER BY m.liberada_em LIMIT 50""", (horas,), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
+    def videos_para_recuperar(self, desde):
+        """Recuperação do vídeo (musica/ferramentas/recuperar_videos.py): compras com o videoclipe pagas desde `desde`,
+        com o e-mail da compra já enviado, cujo vídeo nunca começou e que ainda não entraram na recuperação. Só quem
+        já recebeu o lembrete normal das fotos há mais de 1 h: nunca quem acabou de comprar (pode estar escolhendo as
+        fotos agora) nem antes do lembrete (seriam dois e-mails seguidos)."""
+        linhas = db.execute_query(
+            """SELECT DISTINCT m.* FROM musicas m
+               JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = 1000 AND p.data_envio_ebook IS NOT NULL
+               JOIN pedido_itens i ON i.pedido_id = m.pedido_id AND i.recurso = 'videoclipe'
+               WHERE m.liberada_em >= %s AND m.video_status IS NULL AND m.video_recuperacao_em IS NULL
+                 AND m.video_lembrete_em <= NOW() - INTERVAL 1 HOUR AND m.rascunho_de IS NULL
+               ORDER BY m.liberada_em""", (desde,), fetch_all=True) or []
         return [_musica(l) for l in linhas]
 
     def recursos_do_pedido(self, pedido_id):

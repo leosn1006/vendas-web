@@ -456,6 +456,48 @@ compradores do vídeo escrevia "paguei e só veio o áudio" / "como faço?" / "�
   (`lembrar_fotos_do_video`, na manutenção de 5 em 5 min). Até 06/12/2026 eram 24 h, só das 8h às 22h; mudou porque
   quem não faz o vídeo logo depois da compra não volta.
 
+**O vídeo em cima e o envio que não trava (desde 12/12/2026, migration 118).** Em 08–11/12, 35 de 69 compradoras do
+vídeo não o fizeram: 29 nem tentaram (nenhuma foto no servidor; 26 delas receberam o lembrete) e 6 travaram no meio do
+envio. No nginx, todos os envios de foto davam 200: o que falhava era no celular dela. Agora:
+- **cartão no topo da área da compra** ("📸 Falta só você: o seu videoclipe"), antes das músicas, enquanto o vídeo não
+  começou; o botão é um `<label for="fotos">` (abre a galeria também no iPhone) e, escolhidas as fotos, a página desce
+  até o "Criar o vídeo";
+- **foto que não dá para usar** (o celular não abre, HEIC, arquivo estragado, grande demais, ou o servidor recusou
+  com 422/413) fica de fora e as outras seguem ("1 foto não deu para usar e ficou de fora"); nenhuma deu → mensagem
+  clara; internet que caiu → mensagem própria (antes saía o erro do
+  navegador, em inglês);
+- **"Suas N fotos já estão aqui"**: quem saiu no meio do envio cria o vídeo com as fotos guardadas, sem escolher de
+  novo (`fotos_guardadas`; uma escolha nova apaga as antigas, como sempre);
+- **medição** em `musicas`, pelo navegador dela: `compra_aberta_em` (abriu a área da compra; robô que só baixa o link
+  e a equipe logada no admin no mesmo domínio da página não contam — em outro domínio, conta),
+  `video_escolheu_em` (escolheu fotos) e `video_erro_navegador` (último erro no celular: foto, tipo, tamanho e
+  mensagem; também no log como `[MUSICA] Vídeo da música #…: erro no celular dela`), por
+  `POST /api/compra/<guid>/video/evento`;
+- **recuperação, uma vez** (`video_recuperacao_em`): `python -m musica.ferramentas.recuperar_videos --desde AAAA-MM-DD
+  [--executar]` — só quem já recebeu o lembrete normal das fotos há mais de 1 h; com fotos guardadas e paradas há
+  mais de 1 h, monta o vídeo com a versão 1 (o aviso "ficou pronto" sai no fim; na página ela refaz com outras
+  fotos ou a outra versão); sem fotos, o
+  e-mail "o videoclipe de X ainda está esperando você". Sem cota do Gmail, não faz nada (nem monta: o aviso de pronto
+  não tem segunda chance; rodar de manhã, com a cota folgada: se ela acabar entre o script e o fim da montagem, o
+  aviso de pronto não sai). Rodar depois do deploy, para elas caírem na página nova. No máximo 4 montagens por rodada
+  (`--max-montagens`; as outras saem como `montar_depois`, rodar de novo ~15 min depois): a fila baixa faz 2 por
+  vez, e montagem esperando mais de 20 min a manutenção acha que travou. A montagem conta os 20 min a partir de
+  quando começa de fato (`fazer_video` atualiza `atualizado_em`). Se a montagem da recuperação falhar (inclusive
+  "parou duas vezes"), ela recebe o mesmo e-mail (`video_erro` = `recuperacao` / `retomado-recuperacao` marca a
+  origem). Com o vídeo sendo feito, a página que ela tinha aberta recebe 409 e passa a mostrar "fazendo".
+
+Onde ela para, por dia de pagamento:
+```sql
+SELECT DATE(p.data_pagamento) dia, COUNT(*) compras,
+       SUM(m.compra_aberta_em IS NOT NULL) abriu, SUM(m.video_escolheu_em IS NOT NULL) escolheu,
+       SUM(m.video_status IS NOT NULL) comecou, SUM(m.video_status = 'pronto') pronto,
+       SUM(m.video_erro_navegador IS NOT NULL) erro_no_celular
+  FROM pedidos p JOIN musica_pedidos mp ON mp.pedido_id = p.id JOIN musicas m ON m.id = mp.musica_id
+ WHERE p.estado_id = 1000 AND p.data_pagamento >= '2026-12-12'
+   AND EXISTS (SELECT 1 FROM pedido_itens i WHERE i.pedido_id = p.id AND i.recurso = 'videoclipe')
+ GROUP BY dia ORDER BY dia;
+```
+
 ## Idiomas (desde 18/11/2026; Fase 1 = o site do México)
 
 Cada idioma = idioma + país (`pt-BR`, `es-MX`; depois `es-US`, `en-US`), registrado em `app/musica/idiomas.py`:

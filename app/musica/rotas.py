@@ -48,6 +48,15 @@ def _origem_confiavel():
     return origem_confiavel()
 
 
+def _da_equipe():
+    """Alguém logado no admin (no mesmo domínio) na página da cliente: fica fora da medição do vídeo."""
+    try:
+        from flask_login import current_user
+        return bool(current_user and current_user.is_authenticated)
+    except Exception:   # app sem login (testes) ou sessão ilegível
+        return False
+
+
 # ================================================================ idiomas
 
 @bp.before_request
@@ -404,14 +413,16 @@ def pagina_compra(guid):
             return render_template('musica/legal.html', pagina='liberando', atualizado=_atualizado_legal()), 409
         return _nao_encontrada()
     _usar_idioma_da_musica(musica)
+    tem_video = VIDEOCLIPE in recursos
     return render_template('musica/compra.html', guid=guid, musica=musica, recursos=recursos,
+                           fotos_guardadas=uc.fotos_guardadas(servicos(), musica) if tem_video else 0,
                            para=regras.para_quem(musica['respostas'], _texto('geral.sem_nome')),
                            letra_texto=regras.para_leitura(musica['letra_exibicao'], _texto('geral.refrao')),
                            link_presente=_rota('pagina_presente', token=musica['token'], _external=True),
                            tem_qrcode=QRCODE in recursos, tem_presente=ENTREGA_EMAIL in recursos,
                            de_editavel=uc.pode_mudar_de(musica),
                            nomes_quem_recebe=regras.nomes_quem_recebe(musica['respostas']),
-                           tem_video=VIDEOCLIPE in recursos, legenda_video=config.LEGENDA_VIDEO,
+                           tem_video=tem_video, legenda_video=config.LEGENDA_VIDEO,
                            ajuste=_link_do_ajuste(musica), prazo_ajuste=_prazo_ajuste(musica),
                            ajuste_ok=request.args.get('ajuste') if request.args.get('ajuste') in ('usada', 'mantida') else None,
                            max_fotos=servicos().video.max_fotos, whatsapp_ativo=idiomas.whatsapp_ativo(_idioma()),
@@ -814,6 +825,24 @@ def api_foto(guid):
     except Recusa as r:
         return _recusa(r)
     return jsonify(ok=True, fotos=guardadas)
+
+
+@bp.post('/api/compra/<guid>/video/evento')
+def api_evento_video(guid):
+    """Medição do vídeo: o que só o navegador dela vê ({"tipo": "abriu" | "escolheu" | "erro", "detalhe": "..."})."""
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    if not request.content_length or request.content_length > 4096:   # sem tamanho (chunked) também não
+        return jsonify(ok=False), 413   # a página não mostra nada desta chamada
+    dados = request.get_json(silent=True)
+    dados = dados if isinstance(dados, dict) else {}
+    if _da_equipe():
+        return jsonify(ok=True)
+    try:
+        uc.evento_do_video(servicos(), guid, str(dados.get('tipo') or ''), dados.get('detalhe') or '')
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(ok=True)
 
 
 @bp.post('/api/compra/<guid>/video')

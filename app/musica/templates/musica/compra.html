@@ -46,6 +46,10 @@ details.letra-dobra summary{cursor:pointer;font-weight:700}
 video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .video-falta{display:flex;flex-direction:column;gap:4px;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:14px 16px;margin:0 0 14px;color:var(--texto)}
 .video-falta b{font-size:1.1rem}
+.video-topo{display:flex;flex-direction:column;gap:8px;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:16px 18px;margin:16px 0 4px;color:var(--texto)}
+.video-topo b{font-size:1.15rem}
+.video-topo .botao{margin-top:4px;cursor:pointer;text-align:center}
+.video-guardadas{display:flex;flex-direction:column;gap:10px;margin:0 0 16px}
 .guardar{display:flex;gap:12px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio);padding:18px 20px;margin-top:22px;color:var(--suave)}
 .guardar i{font-size:1.4rem;color:var(--cor)}
 .ajuste-ok{display:flex;gap:12px;align-items:flex-start;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:14px 16px;margin-top:16px}
@@ -70,6 +74,20 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <p>{{ t('compra.capa', para=para, de=musica.respostas.de) }}</p>
   </section>
   {% if ajuste_ok %}<div class="ajuste-ok" role="status"><i class="ti ti-circle-check" aria-hidden="true"></i><span>{{ t('ajustar.ok_' ~ ajuste_ok) }}</span></div>{% endif %}
+  {# Videoclipe ainda não feito: em cima, antes das músicas (embaixo ela não via e saía sem fazer — dez/2026). O
+     label abre a galeria direto (abrir por script falha no iPhone); escolhidas as fotos, a página desce até o vídeo. #}
+  {% if tem_video and not musica.video_status %}
+  <div class="video-topo" id="video-topo">
+    <b>{{ t('compra.video_topo_titulo') }}</b>
+    {% if fotos_guardadas %}
+    <span>{{ t('compra.video_topo_guardada_1') if fotos_guardadas == 1 else t('compra.video_topo_guardadas', n=fotos_guardadas) }}</span>
+    <a class="botao" href="#video"><i class="ti ti-movie" aria-hidden="true"></i> {{ t('compra.video_topo_ir') }}</a>
+    {% else %}
+    <span>{{ t('compra.video_topo_texto') }}</span>
+    <label class="botao" for="fotos"><i class="ti ti-photo-plus" aria-hidden="true"></i> {{ t('compra.video_topo_botao') }}</label>
+    {% endif %}
+  </div>
+  {% endif %}
 
   <div class="lista">
     {% for faixa in musica.faixas %}
@@ -97,6 +115,14 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <div id="video-form" style="display:{{ 'none' if musica.video_status in ('pronto', 'fazendo') else 'block' }}">
       {% if not musica.video_status %}
       <div class="video-falta"><b>{{ t('compra.video_falta_titulo') }}</b><span>{{ t('compra.video_falta_texto') }}</span></div>
+      {% endif %}
+      {% if fotos_guardadas %}
+      {# Ela já mandou as fotos e o vídeo não começou (saiu no meio, uma foto travou): cria com o que está guardado. #}
+      <div class="video-guardadas" id="video-guardadas">
+        <b>{{ t('compra.video_guardada_1') if fotos_guardadas == 1 else t('compra.video_guardadas', n=fotos_guardadas) }}</b>
+        <button class="botao" id="video-criar-guardadas" type="button"><i class="ti ti-movie" aria-hidden="true"></i> {{ t('compra.video_criar_guardadas') }}</button>
+        <span class="suave">{{ t('compra.video_ou_outras') }}</span>
+      </div>
       {% endif %}
       <p>{{ t('compra.video_escolha', max=max_fotos) }}</p>
       {% if musica.video_status == "erro" %}<p style="color:var(--cor-forte)">{{ t('compra.video_erro') }}</p>{% endif %}
@@ -236,41 +262,113 @@ if (campoFotos) {
     throw new Error(T.foto_grande);
   }
   async function postar(url, corpo){
-    const r = await fetch(url, {method: "POST", body: corpo, headers: corpo instanceof FormData ? {} : {"Content-Type": "application/json"}});
+    let r;
+    try { r = await fetch(url, {method: "POST", body: corpo, headers: corpo instanceof FormData ? {} : {"Content-Type": "application/json"}}); }
+    catch (x) { x.rede = true; throw x; }   // sem resposta: a internet caiu (o resto é erro de verdade)
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.erro || T.nao_deu);
+    if (!r.ok) { const x = new Error(d.erro || T.nao_deu); x.status = r.status; throw x; }
     return d;
+  }
+  // Medição (o servidor não vê o que acontece no celular dela): sem await e sem nada na tela se falhar.
+  const URL_EVENTO = "{{ rota('api_evento_video', guid=guid) }}";
+  function evento(tipo, detalhe){
+    try {
+      fetch(URL_EVENTO, {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
+                         body: JSON.stringify({tipo: tipo, detalhe: String(detalhe || "").slice(0, 280)})}).catch(() => {});
+    } catch (_) {}
+  }
+  evento("abriu");   // no navegador: robô que só baixa o link não conta (o servidor guarda só a 1ª vez)
+  const caiuInternet = x => !!x.rede;   // marcado em postar: o fetch não teve resposta ("Failed to fetch", "Load failed")
+  // Nada da escolha nova mexeu no servidor: as fotos guardadas de antes continuam lá, e o botão delas volta.
+  function mostrarGuardadas(foiAoServidor){
+    if (foiAoServidor) return;
+    for (const id of ["video-guardadas", "video-topo"]) { const el = document.getElementById(id); if (el) el.style.display = ""; }
+  }
+  function mostrarErro(texto){ const erro = document.getElementById("video-erro"); erro.textContent = texto; erro.style.display = "block"; }
+  async function criar(aviso){
+    const v = document.querySelector('input[name="versao"]:checked'), leg = document.getElementById("video-legenda");
+    await postar(URL_VIDEO, JSON.stringify({versao: v ? v.value : "1", legenda: !!(leg && leg.checked)}));
+    mostrarFazendo(aviso);
+  }
+  // 409 = o vídeo já está sendo feito (outra aba, ou nós montamos com as fotos que ela tinha mandado): só esperar
+  function mostrarFazendo(aviso){
+    document.getElementById("video-form").style.display = "none";
+    const topo = document.getElementById("video-topo"); if (topo) topo.style.display = "none";
+    const fazendo = document.getElementById("video-fazendo"); fazendo.style.display = "block";
+    if (aviso) { const p = document.createElement("p"); p.className = "suave"; p.style.textAlign = "center"; p.textContent = aviso; fazendo.appendChild(p); }
+    fazendo.scrollIntoView({behavior: "smooth", block: "center"});   // o formulário sumiu: sem isto a tela "pula" para baixo
+    esperarVideo();
   }
   campoFotos.addEventListener("change", () => {
     escolhidas = [...campoFotos.files].slice(0, MAX_FOTOS);
     const m = document.getElementById("miniaturas"); m.innerHTML = "";
     escolhidas.forEach(f => { const i = document.createElement("img"); i.src = URL.createObjectURL(f); i.alt = ""; m.appendChild(i); });
-    document.getElementById("video-criar").disabled = !escolhidas.length;
-    document.getElementById("video-criar").textContent = escolhidas.length ? fmt(T.criar_com, {n: escolhidas.length, fotos: escolhidas.length === 1 ? T.foto : T.fotos}) : T.criar_video;
+    const b = document.getElementById("video-criar");
+    b.disabled = !escolhidas.length;
+    b.textContent = escolhidas.length ? fmt(T.criar_com, {n: escolhidas.length, fotos: escolhidas.length === 1 ? T.foto : T.fotos}) : T.criar_video;
+    if (escolhidas.length) {
+      evento("escolheu");
+      for (const id of ["video-guardadas", "video-topo"]) { const el = document.getElementById(id); if (el) el.style.display = "none"; }   // a escolha nova substitui (e ela já está no vídeo)
+      b.scrollIntoView({behavior: "smooth", block: "center"});   // escolheu pelo botão de cima: desce até o "Criar o vídeo"
+    }
   });
   document.getElementById("video-criar").addEventListener("click", async e => {
-    const b = e.currentTarget, erro = document.getElementById("video-erro"); erro.style.display = "none";
+    const b = e.currentTarget; document.getElementById("video-erro").style.display = "none";
     b.disabled = true;
+    let enviadas = 0, grandes = 0, foiAoServidor = false;
+    const puladas = [];
     try {
       for (const [i, f] of escolhidas.entries()) {
         b.textContent = fmt(T.enviando_foto, {i: i + 1, n: escolhidas.length});
+        let foto;
+        try { foto = await reduzir(f); }
+        catch (x) {   // uma foto que o celular não abre (HEIC, arquivo estragado) fica de fora; as outras seguem
+          if (x.message === T.foto_grande) grandes++;
+          puladas.push(`foto ${i + 1}/${escolhidas.length} · ${f.type || "?"} · ${Math.round(f.size / 1024)} KB · ${x.message}`);
+          continue;
+        }
         const dados = new FormData();
-        dados.append("foto", await reduzir(f), `foto${i}.jpg`);
-        dados.append("primeira", i === 0 ? "1" : "0");
-        await postar(URL_FOTO, dados);
+        dados.append("foto", foto, `foto${i}.jpg`);
+        dados.append("primeira", enviadas === 0 ? "1" : "0");   // a 1ª que vai recomeça a seleção no servidor
+        foiAoServidor = true;   // na dúvida (a resposta pode se perder), as fotos guardadas de antes já foram trocadas
+        try { await postar(URL_FOTO, dados); }
+        catch (x) {   // só ESTA foto (422 não abriu, 413 grande demais): fica de fora; o resto (internet, 400...) para tudo
+          if (x.status !== 413 && x.status !== 422) throw x;
+          if (x.status === 413) grandes++;
+          puladas.push(`foto ${i + 1}/${escolhidas.length} · servidor ${x.status} · ${x.message}`);
+          continue;
+        }
+        enviadas++;
       }
-      const v = document.querySelector('input[name="versao"]:checked'), leg = document.getElementById("video-legenda");
-      await postar(URL_VIDEO, JSON.stringify({versao: v ? v.value : "1", legenda: !!(leg && leg.checked)}));
-      document.getElementById("video-form").style.display = "none"; document.getElementById("video-fazendo").style.display = "block";
-      esperarVideo();
-    } catch (x) { erro.textContent = x.message; erro.style.display = "block"; b.disabled = false; b.textContent = T.criar_video; }
+      if (puladas.length) evento("erro", puladas.join(" | "));
+      if (!enviadas) {
+        b.disabled = false; b.textContent = T.criar_video; mostrarErro(grandes === puladas.length ? T.foto_grande : T.nenhuma_abriu);
+        mostrarGuardadas(foiAoServidor);
+        return;
+      }
+      await criar(puladas.length === 1 ? T.foto_pulada : puladas.length ? fmt(T.fotos_puladas, {n: puladas.length}) : "");
+    } catch (x) {
+      if (x.status === 409) { mostrarFazendo(""); return; }
+      evento("erro", `envio ${enviadas}/${escolhidas.length} · ${x.message}`);
+      mostrarErro(caiuInternet(x) ? T.sem_internet : x.message);
+      mostrarGuardadas(foiAoServidor);
+      b.disabled = false; b.textContent = T.criar_video;
+    }
+  });
+  const criarGuardadas = document.getElementById("video-criar-guardadas");
+  if (criarGuardadas) criarGuardadas.addEventListener("click", async () => {
+    document.getElementById("video-erro").style.display = "none";
+    criarGuardadas.disabled = true;
+    try { await criar(""); }
+    catch (x) { if (x.status === 409) { mostrarFazendo(""); return; } evento("erro", `fotos guardadas · ${x.message}`); mostrarErro(caiuInternet(x) ? T.sem_internet : x.message); criarGuardadas.disabled = false; }
   });
   const refazer = document.getElementById("refazer");
   if (refazer) refazer.addEventListener("click", e => { e.preventDefault(); document.getElementById("video-form").style.display = "block"; });
 }
 async function esperarVideo(){
-  const r = await fetch("{{ rota('api_status_video', guid=guid) }}").then(r => r.json()).catch(() => ({}));
-  if (r.status === "fazendo" || !r.status) { setTimeout(esperarVideo, 5000); return; }
+  // sem resposta (internet, erro): tenta de novo; status null (a montagem não seguiu) recarrega e volta o formulário
+  const r = await fetch("{{ rota('api_status_video', guid=guid) }}").then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  if (r.status === "fazendo" || !("status" in r)) { setTimeout(esperarVideo, 5000); return; }
   location.hash = "video"; location.reload();
 }
 {% if musica.video_status == "fazendo" %}esperarVideo();{% endif %}
