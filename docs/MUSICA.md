@@ -465,7 +465,11 @@ envio. No nginx, todos os envios de foto davam 200: o que falhava era no celular
 - **foto que não dá para usar** (o celular não abre, HEIC, arquivo estragado, grande demais, ou o servidor recusou
   com 422/413) fica de fora e as outras seguem ("1 foto não deu para usar e ficou de fora"); nenhuma deu → mensagem
   clara; internet que caiu → mensagem própria (antes saía o erro do
-  navegador, em inglês);
+  navegador, em inglês). Foto que o celular não abre pelo `createImageBitmap` (navegador de app, Chrome antigo:
+  12/12 uma cliente perdeu as 10 fotos, JPEG comuns) vai como está se for JPG/PNG abaixo de 900 KB (o servidor
+  abre, gira pelo EXIF e recorta; também quando o canvas falha por falta de memória); maior que isso tenta o jeito
+  antigo (`<img>` + canvas; em navegador muito antigo pode sair sem girar, melhor que perder a foto). HEIC que o celular não abre continua de fora;
+  abrir HEIC no servidor (`pillow-heif`) ficou para depois;
 - **"Suas N fotos já estão aqui"**: quem saiu no meio do envio cria o vídeo com as fotos guardadas, sem escolher de
   novo (`fotos_guardadas`; uma escolha nova apaga as antigas, como sempre);
 - **medição** em `musicas`, pelo navegador dela: `compra_aberta_em` (abriu a área da compra; robô que só baixa o link

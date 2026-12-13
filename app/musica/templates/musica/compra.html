@@ -250,15 +250,46 @@ if (campoFotos) {
   let escolhidas = [];
   // Reduz no celular antes de enviar: cada foto vai sozinha e precisa ficar abaixo de ~900 KB (o servidor
   // aceita até 1 MB por envio). Se ainda ficar grande, reduz mais.
-  async function reduzir(arquivo){
-    const bmp = await createImageBitmap(arquivo, {imageOrientation: "from-image"});
+  // Foto que o celular não abre (navegador de app, Chrome antigo — dez/2026: uma cliente perdeu as 10 fotos, JPEG
+  // comuns): JPG/PNG pequeno vai como está (o servidor abre, gira pelo EXIF e recorta); grande tenta o jeito antigo.
+  const vaiComoEsta = arquivo => arquivo.size < 900 * 1024
+    && (/^image\/(jpeg|png)$/.test(arquivo.type) || (!arquivo.type && /\.(jpe?g|png)$/i.test(arquivo.name || "")));
+  function abrirComoImagem(arquivo){   // sem img.decode(): não existe nos navegadores mais antigos
+    return new Promise((ok, falhou) => {
+      const url = URL.createObjectURL(arquivo), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); falhou(new Error(T.nao_deu)); };
+      img.src = url;
+    });
+  }
+  async function encolher(fonte, largura, altura){
     for (const [lado, qualidade] of [[1600, .86], [1280, .8], [1024, .72]]) {
-      const escala = Math.min(1, lado / Math.max(bmp.width, bmp.height));
-      const c = document.createElement("canvas"); c.width = Math.round(bmp.width * escala); c.height = Math.round(bmp.height * escala);
-      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      const escala = Math.min(1, lado / Math.max(largura, altura));
+      const c = document.createElement("canvas"); c.width = Math.round(largura * escala); c.height = Math.round(altura * escala);
+      c.getContext("2d").drawImage(fonte, 0, 0, c.width, c.height);
       const blob = await new Promise(r => c.toBlob(r, "image/jpeg", qualidade));
+      c.width = c.height = 0;   // devolve a memória já (10 fotos num celular simples)
       if (blob && blob.size < 900 * 1024) return blob;
     }
+    return null;
+  }
+  async function reduzir(arquivo){
+    let bmp;
+    try { bmp = await createImageBitmap(arquivo, {imageOrientation: "from-image"}); }
+    catch (x) {
+      if (vaiComoEsta(arquivo)) return arquivo;
+      // grande demais para ir como está: o jeito antigo (navegador antigo pode não girar pelo EXIF; melhor que perder)
+      const img = await abrirComoImagem(arquivo).catch(() => { throw x; });
+      const blob = await encolher(img, img.naturalWidth, img.naturalHeight);
+      if (blob) return blob;
+      throw new Error(T.foto_grande);
+    }
+    let blob = null;
+    try { blob = await encolher(bmp, bmp.width, bmp.height); }
+    catch (_) {}   // canvas falhou (pouca memória, navegador antigo): o original pequeno ainda serve
+    finally { if (bmp.close) bmp.close(); }
+    if (blob) return blob;
+    if (vaiComoEsta(arquivo)) return arquivo;
     throw new Error(T.foto_grande);
   }
   async function postar(url, corpo){
