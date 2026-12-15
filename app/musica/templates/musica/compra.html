@@ -52,6 +52,10 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .video-guardadas{display:flex;flex-direction:column;gap:10px;margin:0 0 16px}
 .guardar{display:flex;gap:12px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio);padding:18px 20px;margin-top:22px;color:var(--suave)}
 .guardar i{font-size:1.4rem;color:var(--cor)}
+.outra{background:var(--fundo-2);border-radius:var(--raio);padding:24px 22px;margin-top:22px;text-align:center}
+.outra > i{font-size:1.8rem;color:var(--cor)}
+.outra h2{font-size:1.3rem;margin:6px 0}
+.outra p{color:var(--suave);margin-bottom:16px}
 .ajuste-ok{display:flex;gap:12px;align-items:flex-start;background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:14px 16px;margin-top:16px}
 .ajuste-ok i{font-size:1.5rem;color:var(--cor)}
 .ajustar{display:flex;gap:14px;align-items:center;background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio);padding:16px 18px;margin-top:16px;color:var(--texto);text-decoration:none}
@@ -225,6 +229,13 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     {% if ajuste == 'comecar' %}<small>{{ t('ajustar.link_sub', data=prazo_ajuste) }}</small>{% endif %}</span>
     <i class="ti ti-chevron-right" aria-hidden="true" style="font-size:1.2rem;color:var(--suave)"></i></a>
   {% endif %}
+  {# Recompra e indicação (docs/MUSICA.md): no fim, depois do que ela veio fazer; sem preço #}
+  <section class="outra">
+    <i class="ti ti-heart" aria-hidden="true"></i>
+    <h2>{{ t('compra.outra_titulo') }}</h2>
+    <p>{{ t('compra.outra_texto') }}</p>
+    <a class="botao secundario" href="{{ rota('inicio', origem='compra-fim') }}"><i class="ti ti-music" aria-hidden="true"></i> {{ t('compra.outra_botao') }}</a>
+  </section>
   <div class="guardar"><i class="ti ti-bookmark" aria-hidden="true"></i><span>{{ t('compra.guardar') }}</span></div>
 </div>
 {% endblock %}

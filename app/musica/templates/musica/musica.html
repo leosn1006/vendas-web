@@ -44,6 +44,8 @@ details.letra-dobra summary{cursor:pointer;font-weight:700}
 video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .guardar{display:flex;gap:12px;align-items:flex-start;background:var(--fundo-2);border-radius:var(--raio);padding:18px 20px;margin-top:22px;color:var(--suave)}
 .guardar i{font-size:1.4rem;color:var(--cor)}
+.convite{background:var(--fundo-2);border-radius:var(--raio);padding:20px;margin-top:26px;text-align:center;color:var(--suave)}
+.convite p{margin-bottom:14px}
 @media (max-width:560px){ .funil{padding:0 16px 56px} .baixar{grid-template-columns:minmax(0,1fr)} .grade-agenda{grid-template-columns:minmax(0,1fr)} }
 </style>
 {% endblock %}
@@ -80,6 +82,10 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
   <details class="letra-dobra"><summary>{{ t('compra.ver_letra') }}</summary>
     <div class="versos">{{ letra_texto }}</div>
   </details>
-  <div class="guardar"><i class="ti ti-heart" aria-hidden="true"></i><span>{{ t('compra.criar_a_minha', link=rota('inicio')) }}</span></div>
+  {# Recompra e indicação (docs/MUSICA.md): convite discreto, só depois da letra, sem preço #}
+  <section class="convite">
+    <p>{{ t('compra.convite_presente') }}</p>
+    <a class="botao secundario" href="{{ rota('inicio', origem='presente-fim') }}"><i class="ti ti-music" aria-hidden="true"></i> {{ t('compra.convite_presente_botao') }}</a>
+  </section>
 </div>
 {% endblock %}

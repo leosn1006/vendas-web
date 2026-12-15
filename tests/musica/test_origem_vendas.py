@@ -84,7 +84,7 @@ def test_quadro_fecha_com_as_compras_e_atribui_pela_pessoa(s):
     ]
     q = uc.origem_das_vendas(s, 30, inicio, fim, 0.12)
     grupos = {g['chave']: g['vendas'] for g in q['grupos']}
-    assert q['total'] == 4 and grupos == {'site': 1, 'lembrete': 2, 'sem_clique': 1}
+    assert q['total'] == 4 and grupos == {'site': 1, 'lembrete': 2, 'sem_clique': 1, 'recompra': 0, 'cliente_antiga': 0}
     assert sum(grupos.values()) == q['total']
     por_marca = {m['marca']: m for m in q['lembretes']}
     assert por_marca['email-previa-1']['vendas'] == 1 and por_marca['email-previa-1']['valor'] == 29.9
@@ -103,7 +103,8 @@ def test_quadro_sem_vendas(s):
 
 
 def test_lembrete_so_traz_a_compra_seguinte(s):
-    """Clicou, comprou; dias depois comprou outra sem lembrete novo: a 2ª é do site, não do clique antigo."""
+    """Clicou, comprou; dias depois comprou outra sem lembrete novo: a 2ª não é do clique antigo — é de quem já tinha
+    comprado (voltou sem convite)."""
     s.repositorio.relatorio_links = [_link('sms-previa-1', datetime(2026, 12, 7, 9, 0),
                                            clique=datetime(2026, 12, 7, 9, 5), partes=1)]
     s.repositorio.relatorio_vendas = [
@@ -111,11 +112,13 @@ def test_lembrete_so_traz_a_compra_seguinte(s):
         {'pedido_id': 1, 'pago_em': datetime(2026, 12, 7, 9, 10), 'valor': 19.9, 'email': 'a@b.com'},
     ]
     q = uc.origem_das_vendas(s, 30, datetime(2026, 12, 7), datetime(2026, 12, 10), 0.12)
-    assert {g['chave']: g['vendas'] for g in q['grupos']} == {'site': 1, 'lembrete': 1, 'sem_clique': 0}
+    assert {g['chave']: g['vendas'] for g in q['grupos']} == {'site': 0, 'lembrete': 1, 'sem_clique': 0, 'recompra': 0,
+                                                             'cliente_antiga': 1}
 
 
 def test_compra_antes_do_periodo_gasta_o_lembrete(s):
-    """Clicou em 02/12, comprou em 03/12 (fora do período); em 06/12 comprou outra sem clicar em nada: é do site."""
+    """Clicou em 02/12, comprou em 03/12 (fora do período); em 06/12 comprou outra sem clicar em nada: não é do
+    lembrete — é de quem já tinha comprado."""
     s.repositorio.relatorio_links = [_link('email-previa-1', datetime(2026, 12, 2, 9, 0),
                                            clique=datetime(2026, 12, 2, 9, 5))]
     s.repositorio.relatorio_vendas = [
@@ -123,7 +126,7 @@ def test_compra_antes_do_periodo_gasta_o_lembrete(s):
         {'pedido_id': 2, 'pago_em': datetime(2026, 12, 6, 10, 0), 'valor': 19.9, 'email': 'a@b.com'},
     ]
     q = uc.origem_das_vendas(s, 30, datetime(2026, 12, 5), datetime(2026, 12, 6, 23, 59), 0.12)
-    assert q['total'] == 1 and {g['chave']: g['vendas'] for g in q['grupos']}['site'] == 1
+    assert q['total'] == 1 and {g['chave']: g['vendas'] for g in q['grupos']}['cliente_antiga'] == 1
     assert q['lembretes'] == []                                              # o envio foi antes do período
 
 

@@ -80,9 +80,10 @@ def test_entrega_cita_todos_os_principais_do_plano(monkeypatch):
     assert 'você comprou <strong>App Fatias e Fatias que Vendem</strong>' in enviados[0]['html']
 
 
-def _entrega_musica(monkeypatch, recursos, video_status=None):
+def _entrega_musica(monkeypatch, recursos, video_status=None, links_criados=None):
     """E-mail de entrega de uma música do Brasil, com os itens comprados dados."""
     enviados = []
+    links_criados = [] if links_criados is None else links_criados
     monkeypatch.setenv('APP_BASE_URL', 'https://lsnlivros.com.br/')
     monkeypatch.setattr(database, 'get_pedido', lambda i: {
         'id': i, 'produto_id': 17, 'email': 'cliente@x.com', 'contact_name': 'João Silva', 'data_envio_ebook': None})
@@ -103,13 +104,21 @@ def _entrega_musica(monkeypatch, recursos, video_status=None):
             return set(recursos)
 
         def do_pedido(self, pedido_id):
-            return {'video_status': video_status}
+            return {'id': 1, 'video_status': video_status, 'dominio': 'lsnlivros.com.br', 'idioma': 'pt-BR'}
+
+        def pedido_pago(self, pedido_id):
+            return {'dns_origem': 'lsnlivros.com.br'}
 
     class Video:
         max_fotos = 20
 
+    class Notificador:
+        def link_recompra(self, url_destino, dominio_base, origem, musica_id):
+            links_criados.append((url_destino, origem))
+            return {'id': 1, 'endereco': 'https://lsnlivros.com.br/m/R1'}
+
     class S:
-        repositorio, video = Repo(), Video()
+        repositorio, video, notificador = Repo(), Video(), Notificador()
     monkeypatch.setattr(integracao, 'musica_do_pedido_pago', lambda p, exigir_liberada=True: {
         'titulo': 'Rose, Meu Amor', 'para': 'Rose', 'caminho': '/musica/compra/g123', 'idioma': 'pt-BR'})
     monkeypatch.setattr(integracao, 'servicos', lambda: S())
@@ -131,3 +140,12 @@ def test_entrega_da_musica_sem_video_nao_fala_de_video(monkeypatch):
 def test_reenvio_da_entrega_com_o_video_ja_feito_nao_diz_que_falta_fazer(monkeypatch):
     html = _entrega_musica(monkeypatch, ('musica', 'videoclipe'), video_status='pronto')
     assert 'Fazer o meu vídeo' not in html
+
+
+def test_entrega_da_musica_leva_o_convite_para_outra_musica_antes_da_assinatura(monkeypatch):
+    """Recompra e indicação (docs/MUSICA.md): um P.S. de uma frase, com link curto marcado, sem preço."""
+    links_criados = []
+    html = _entrega_musica(monkeypatch, ('musica',), links_criados=links_criados)
+    assert 'Faça uma para outra pessoa' in html and 'https://lsnlivros.com.br/m/R1' in html
+    assert links_criados == [('https://lsnlivros.com.br/musica/?origem=email-entrega', 'email-entrega')]
+    assert html.index('Faça uma para outra pessoa') < html.index('Com carinho')

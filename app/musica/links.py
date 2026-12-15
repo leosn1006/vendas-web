@@ -48,5 +48,11 @@ def compra(guid: str, dominio: str | None, idioma: str | None = None) -> str:
     return f"{base(dominio)}{_prefixo({'idioma': idioma})}/compra/{guid}"
 
 
+def outra_musica(dominio: str | None, idioma: str | None, origem: str) -> str:
+    """O convite para fazer outra música (docs/MUSICA.md "Recompra e indicação"): a landing do idioma com ?origem=,
+    sem nenhum parâmetro de anúncio (o GCLID da compra antiga não viaja)."""
+    return f"{base(dominio)}{_prefixo({'idioma': idioma})}/?origem={origem}"
+
+
 def webhook(nome_gerador: str) -> str | None:
     return f'{config.URL_PUBLICA}/musica/webhook/{nome_gerador}' if config.URL_PUBLICA else None

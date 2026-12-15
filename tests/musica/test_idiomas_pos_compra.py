@@ -191,7 +191,7 @@ def test_paginas_do_pos_compra_em_espanhol(cliente, s):
     assert 'lang="es-MX"' in compra and 'Videoclip con tus fotos' in compra and 'Tarjeta con código QR' in compra
     assert 'Descargar versión 1' in compra and '(Coro)' in compra
     presente = cliente.get(f"/mx/cancion/m/{musica['token']}").get_data(as_text=True)
-    assert 'Crear la mía' in presente and 'href="/mx/cancion/"' in presente and 'Descargar versión' in presente
+    assert 'Crear una canción' in presente and 'href="/mx/cancion/?origem=presente-fim"' in presente and 'Descargar versión' in presente
     cartao = cliente.get('/mx/cancion/compra/g-mx/cartao').get_data(as_text=True)
     assert 'lang="es-MX"' in cartao and 'Apunta la cámara del celular' in cartao and 'Con cariño, Patricia' in cartao
     r = cliente.get('/mx/cancion/compra/g-mx/enviar')

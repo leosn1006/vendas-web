@@ -389,13 +389,41 @@ def clique_antes(link: dict, pago_em: datetime):
     return None
 
 
-def origem_da_venda(pago_em: datetime, links_da_pessoa: list[dict]) -> dict:
-    """{'grupo': 'lembrete' | 'sem_clique' | 'site', 'link': o link do último clique (grupo lembrete), 'voltas':
-    cliques em lembretes enviados antes de pagar}. `links_da_pessoa`: os links de lembrete do e-mail de quem pagou
-    (de qualquer música dela — o lembrete pode ser da música A e a compra, da B)."""
+def origem_da_venda(pago_em: datetime, links_da_pessoa: list[dict], origem: str | None = None,
+                    ja_comprou: bool = False) -> dict:
+    """{'grupo': 'recompra' | 'lembrete' | 'cliente_antiga' | 'sem_clique' | 'site', 'link': o link do último clique
+    (grupo lembrete), 'voltas': cliques em lembretes enviados antes de pagar}. `links_da_pessoa`: os links de lembrete
+    do e-mail de quem pagou (de qualquer música dela — o lembrete pode ser da música A e a compra, da B). `origem`: o
+    convite que trouxe a música paga (musicas.origem); `ja_comprou`: o mesmo e-mail já tinha pago outra música.
+    Ordem: o convite vence (é como a música nasceu); depois o lembrete clicado; depois "já tinha comprado" (voltou
+    sem link); depois os de hoje."""
     antes = [l for l in links_da_pessoa if l['criado_em'] <= pago_em]
     clicados = [(quando, l) for l in antes if (quando := clique_antes(l, pago_em))]
     voltas = sum(int(l.get('cliques_humanos') or 0) for l in antes)
+    if origem_valida(origem):
+        return {'grupo': 'recompra', 'link': None, 'voltas': voltas}
     if clicados:
         return {'grupo': 'lembrete', 'link': max(clicados, key=lambda t: t[0])[1], 'voltas': voltas}
+    if ja_comprou:
+        return {'grupo': 'cliente_antiga', 'link': None, 'voltas': voltas}
     return {'grupo': 'sem_clique' if antes else 'site', 'link': None, 'voltas': voltas}
+
+
+# --------------------------------------------- recompra e indicação (docs/MUSICA.md "Recompra e indicação")
+# O convite para fazer outra música, no fim do que já sai depois da compra. O link leva ?origem=<uma destas>; a
+# música nova grava a origem (musicas.origem). Lista fechada: valor de fora é ignorado (não suja a medida).
+ORIGENS_RECOMPRA = {
+    'compra-fim': 'Área da compra',
+    'presente-fim': 'Página do presente',
+    'email-entrega': 'E-mail de entrega',
+    'email-video': 'E-mail do vídeo pronto',
+    'email-presente-chegou': 'E-mail "o presente chegou"',
+    'email-presente': 'E-mail do presente (quem recebeu)',
+}
+MARCA_RECOMPRA = 'recompra-'   # prefixo da marca do link curto dos e-mails (fora dos lembretes: links_de_lembrete)
+
+
+def origem_valida(valor) -> str | None:
+    """A origem, se for uma da lista; senão None."""
+    valor = str(valor or '').strip().lower()
+    return valor if valor in ORIGENS_RECOMPRA else None

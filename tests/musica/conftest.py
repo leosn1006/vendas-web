@@ -29,10 +29,12 @@ class RepositorioMemoria:
         self.geracoes_24h = 0
         self.geracoes_registradas = []   # musica_geracoes: (musica_id, produto_id, job_id, motivo, creditos)
         self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
+        self.relatorio_primeiras, self.relatorio_links_recompra = {}, []   # recompra: {e-mail: 1ª compra}, links
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
         self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
 
-    def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma='pt-BR'):
+    def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma='pt-BR',
+              origem=None):
         mid = len(self.musicas) + 1
         self.musicas[mid] = {
             'id': mid, 'token': f'{mid:032x}', 'produto_id': produto_id, 'idioma': idioma, 'pedido_id': None,
@@ -50,7 +52,7 @@ class RepositorioMemoria:
             'presente_wa_entregue_em': None, 'presente_wa_link_em': None, 'comprador_wa_msg_id': None,
             'comprador_wa_em': None, 'criado_em': self.agora or datetime.now(),
             'rascunho_de': None, 'rascunho_usado_em': None, 'refeita_em': None,
-            'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0,
+            'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0, 'origem': origem,
         }
         return dict(self.musicas[mid])
 
@@ -269,6 +271,25 @@ class RepositorioMemoria:
     def links_de_lembrete(self, produto_id, inicio, fim):
         return [l for l in self.relatorio_links if inicio <= l['criado_em'] <= fim]
 
+    def primeira_compra_por_email(self, produto_id, emails):
+        """Como o SQL: a 1ª compra de cada e-mail entre as vendas do relatório (+ relatorio_primeiras, compras de
+        antes que o teste quer contar)."""
+        primeiras = dict(self.relatorio_primeiras)
+        for v in self.relatorio_vendas:
+            if v.get('email') and (v['email'] not in primeiras or v['pago_em'] < primeiras[v['email']]):
+                primeiras[v['email']] = v['pago_em']
+        return {e: q for e, q in primeiras.items() if e in set(emails)}
+
+    def musicas_por_origem(self, produto_id, inicio, fim):
+        contagem = {}
+        for m in self.musicas.values():
+            if m.get('origem') and not m['rascunho_de'] and inicio <= m['criado_em'] <= fim:
+                contagem[m['origem']] = contagem.get(m['origem'], 0) + 1
+        return contagem
+
+    def links_de_recompra(self, produto_id, inicio, fim):
+        return [l for l in self.relatorio_links_recompra if inicio <= l['criado_em'] <= fim]
+
     def sms_guardados(self):
         return [{'email_chave': c, 'etapa': e, 'numero': v['sms_guardado'], 'musica_id': v['musica_id'],
                  'inicio': v['inicio']} for (c, e), v in self.series.items() if v.get('sms_guardado') is not None]
@@ -369,6 +390,13 @@ class NotificadorMemoria:
                 'musica_id': musica_id}
         self.links.append(link)
         return {'id': link['id'], 'endereco': f"https://lsnlivros.com.br/m/E{link['id']}"}
+
+    def link_recompra(self, url_destino, dominio_base, origem, musica_id):
+        if self.falhar_link:
+            raise RuntimeError('banco fora')
+        link = {'id': len(self.links) + 1, 'destino': url_destino, 'marca': f'recompra-{origem}', 'musica_id': musica_id}
+        self.links.append(link)
+        return {'id': link['id'], 'endereco': f"https://lsnlivros.com.br/m/R{link['id']}"}
 
     def apagar_link(self, link_id):
         self.links = [l for l in self.links if l['id'] != link_id]

@@ -133,8 +133,12 @@ A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou ou
 - **Histórico:** os SMS antigos (desde 14/11) ganharam a marca na migration. O e-mail só é medido a partir dela.
 
 **Atribuição** (`regras.origem_da_venda`, quadro montado por `casos_de_uso.origem_das_vendas`): cada compra paga no
-período (pela data de pagamento, como a Receita da tela) cai em um grupo só:
+período (pela data de pagamento, como a Receita da tela) cai em um grupo só, nesta ordem:
+- **recompra / indicação (convite):** a música paga nasceu de um convite nosso (`musicas.origem`, ver "Recompra e
+  indicação" abaixo) — vence o lembrete, porque é como a música nasceu;
 - **lembrete:** o último lembrete que ela clicou antes de pagar, sem janela de tempo, é o dono da compra;
+- **já tinha comprado (sem convite):** o mesmo e-mail já tinha pago outra música e voltou sem o link do convite (a
+  linha de base da recompra);
 - **recebeu lembrete e pagou sem clicar:** recebeu lembrete antes de pagar e não clicou;
 - **site (fluxo normal):** pagou antes de qualquer lembrete sair.
 
@@ -154,6 +158,41 @@ tarde, noite) e a média de cliques de quem comprou por lembrete.
 **Por que pela música e não pela visita:** a compra é ligada pela música paga, não pelo pedido da visita (o quiz da tela
 conta por visita). 5,5% das vendas (16 dias até 06/12) foram pagas em outro pedido: ela voltou em outro aparelho ou
 depois de 24 h, que é exatamente quem os lembretes trazem.
+
+### Recompra e indicação (desde 15/12/2026)
+
+Quem comprou (e quem recebeu o presente) chega por anúncio e não conhece o nosso endereço. O convite para fazer outra
+música entra **no fim do que já sai depois da compra** — nenhuma mensagem nova, nenhum SMS, sem preço nem desconto:
+- **área da compra** (`compra.html`): cartão no fim, depois do que ela veio fazer (ouvir, baixar, enviar, QR, ajuste);
+- **página do presente** (`musica.html`): cartão discreto depois da letra, nunca acima do play;
+- **P.S. de uma frase** (link de texto, não botão — `mensagens.outra_musica`) nos e-mails: entrega (Brasil e México,
+  pelo `integracao.bloco_outra_musica_da_entrega`: o do Brasil em `fluxos/entrega_pedido_email.py`, o do México em
+  `integracao.email_de_entrega`), vídeo pronto, "o presente chegou" e o e-mail do presente (quem recebeu, com cópia
+  para quem comprou — a compra que vier desse link conta como `email-presente` mesmo se foi a própria compradora:
+  medida mista, aceita).
+- **Ficam sem convite:** e-mails de problema ou que cobram uma tarefa (presente não entregue, lembrete das fotos,
+  recuperação do vídeo, música atualizada) e o WhatsApp (modelos aprovados pela Meta).
+
+**Medição:**
+- **Origem** = lista fechada `regras.ORIGENS_RECOMPRA` (`compra-fim`, `presente-fim`, `email-entrega`, `email-video`,
+  `email-presente-chegou`, `email-presente`); valor de fora é ignorado. O link leva à landing do idioma com
+  `?origem=` (`links.outra_musica`), **sem parâmetro de anúncio**: o GCLID da compra antiga nunca viaja.
+- `/musica` e `/criar` com `?origem=` gravam o cookie `musica_origem_<produto>` (1 dia, a janela do rascunho do funil);
+  chegada com clique de anúncio (`gclid`, `gbraid`, `wbraid`, `gad_campaignid`, `fbclid`) apaga. `api_criar` grava em
+  `musicas.origem` (migration 119).
+- **Rascunho do funil novo, sem campanha:** quem chega pelo convite não reaproveita o rascunho **com campanha** do
+  cookie `pedido_web_<produto>` (24 h), senão o GCLID dele iria para a compra nova (pelo vínculo da música e pelo
+  checkout, que reaproveita o rascunho do cookie). O rascunho sem campanha é reaproveitado (o F5 não cria outro).
+- **E-mails:** o link é um link curto marcado `recompra-<origem>` (`notificador.link_recompra`): conta envios e cliques
+  de pessoa — um envio por música e convite (o reenvio da entrega e as novas tentativas do presente não somam); e-mail
+  que não saiu apaga o link. Sem domínio (o link não abriria), o e-mail sai sem o P.S. Fica fora dos lembretes (`links_de_lembrete` só lê `email-%` e SMS). Se o link curto falhar, sai o link
+  direto. **Páginas:** link direto, sem contagem de clique (vale a música criada).
+- **Quadro:** grupos "Recompra / indicação" e "Já tinha comprado" no resumo e a tabela por origem (e-mails, clicaram,
+  músicas criadas, compras, R$). Na "Receita por campanha" e no ROI, estas vendas aparecem como "Campanha não
+  informada" (canal próprio no ROI fica para depois, se o volume pedir).
+
+**Fase 2 (não feita):** desconto na segunda música — o link já nasce com o plano de desconto (plano fora da vitrine,
+como a Renovação), sem campo de cupom para digitar; o quiz sem a etapa de contato para quem já comprou.
 
 ## Custos no ROI: ApiFrame e SMS (desde dez/2026)
 

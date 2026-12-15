@@ -96,8 +96,10 @@ def executar(pedido_id: int, reenvio: bool = False) -> None:
         subject = f"Pedido {pedido_num} ✅ A música de {musica['para']} está pronta 🎵"
         if musica.get('idioma', 'pt-BR') == 'pt-BR':
             # Compra com videoclipe: o vídeo é montado com as fotos DELA — o bloco diz isso e leva ao vídeo.
-            from musica.integracao import bloco_video_da_entrega
-            musica = {**musica, 'bloco_video': bloco_video_da_entrega(pedido_id, link_estante)}
+            from musica.integracao import bloco_outra_musica_da_entrega, bloco_video_da_entrega
+            musica = {**musica, 'bloco_video': bloco_video_da_entrega(pedido_id, link_estante),
+                      # P.S. "faça uma para outra pessoa" (docs/MUSICA.md "Recompra e indicação")
+                      'bloco_outra': bloco_outra_musica_da_entrega(pedido_id, margem='0 0 24px')}
 
     if musica and musica.get('idioma', 'pt-BR') != 'pt-BR':
         # Música de fora do Brasil (ex.: México): o e-mail no idioma dela, montado pelo módulo da Música. O Brasil
@@ -220,6 +222,9 @@ def _corpo_html(nome: str, nome_produto: str,
         texto_link = ('Esse link é pessoal — é ele que abre sua Estante, e você pode acessar de '
                       'qualquer celular ou computador, quantas vezes quiser.')
 
+    # Música: o P.S. "faça uma para outra pessoa" antes da assinatura (docs/MUSICA.md "Recompra e indicação")
+    bloco_outra = (musica or {}).get('bloco_outra', '')
+
     corpo_interno = f"""
             <p style="font-size:16px; color:#333; margin:0 0 16px;">
               Oi, {nome}! Aqui é a <strong>{nome_remetente}</strong>. Sua compra foi confirmada — parabéns pela decisão! 🎉
@@ -276,6 +281,7 @@ def _corpo_html(nome: str, nome_produto: str,
               Qualquer dúvida é só responder este e-mail. Estou aqui para ajudar! 😊
             </p>
 
+            {bloco_outra}
             <p style="font-size:14px; color:#666; margin:0;">
               Com carinho,<br>
               <strong style="color:{cor_primaria};">{nome_remetente}</strong>

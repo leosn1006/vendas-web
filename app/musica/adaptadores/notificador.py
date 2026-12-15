@@ -135,6 +135,15 @@ class Notificador:
                                   marca=marca_lembrete('email', etapa))
         return {'id': link['id'], 'endereco': links_curtos.endereco(dominio_base, link['codigo'])}
 
+    def link_recompra(self, url_destino, dominio_base, origem, musica_id):
+        """Link curto do P.S. "faça outra música" de um e-mail que já sai (docs/MUSICA.md "Recompra e indicação"),
+        marcado `recompra-<origem>`: fora dos lembretes (links_de_lembrete só lê email-% e SMS)."""
+        import links_curtos
+        from musica.dominio.regras import MARCA_RECOMPRA
+        links_curtos.endereco(dominio_base, 'teste')   # sem domínio levanta antes de gravar (o link não abriria)
+        link = links_curtos.criar(url_destino, 'musica_recompra', 'musica', musica_id, marca=MARCA_RECOMPRA + origem)
+        return {'id': link['id'], 'endereco': links_curtos.endereco(dominio_base, link['codigo'])}
+
     def apagar_link(self, link_id):
         import links_curtos
         links_curtos.apagar(link_id)

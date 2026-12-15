@@ -94,7 +94,8 @@ def transcrever(s, audio, tipo, idioma=None, dica='') -> str:
 
 
 def criar_musica(s, produto_id, respostas, email, whatsapp, ip, pedido_origem_id=None, dominio=None,
-                 idioma=idiomas.IDIOMA_PADRAO):
+                 idioma=idiomas.IDIOMA_PADRAO, origem=None):
+    """`origem`: o convite que trouxe a música (recompra/indicação, regras.ORIGENS_RECOMPRA); fora da lista vira None."""
     if not respostas.get('nome') or not respostas.get('lembrancas') or not respostas.get('de'):
         raise Recusa('Faltou preencher o nome, as lembranças ou o seu nome.')
     email = regras.chave_email(email)   # gravado já normalizado: os lembretes comparam o e-mail direto (com índice)
@@ -104,7 +105,7 @@ def criar_musica(s, produto_id, respostas, email, whatsapp, ip, pedido_origem_id
     if s.repositorio.musicas_criadas_recentes(email, ip) >= config.LIMITE_LETRAS_DIA:
         raise Recusa('Você já criou várias músicas hoje. Volte amanhã para criar outra 💛', 429)
     musica = s.repositorio.criar(produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio,
-                                 idiomas.valido(idioma))
+                                 idiomas.valido(idioma), origem=regras.origem_valida(origem))
     s.agenda.escrever_letra(musica['id'])
     return musica
 
@@ -466,11 +467,13 @@ def enviar_presentes(s) -> int:
         assunto, corpo = mensagens.presente(musica['presente_nome'],
                                             musica['respostas'].get('de') or idiomas.texto(idioma, 'emails.alguem_especial'),
                                             musica['titulo'] or idiomas.texto(idioma, 'emails.sua_musica'),
-                                            musica['presente_mensagem'], links.presente(musica), idioma)
+                                            musica['presente_mensagem'], links.presente(musica), idioma,
+                                            link_outra=(convite := link_outra_musica(s, musica, 'email-presente'))['endereco'])
         try:
             thread_id = s.notificador.email(musica['produto_id'], musica['presente_email'], assunto, corpo,
                                             cc=_email_de_quem_comprou(s, musica))
         except Exception as erro:
+            _apagar_link_se(s, convite)
             logger.exception(f"[MUSICA] Falha ao enviar o presente da música #{musica['id']} (envio {tentativa})")
             s.repositorio.atualizar(musica['id'], presente_tentativas=tentativa)
             _nao_chegou(s, s.repositorio.por_id(musica['id']), f'erro no envio: {erro}')
@@ -522,6 +525,32 @@ def _presente_whatsapp(s, musica) -> int:
     return 1
 
 
+def link_outra_musica(s, musica, origem, dominio=None) -> dict:
+    """O link do P.S. "faça uma para outra pessoa" (docs/MUSICA.md "Recompra e indicação"): {'endereco', 'id'} do link
+    curto marcado `recompra-<origem>` (conta o envio e o clique) para a landing com ?origem=. Se o link curto falhar,
+    o link direto (id None): o e-mail nunca depende da medição. Sem domínio (o link não abriria), endereco ''
+    e o e-mail sai sem o P.S. Quem envia apaga o link se o e-mail não sair (`_apagar_link_se`)."""
+    dominio = dominio or musica.get('dominio')
+    destino = links.outra_musica(dominio, _idioma(musica), origem)
+    if not destino.startswith('http'):
+        return {'endereco': '', 'id': None}
+    try:
+        link = s.notificador.link_recompra(destino, links.base(dominio), origem, musica['id'])
+        return {'endereco': link['endereco'], 'id': link['id']}
+    except Exception as erro:
+        logger.warning(f"[MUSICA] Link curto do convite ({origem}) da música #{musica['id']} falhou: {erro}")
+        return {'endereco': destino, 'id': None}
+
+
+def _apagar_link_se(s, link):
+    """O e-mail com o P.S. não saiu: o link do convite não conta como envio."""
+    if link and link.get('id'):
+        try:
+            s.notificador.apagar_link(link['id'])
+        except Exception:
+            logger.exception(f"[MUSICA] Não apagou o link do convite #{link['id']}")
+
+
 def _presente_whatsapp_falhou(s, musica, motivo):
     if not s.repositorio.marcar_presente_wa(musica['id'], 'falhou'):
         return   # já tratado (o aviso da Meta pode chegar repetido)
@@ -549,10 +578,13 @@ def _presente_whatsapp_chegou(s, musica):
                 return
         except Exception:
             logger.exception(f"[MUSICA] entrega_feita da música #{musica['id']} não saiu; vai por e-mail")
+    convite = None
     try:
-        assunto, corpo = mensagens.presente_chegou(nome, para, _idioma(musica))
+        convite = link_outra_musica(s, musica, 'email-presente-chegou', (pedido or {}).get('dns_origem'))
+        assunto, corpo = mensagens.presente_chegou(nome, para, _idioma(musica), link_outra=convite['endereco'])
         s.notificador.email(musica['produto_id'], _email_de_quem_comprou(s, musica), assunto, corpo)
     except Exception:
+        _apagar_link_se(s, convite)
         logger.exception(f"[MUSICA] Falha ao avisar quem comprou que o presente da música #{musica['id']} chegou")
 
 
@@ -787,8 +819,10 @@ def _avisar_video(s, musica, qual) -> bool:
     link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], idioma) + '#video'
     nome = regras.primeiro_nome(pedido.get('contact_name'), respostas.get('de'))
     para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
+    convite = None
     if qual == 'pronto':
-        assunto, corpo = mensagens.video_pronto(nome, para, link, idioma)
+        convite = link_outra_musica(s, musica, 'email-video', pedido.get('dns_origem'))
+        assunto, corpo = mensagens.video_pronto(nome, para, link, idioma, link_outra=convite['endereco'])
     elif qual == 'recuperacao':
         assunto, corpo = mensagens.video_recuperacao(nome, para, link, s.video.max_fotos, idioma)
     else:
@@ -799,6 +833,7 @@ def _avisar_video(s, musica, qual) -> bool:
         return True
     except Exception:
         logger.exception(f"[MUSICA] Aviso do videoclipe ({qual}) da música #{musica['id']} não saiu")
+        _apagar_link_se(s, convite)
         s.repositorio.atualizar(musica['id'], **{marca: None})   # não saiu: tenta numa rodada seguinte
         return False
 
@@ -1227,7 +1262,11 @@ ORIGEM_DIAS_ANTES = 30   # lembretes e compras de antes do período que ainda co
 _GRUPOS_ORIGEM = (('site', 'Site (fluxo normal)', 'pagou antes de qualquer lembrete sair'),
                   ('lembrete', 'Lembrete', 'clicou num lembrete e pagou — vai para o último que ela clicou'),
                   ('sem_clique', 'Recebeu lembrete e pagou sem clicar',
-                   'voltou por conta própria depois de um lembrete'))
+                   'voltou por conta própria depois de um lembrete'),
+                  ('recompra', 'Recompra / indicação (convite)',
+                   'a música nasceu de um convite nosso: área da compra, página do presente ou P.S. de um e-mail'),
+                  ('cliente_antiga', 'Já tinha comprado (sem convite)',
+                   'o mesmo e-mail já tinha pago outra música e voltou sem o link do convite'))
 
 
 def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
@@ -1263,6 +1302,24 @@ def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
         faixas[regras.faixa_horario(link['criado_em'])]['enviados'] += 1
     todas = sorted(s.repositorio.vendas_do_periodo(produto_id, desde, fim), key=lambda v: v['pago_em'])
     vendas = [v for v in todas if v['pago_em'] >= inicio]
+    primeiras = s.repositorio.primeira_compra_por_email(produto_id, [v.get('email') for v in vendas])
+    recompra = {o: {'origem': o, 'nome': nome, 'enviados': 0, 'clicaram': 0, 'cliques': 0, 'criadas': 0,
+                    'vendas': 0, 'valor': 0.0} for o, nome in regras.ORIGENS_RECOMPRA.items()}
+    for origem, criadas in s.repositorio.musicas_por_origem(produto_id, inicio, fim).items():
+        if origem in recompra:
+            recompra[origem]['criadas'] = criadas
+    # Um e-mail por música e convite: o reenvio da entrega e as novas tentativas do presente criam outro link curto
+    # para o mesmo e-mail — contam uma vez (clicou = algum dos links dela foi clicado).
+    por_email = {}
+    for link in s.repositorio.links_de_recompra(produto_id, inicio, fim):
+        origem = (link.get('marca') or '')[len(regras.MARCA_RECOMPRA):]
+        if origem in recompra:
+            por_email.setdefault((origem, link.get('ref_id') or link['id']), []).append(link)
+    for (origem, _), links_do_email in por_email.items():
+        r = recompra[origem]
+        r['enviados'] += 1
+        r['cliques'] += sum(int(l.get('cliques_humanos') or 0) for l in links_do_email)
+        r['clicaram'] += any(regras.clique_antes(l, datetime.max) for l in links_do_email)
     compra_anterior = {}
     for venda in todas:
         email = venda.get('email')
@@ -1274,7 +1331,12 @@ def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
         if venda['pago_em'] < inicio:
             continue   # compra de antes do período: só marca até onde os lembretes já trouxeram compra
         valor = float(venda.get('valor') or 0)
-        origem = regras.origem_da_venda(venda['pago_em'], links_dela)
+        primeira = primeiras.get(email)
+        origem = regras.origem_da_venda(venda['pago_em'], links_dela, venda.get('origem'),
+                                        ja_comprou=bool(primeira and primeira < venda['pago_em']))
+        if origem['grupo'] == 'recompra':
+            recompra[regras.origem_valida(venda.get('origem'))]['vendas'] += 1
+            recompra[regras.origem_valida(venda.get('origem'))]['valor'] += valor
         grupos[origem['grupo']]['vendas'] += 1
         grupos[origem['grupo']]['valor'] += valor
         if origem['link']:
@@ -1295,6 +1357,7 @@ def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
             'grupos': list(grupos.values()),
             'lembretes': sorted(marcas.values(), key=lambda m: (m['canal'], ordem.get(m['etapa'], 9), m['numero'])),
             'faixas': list(faixas.values()),
+            'recompra': [r for r in recompra.values() if r['enviados'] or r['criadas'] or r['vendas']],
             'voltas_media': round(sum(voltas) / len(voltas), 1) if voltas else None}
 
 

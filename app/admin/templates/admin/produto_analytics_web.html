@@ -497,6 +497,43 @@
     {% if origem_compra.voltas_media is not none %}Quem comprou por lembrete clicou, em média, <strong>{{ origem_compra.voltas_media }}</strong> vez(es) nos lembretes (somando os cliques de depois da compra, quando ela volta para ouvir).{% endif %}
     Custo do SMS a R$ {{ '%.2f'|format(custo_sms) }} por parte (SMS_CUSTO_UNITARIO).
 </div>
+{% if origem_compra.recompra %}
+{# Recompra e indicação (docs/MUSICA.md): o convite para fazer outra música #}
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Recompra / indicação (convite)</th>
+                    <th style="text-align:right;">E-mails</th>
+                    <th style="text-align:right;">Clicaram</th>
+                    <th style="text-align:right;">Músicas criadas</th>
+                    <th style="text-align:right;">Compras</th>
+                    <th style="text-align:right;">R$</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in origem_compra.recompra %}
+                <tr>
+                    <td style="white-space:nowrap;">{{ r.nome }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ r.enviados if r.origem.startswith('email-') else '·' }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{% if r.origem.startswith('email-') %}{{ r.clicaram }}{% if r.enviados %} <span style="color:var(--muted)">({{ '%.1f'|format(100 * r.clicaram / r.enviados) }}%)</span>{% endif %}{% else %}·{% endif %}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ r.criadas }}</td>
+                    <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ r.vendas }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(r.valor) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+<div class="section-subtitle" style="margin-top:-6px; margin-bottom:24px; font-size:13px; line-height:1.6;">
+    Convite = o fim da área da compra, o fim da página do presente e o P.S. dos e-mails que já saem (entrega, vídeo pronto,
+    "o presente chegou", e-mail do presente). Nas páginas não contamos o clique: vale a música criada. Venda com convite vai
+    para o grupo "Recompra / indicação", mesmo que ela tenha clicado num lembrete depois. Na "Receita por campanha" e no ROI,
+    estas vendas aparecem como "Campanha não informada".
+</div>
+{% endif %}
 {% endif %}
 
 <!-- ── Receita ─────────────────────────────────── -->

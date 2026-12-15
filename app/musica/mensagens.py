@@ -28,7 +28,17 @@ def _txt(idioma, chave, escapar=True, **valores):
                  **{k: (html.escape(str(v)) if escapar else v) for k, v in valores.items()})
 
 
-def presente(nome_quem_recebe, de, titulo, mensagem, link, idioma=None):
+def outra_musica(link, idioma=None, margem='28px 0 0'):
+    """O P.S. "faça uma para outra pessoa" no fim de um e-mail que já sai (docs/MUSICA.md "Recompra e indicação"):
+    uma frase, link de texto (não botão), sem preço nem palavra de oferta — o e-mail continua sendo o que era.
+    Sem link: ''."""
+    if not link:
+        return ''
+    return (f'<p style="font-size:15px; line-height:1.5; color:#555; margin:{margem};">'
+            f'{_txt(idioma, "outra_musica", link=link)}</p>')
+
+
+def presente(nome_quem_recebe, de, titulo, mensagem, link, idioma=None, link_outra=None):
     """E-mail para quem ganha a música (com cópia para quem comprou). Só o link: nada anexado."""
     e = html.escape
     if not _brasil(idioma):
@@ -36,14 +46,14 @@ def presente(nome_quem_recebe, de, titulo, mensagem, link, idioma=None):
         if mensagem:
             corpo += _p(f'<i>“{e(mensagem)}”</i>')
         corpo += _botao(_txt(idioma, 'presente_botao', escapar=False, titulo=titulo), link)
-        corpo += _p(_txt(idioma, 'presente_pagina'))
+        corpo += _p(_txt(idioma, 'presente_pagina')) + outra_musica(link_outra, idioma)
         return _txt(idioma, 'presente_assunto', escapar=False, de=de), corpo
     corpo = _p(f'Oi, {e(nome_quem_recebe)}!')
     corpo += _p(f'<b>{e(de)}</b> preparou uma surpresa para você: uma música feita só para você 🎁🎵')
     if mensagem:
         corpo += _p(f'<i>“{e(mensagem)}”</i>')
     corpo += _botao(f'Ouvir “{titulo}”', link)
-    corpo += _p('Na página você ouve, baixa e guarda a música.')
+    corpo += _p('Na página você ouve, baixa e guarda a música.') + outra_musica(link_outra, idioma)
     return f'{de} fez uma música para você 🎵', corpo
 
 
@@ -226,15 +236,15 @@ def presente_whatsapp_nao_chegou(nome_quem_recebe, link, idioma=None):
     return f'Envie a música para {nome_quem_recebe} pelo seu WhatsApp 🎁', corpo
 
 
-def presente_chegou(nome_quem_comprou, nome_quem_recebe, idioma=None):
+def presente_chegou(nome_quem_comprou, nome_quem_recebe, idioma=None, link_outra=None):
     """Para quem comprou e não deu WhatsApp: a música chegou no WhatsApp de quem ganhou."""
     e = html.escape
     if not _brasil(idioma):
         corpo = _p(_txt(idioma, 'chegou_texto', nome=nome_quem_comprou)) + _p(_txt(idioma, 'chegou_texto2', para=nome_quem_recebe))
-        return _txt(idioma, 'chegou_assunto', escapar=False, para=nome_quem_recebe), corpo
+        return _txt(idioma, 'chegou_assunto', escapar=False, para=nome_quem_recebe), corpo + outra_musica(link_outra, idioma)
     corpo = _p(f'Pronto, {e(nome_quem_comprou)}! 🎁') + _p(f'A música chegou no WhatsApp de <b>{e(nome_quem_recebe)}</b> '
                                                              'agora há pouco. Agora é só esperar a reação ❤️')
-    return f'A música chegou para {nome_quem_recebe} 🎁', corpo
+    return f'A música chegou para {nome_quem_recebe} 🎁', corpo + outra_musica(link_outra, idioma)
 
 
 def link_do_presente(nome_quem_recebe, de, link, idioma=None):
@@ -311,19 +321,19 @@ def bloco_video_entrega(link_video, max_fotos, idioma=None):
             f'{_botao(botao, link_video)}</div>')
 
 
-def video_pronto(nome_quem_comprou, para, link_video, idioma=None):
+def video_pronto(nome_quem_comprou, para, link_video, idioma=None, link_outra=None):
     """Para quem comprou: o videoclipe ficou pronto (sai uma vez, quando a montagem termina)."""
     e = html.escape
     if not _brasil(idioma):
         corpo = _p(_txt(idioma, 'video_pronto_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
                    else _txt(idioma, 'video_pronto_texto_sem_nome', para=para))
         corpo += _p(_txt(idioma, 'video_pronto_texto2')) + _botao(_txt(idioma, 'video_botao_ver', escapar=False), link_video)
-        return _txt(idioma, 'video_pronto_assunto', escapar=False), corpo
+        return _txt(idioma, 'video_pronto_assunto', escapar=False), corpo + outra_musica(link_outra, idioma)
     oi = f'Oi, {e(nome_quem_comprou)}! ' if nome_quem_comprou else 'Oi! '
     corpo = _p(f'{oi}O videoclipe da música de <b>{e(para)}</b> ficou pronto, com as suas fotos, a música e a letra. 🎬')
     corpo += _p('Toque no botão para assistir, baixar e enviar para quem você ama.')
     corpo += _botao('🎬 Ver o meu vídeo', link_video)
-    return 'Seu videoclipe ficou pronto 🎬', corpo
+    return 'Seu videoclipe ficou pronto 🎬', corpo + outra_musica(link_outra, idioma)
 
 
 def video_esperando_fotos(nome_quem_comprou, para, link_video, max_fotos, idioma=None):

@@ -249,6 +249,30 @@ def _com_cookie_do_funil(resposta, pedido_id):
     return resposta
 
 
+# Recompra e indicação (docs/MUSICA.md): o convite leva ?origem=<regras.ORIGENS_RECOMPRA>; a landing/quiz guarda no
+# cookie e api_criar grava na música. Clique de anúncio apaga: vale o último clique, como no rascunho do funil. Dura
+# 1 dia, a mesma janela do rascunho do funil (COOKIE_MAX_AGE_FUNIL).
+COOKIE_ORIGEM_DIAS = 1
+_PARAMETROS_DE_ANUNCIO = ('gclid', 'gbraid', 'wbraid', 'gad_campaignid', 'fbclid')
+
+
+def _cookie_origem():
+    return f'musica_origem_{_pid()}'
+
+
+def _com_cookie_da_origem(resposta):
+    origem = regras.origem_valida(request.args.get('origem'))
+    if origem:
+        resposta.set_cookie(_cookie_origem(), origem, max_age=COOKIE_ORIGEM_DIAS * 86400, samesite='Lax')
+    elif any(request.args.get(p) for p in _PARAMETROS_DE_ANUNCIO) and request.cookies.get(_cookie_origem()):
+        resposta.delete_cookie(_cookie_origem())
+    return resposta
+
+
+def _origem_da_visita():
+    return regras.origem_valida(request.cookies.get(_cookie_origem()))
+
+
 def _pedido_origem():
     """O pedido do cookie do funil, só se ainda é um rascunho (1003/1004) deste produto: o valor vem do navegador
     (um id inexistente quebraria a FK; o de uma compra de outra pessoa levaria o GCLID dela)."""
@@ -260,11 +284,38 @@ def _pedido_origem():
     return pedido['id'] if pedido else None
 
 
+class _SemRascunhoAntigo:
+    """A requisição sem os cookies: rastrear_visita_funil cria um rascunho novo em vez de reaproveitar o do cookie."""
+    def __init__(self, req):
+        self.args, self.headers, self.host, self.cookies = req.args, req.headers, req.host, {}
+
+
+def _veio_do_convite():
+    """Chegou pelo convite de recompra/indicação, sem clique de anúncio junto."""
+    return bool(regras.origem_valida(request.args.get('origem'))) and \
+        not any(request.args.get(p) for p in _PARAMETROS_DE_ANUNCIO)
+
+
+def _rascunho_com_campanha():
+    """O rascunho do cookie do funil (24 h) ainda aberto e com campanha (GCLID, fbc ou campanha)? O convite não o
+    reaproveita; o sem campanha sim (o F5 da landing não cria outro)."""
+    cookie = request.cookies.get(f'pedido_web_{_pid()}', '')
+    if not cookie.isdigit():
+        return False
+    from database import get_pedido_nao_finalizado
+    pedido = get_pedido_nao_finalizado(int(cookie), _pid()) or {}
+    return bool(pedido.get('gclid') or pedido.get('fbc') or pedido.get('campaignid'))
+
+
 def _rascunho_do_funil():
-    """O pedido rascunho (1004) desta visita: guarda a campanha (GCLID) desde a primeira página do anúncio."""
+    """O pedido rascunho (1004) desta visita: guarda a campanha (GCLID) desde a primeira página do anúncio. Quem chega
+    pelo convite (recompra) com um rascunho de anúncio no cookie (24 h) ganha um rascunho novo, sem campanha: o antigo
+    levaria o GCLID dele para a compra nova — pelo vínculo da música e pelo checkout, que reaproveita o rascunho do
+    cookie. Rascunho sem campanha é reaproveitado (o F5 não cria outro)."""
     from web.checkout import rastrear_visita_funil
     try:
-        return rastrear_visita_funil(request, _pid(), estado_novo=1004)
+        novo = _veio_do_convite() and _rascunho_com_campanha()
+        return rastrear_visita_funil(_SemRascunhoAntigo(request) if novo else request, _pid(), estado_novo=1004)
     except Exception as e:
         logger.error(f'[MUSICA] Erro ao registrar a visita no funil: {e}')
         return None
@@ -304,7 +355,7 @@ def inicio():
     ocasiao = request.args.get('ocasiao') or request.args.get('ocasion') or ''
     resposta = make_response(render_template('musica/inicio.html', ocasiao=ocasiao,
                                              preco_texto=preco_texto, **_quem_da_landing()))
-    return _com_cookie_do_funil(resposta, pedido_id)
+    return _com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id))
 
 
 @bp.get('/criar')
@@ -316,7 +367,7 @@ def criar():
     quiz = _quiz_atual()
     resposta = make_response(render_template('musica/quiz.html', perguntas=quiz.PERGUNTAS, amostras=_amostras(),
                                              regras_quiz=_regras_do_navegador(quiz)))
-    return _com_cookie_do_funil(resposta, pedido_id)
+    return _com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id))
 
 
 @bp.get('/p/<token>')
@@ -344,7 +395,8 @@ def sem_lembretes(token):
 
 @bp.get('/m/<token>')
 def pagina_presente(token):
-    """O presente: ouvir, baixar e ver o videoclipe. Sem dados de quem comprou, sem cross-sell."""
+    """O presente: ouvir, baixar e ver o videoclipe. Sem dados de quem comprou; no fim, depois da letra, o convite
+    discreto para fazer uma música (sem preço — docs/MUSICA.md "Recompra e indicação")."""
     try:
         musica, recursos = uc.musica_liberada(servicos(), token)
     except Recusa:
@@ -532,7 +584,8 @@ def api_criar():
         return jsonify(erro=erro_email), 400
     try:
         musica = uc.criar_musica(servicos(), _pid(), respostas, email, whatsapp, _ip(),
-                                 pedido_origem_id=_pedido_origem(), dominio=_host(), idioma=_idioma())
+                                 pedido_origem_id=_pedido_origem(), dominio=_host(), idioma=_idioma(),
+                                 origem=_origem_da_visita())
     except Recusa as r:
         return _recusa(r)
     return jsonify(token=musica['token'], link=_rota('pagina_previa', token=musica['token']))

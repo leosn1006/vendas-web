@@ -25,14 +25,15 @@ def _musica(linha):
 
 
 class RepositorioMysql:
-    def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma=IDIOMA_PADRAO):
+    def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma=IDIOMA_PADRAO,
+              origem=None):
         token = secrets.token_hex(16)
         musica_id = db.execute_query(
             """INSERT INTO musicas (token, produto_id, idioma, pedido_origem_id, dominio, status, respostas, email,
-                                    whatsapp, ip)
-               VALUES (%s, %s, %s, %s, %s, 'escrevendo', %s, %s, %s, %s)""",
+                                    whatsapp, ip, origem)
+               VALUES (%s, %s, %s, %s, %s, 'escrevendo', %s, %s, %s, %s, %s)""",
             (token, produto_id, idioma, pedido_origem_id, dominio or None, json.dumps(respostas, ensure_ascii=False),
-             email or None, whatsapp or None, ip or None))
+             email or None, whatsapp or None, ip or None, origem or None))
         return self.por_id(musica_id)
 
     def por_id(self, musica_id):
@@ -452,10 +453,41 @@ class RepositorioMysql:
         Web), com o e-mail da pessoa (o da música; sem música, o do pedido)."""
         return db.execute_query(
             """SELECT p.id AS pedido_id, p.data_pagamento AS pago_em, p.valor_pago AS valor,
-                      LOWER(TRIM(COALESCE(MAX(m.email), p.email))) AS email
+                      LOWER(TRIM(COALESCE(MAX(m.email), p.email))) AS email, MAX(m.origem) AS origem
                FROM pedidos p LEFT JOIN musicas m ON m.pedido_id = p.id AND m.rascunho_de IS NULL
                WHERE p.produto_id = %s AND p.estado_id = 1000 AND p.data_pagamento BETWEEN %s AND %s
                GROUP BY p.id""", (produto_id, inicio, fim), fetch_all=True) or []
+
+    def primeira_compra_por_email(self, produto_id, emails):
+        """{e-mail: quando pagou a 1ª música} destes e-mails, neste produto — "já tinha comprado" do quadro "De onde
+        veio a compra" (docs/MUSICA.md "Recompra e indicação"). Usa idx_musicas_email."""
+        emails = sorted({e for e in emails if e})
+        if not emails:
+            return {}
+        marcas = ', '.join(['%s'] * len(emails))
+        linhas = db.execute_query(
+            f"""SELECT LOWER(TRIM(m.email)) AS email, MIN(p.data_pagamento) AS primeira
+                FROM musicas m JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = 1000
+                WHERE m.email IN ({marcas}) AND m.produto_id = %s AND m.rascunho_de IS NULL
+                GROUP BY LOWER(TRIM(m.email))""", (*emails, produto_id), fetch_all=True) or []
+        return {l['email']: l['primeira'] for l in linhas}
+
+    def musicas_por_origem(self, produto_id, inicio, fim):
+        """{origem: músicas criadas no período} das que vieram de um convite (musicas.origem)."""
+        linhas = db.execute_query(
+            """SELECT origem, COUNT(*) AS n FROM musicas
+               WHERE produto_id = %s AND origem IS NOT NULL AND rascunho_de IS NULL AND criado_em BETWEEN %s AND %s
+               GROUP BY origem""", (produto_id, inicio, fim), fetch_all=True) or []
+        return {l['origem']: int(l['n']) for l in linhas}
+
+    def links_de_recompra(self, produto_id, inicio, fim):
+        """Os links curtos do P.S. "faça outra música" dos e-mails (marca recompra-<origem>) criados no período."""
+        return db.execute_query(
+            """SELECT l.id, l.ref_id, l.marca, l.criado_em, l.cliques_humanos, l.primeiro_clique_em,
+                      l.ultimo_clique_em
+               FROM links_curtos l JOIN musicas m ON m.id = l.ref_id AND m.produto_id = %s
+               WHERE l.ref_tipo = 'musica' AND l.marca LIKE 'recompra-%%' AND l.criado_em BETWEEN %s AND %s""",
+            (produto_id, inicio, fim), fetch_all=True) or []
 
     def links_de_lembrete(self, produto_id, inicio, fim):
         """Os links curtos marcados dos lembretes das músicas do produto criados entre `inicio` e `fim`. SMS que não
