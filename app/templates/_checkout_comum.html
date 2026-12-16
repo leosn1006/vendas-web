@@ -80,7 +80,7 @@
 {#- O que pode não chegar na caixa cheia: o item principal do plano (música, acesso ao app ou e-book). -#}
 {% macro o_que_chega(plano) -%}
 {%- set tipo = (plano.principais[0].tipo if plano.principais else '') -%}
-{{- {'musica': 'a música', 'app': 'o acesso'}.get(tipo, 'o e-book') -}}
+{{- {'musica': 'a música', 'app': 'o acesso', 'novela': 'a novela'}.get(tipo, 'o e-book') -}}
 {%- endmacro %}
 
 {#- Razão social e CNPJ de quem vende (Decreto 7.962/2013), junto dos links do rodapé. -#}

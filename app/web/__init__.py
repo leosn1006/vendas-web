@@ -240,8 +240,18 @@ def checkout_v2(produto_id):
     bumps = itens_do_plano(plano, 'bump')
     pedido_origem_id = None
     modo_contribuicao = False
+    origem_novela = None
     ref_guid = request.args.get('ref')
     if ref_guid:
+        # Veio do player da novela (pedido do clique, 1012, nunca pago): não passa pelo portão abaixo (que só aceita
+        # pedido pago/entregue) e não tem dados para preencher — só o vínculo, que libera o resto no player.
+        try:
+            from novelas.integracao import origem_do_checkout
+            origem_novela = origem_do_checkout(ref_guid, produto_id)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).error(f"[NOVELA] Erro ao resolver a origem do checkout: {e}")
+    if ref_guid and not origem_novela:
         # resolver_pedido_por_guid (não get_pedido_by_guid puro) — mesmo gate de acesso usado
         # por /pedido/<guid> e /pedido2/<guid>: só segue se o pedido de origem já pode
         # legitimamente ser visto (pago/entregue). Sem isso, um guid que já circulou antes do
@@ -272,6 +282,13 @@ def checkout_v2(produto_id):
     if not request.args.get('pedido'):
         pedido_id_retomar = _retomar_sem_perder_oferta(
             get_pedido_finalizado_via_cookie(request, produto_id, cookie_prefixo='pedido_web_v2'), oferta, plano)
+        if pedido_id_retomar is not None and origem_novela:
+            # Do player da novela: só retoma o pedido que já nasceu ligado a este clique (é pelo vínculo que o player
+            # libera e que a venda herda o anúncio). Outro pedido do cookie (ex.: abriu o checkout antes do clique
+            # existir) não é retomado — segue para um rascunho novo, ligado abaixo.
+            from novelas.integracao import checkout_da_origem
+            if not checkout_da_origem(origem_novela, pedido_id_retomar):
+                pedido_id_retomar = None
         if pedido_id_retomar is not None:
             if modo_contribuicao:
                 # Retomada NÃO cria vínculo: o cookie do rascunho é só um número (qualquer um edita) — ligar a entrega
@@ -300,6 +317,13 @@ def checkout_v2(produto_id):
                 )
         if modo_contribuicao:
             _ligar_contribuicao(pedido_origem_id, pedido_id_inicial)
+        if origem_novela:
+            try:
+                from novelas.integracao import ligar_checkout
+                ligar_checkout(origem_novela, pedido_id_inicial)
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).error(f"[NOVELA] Erro ao ligar o checkout {pedido_id_inicial}: {e}")
 
     prefill_musica = _prefill_musica(plano)
     prefill = {**prefill_musica, **{k: v for k, v in prefill.items() if v}}
@@ -553,6 +577,17 @@ def pedido_publico_v2(guid):
         import logging
         logging.getLogger(__name__).error(f"[ESTANTE] Erro ao buscar a música do pedido #{pedido['id']}: {e}")
 
+    # "Minha novela": novelas pagas deste pedido e dos vinculados (o card leva ao player). Não derruba a página.
+    try:
+        from novelas.integracao import novelas_da_estante
+        minhas_novelas = novelas_da_estante(pedido)
+        from novelas.integracao import novelas_para_oferecer
+        novelas_oferta = novelas_para_oferecer(minhas_novelas)
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).error(f"[ESTANTE] Erro ao listar as novelas do pedido #{pedido['id']}: {e}")
+        minhas_novelas, novelas_oferta = [], []
+
     # Link de cada card (e-book ou app): o checkout v2 do plano, com a Estante de origem e o token da oferta.
     from web.links import link_checkout
     for c in cross_sell:
@@ -565,6 +600,7 @@ def pedido_publico_v2(guid):
     contribuicao = contexto_estante(pedido, lembrete=request.args.get('lembrete') == '1')
     if contribuicao:
         cross_sell = []
+        novelas_oferta = []
 
     # "Guarde seu livro" (web/estante_acesso.py): baixar, mandar o link pro próprio WhatsApp, reenviar o e-mail.
     from web.estante_acesso import contexto_guardar
@@ -573,6 +609,7 @@ def pedido_publico_v2(guid):
 
     return render_template('pedido-2.html', primeiro_nome=primeiro_nome, itens=itens,
                             cross_sell=cross_sell, guid=guid, meus_apps=meus_apps, minha_musica=minha_musica,
+                            minhas_novelas=minhas_novelas, novelas_oferta=novelas_oferta,
                             contribuicao=contribuicao, guardar=guardar)
 
 

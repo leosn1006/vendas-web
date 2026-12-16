@@ -2774,6 +2774,14 @@ def analytics_web_produto(produto_id):
         logger.error(f"[ADMIN] ❌ Erro em 'De onde veio a compra' do produto #{produto_id}: {e}")
         origem_compra = None
 
+    # Novelas (docs/NOVELAS.md): clique em Assistir → retenção por capítulo → oferta → checkout → pago.
+    try:
+        from novelas.integracao import funil_analytics
+        funil_novela = funil_analytics(produto_id, data_ini, data_fim)
+    except Exception as e:
+        logger.error(f"[ADMIN] ❌ Erro no funil da novela do produto #{produto_id}: {e}")
+        funil_novela = None
+
     conv_pedidos_pagos = 0.0
     conv_landing_checkout = 0.0
     conv_checkout_pedido = 0.0
@@ -2805,6 +2813,7 @@ def analytics_web_produto(produto_id):
         cliques_google_ads    = cliques_google_ads,
         conv_landing_checkout = conv_landing_checkout,
         origem_compra         = origem_compra,
+        funil_novela          = funil_novela,
         custo_sms             = custo_sms,
         clique_minimo         = clique_minimo,
         conv_checkout_pedido  = conv_checkout_pedido,

@@ -2292,7 +2292,8 @@ def listar_produtos_cross_sell_cliente(entregaveis_possuidos):
     (ativo, de vitrine) de cada produto com venda web cujo e-book principal a cliente ainda não tem.
     `entregaveis_possuidos` = ids dos entregáveis que ela já tem (o chamador tira de
     listar_itens_ebook_do_cliente). Planos com app ficam com a vitrine de apps (apps/_nucleo/estante.py);
-    os da Música ficam fora (a compra começa no quiz de /musica, não no checkout).
+    os da Música ficam fora (a compra começa no quiz de /musica, não no checkout), e os das novelas também (a venda
+    começa nos capítulos grátis do player, docs/NOVELAS.md).
 
     Só planos padrão: e-books que só existem como bônus/bump de outros produtos ficam de fora de
     propósito (não têm preço nem configuração fiscal independentes)."""
@@ -2301,7 +2302,7 @@ def listar_produtos_cross_sell_cliente(entregaveis_possuidos):
                   pp.preco_promocional, pp.desconto_oferta, pp.nome AS nome_venda,
                   pp.imagem_pequena, pp.imagem_grande,
                   GROUP_CONCAT(pe.entregavel_id) AS principais, MAX(e.tipo = 'app') AS tem_app,
-                  MAX(e.tipo = 'musica') AS tem_musica
+                  MAX(e.tipo = 'musica') AS tem_musica, MAX(e.tipo = 'novela') AS tem_novela
            FROM produto_planos pp
            JOIN produtos p ON p.id = pp.produto_id
            JOIN plano_entregaveis pe ON pe.plano_id = pp.id AND pe.papel = 'principal'
@@ -2313,7 +2314,7 @@ def listar_produtos_cross_sell_cliente(entregaveis_possuidos):
         fetch_all=True
     ) or []
     return [r for r in rows
-            if not r['tem_app'] and not r['tem_musica']
+            if not r['tem_app'] and not r['tem_musica'] and not r['tem_novela']
             and not {int(i) for i in r['principais'].split(',')} & set(entregaveis_possuidos)]
 
 

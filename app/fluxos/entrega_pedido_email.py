@@ -101,6 +101,18 @@ def executar(pedido_id: int, reenvio: bool = False) -> None:
                       # P.S. "faça uma para outra pessoa" (docs/MUSICA.md "Recompra e indicação")
                       'bloco_outra': bloco_outra_musica_da_entrega(pedido_id, margem='0 0 24px')}
 
+    # Novela (docs/NOVELAS.md): o link é o player do pedido, com todos os capítulos.
+    novela = None
+    if not musica:
+        try:
+            from novelas.integracao import novela_paga
+            novela = novela_paga({**pedido, 'guid': guid})
+        except Exception as e:
+            logger.error(f'[EMAIL] Erro ao buscar a novela do pedido #{pedido_id}: {e}')
+    if novela:
+        link_estante = f"{base_url}{novela['caminho']}"
+        subject = f"Pedido {pedido_num} ✅ {novela['titulo']} completa está liberada 🎬"
+
     if musica and musica.get('idioma', 'pt-BR') != 'pt-BR':
         # Música de fora do Brasil (ex.: México): o e-mail no idioma dela, montado pelo módulo da Música. O Brasil
         # (e-books e Música) segue o e-mail de sempre (o else).
@@ -109,7 +121,8 @@ def executar(pedido_id: int, reenvio: bool = False) -> None:
                                                  cor_primaria, cor_secundaria)
     else:
         html_entrega = _corpo_html(nome_cliente, nome_produto, itens, link_estante,
-                                   nome_remetente_email, cor_primaria, cor_secundaria, apps=apps, musica=musica)
+                                   nome_remetente_email, cor_primaria, cor_secundaria, apps=apps, musica=musica,
+                                   novela=novela)
 
     resultado = _enviar_gmail(
         destinatario=destinatario,
@@ -158,7 +171,8 @@ def _corpo_html(nome: str, nome_produto: str,
                 cor_primaria: str,
                 cor_secundaria: str,
                 apps: list | None = None,
-                musica: dict | None = None) -> str:
+                musica: dict | None = None,
+                novela: dict | None = None) -> str:
     """
     Gera HTML do e-mail de entrega com personalização por produto.
 
@@ -176,6 +190,7 @@ def _corpo_html(nome: str, nome_produto: str,
               ganha um botão próprio logo abaixo do botão da Estante
         musica: {titulo, para} quando a compra é do produto Música — aí link_estante é a área da música
                 e o texto/botão falam dela em vez da Estante
+        novela: {titulo} quando a compra é de uma novela — aí link_estante é o player com todos os capítulos
     """
     def _juntar_nomes(nomes: list) -> str:
         if len(nomes) <= 1:
@@ -213,6 +228,13 @@ def _corpo_html(nome: str, nome_produto: str,
                         'Clique no botão abaixo para ouvir as duas versões, baixar e enviar para quem você ama.')
         rotulo_botao = '🎵 Ouvir minha música'
         texto_link = 'Esse link é pessoal — é por ele que você ouve e baixa a sua música, de qualquer celular ou computador.'
+    elif novela:
+        texto_acesso = (f'A novela <strong>{_html.escape(novela["titulo"])}</strong> está completa para você, com '
+                        'todos os capítulos liberados. Clique no botão abaixo para continuar de onde parou — '
+                        'é só assistir no navegador do celular, sem instalar nada.')
+        rotulo_botao = '🎬 Assistir minha novela'
+        texto_link = ('Esse link é pessoal — é por ele que você assiste a novela, de qualquer celular ou computador, '
+                      'quantas vezes quiser.')
     else:
         texto_acesso = ('Para acessar, é só clicar no botão abaixo. Você vai entrar direto no nosso site, '
                         'na sua página pessoal — a <strong>Sua Estante</strong> — onde fica tudo o que você '

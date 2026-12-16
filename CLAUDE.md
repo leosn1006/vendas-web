@@ -39,6 +39,12 @@ vendas (só leitura; confirma o pedido cujo webhook se perdeu) e tela Admin → 
 
 **Contribuição no site** (`web/contribuicao.py`, `docs/CONTRIBUICAO_WEB.md`): A/B na landing do WhatsApp (começa no Tempero) — parte dos cliques recebe o livro na Estante 2 antes de pagar (estados 1008/1009, áudio da persona; e-mail opcional, na Estante, desde 14/11/2026) e paga a "contribuição" pelo checkout v2 (`?ref=`), um pedido web normal. Configuração em `contribuicao_config` (`percentual_estante = 0` desliga); resultado na Analytics Web do produto (o ROI só mostra o status).
 
+**Novelas** (`app/novelas/`, `docs/NOVELAS.md`): produto Novela de Bolso (LB, sem NF-e) — séries curtas em vídeo.
+`/novela/assistir/<slug>` abre os capítulos grátis; o toque em Assistir cria o pedido do clique (1012, com a
+atribuição, nunca pago); a compra é o checkout v2 `?ref=`, vinculado a ele. Vídeos em `storage/novelas/` (privado,
+fora do git), servidos pelo nginx por X-Accel-Redirect (`novelas.inc` em todo bloco 443 — domínio novo precisa do
+include); publicar com `python -m novelas.publicar` dentro do container.
+
 **SMS** (`app/sms/`, `docs/SMS.md`): genérico, pela Comtele; texto sem acento em 1 parte (≤ 160) com link curto
 `/m/<codigo>` (`app/links_curtos.py`, serve qualquer canal). Primeiro uso: lembretes da Música (etapas prévia e
 checkout, junto com o e-mail). No dev só envia para `SMS_DEV_PERMITIDOS`. Resultado em Admin → SMS enviados.
@@ -72,4 +78,4 @@ Hooks em `.claude/hooks/` automatizam duas dessas regras: no dev, negam por padr
 
 ## Documentação
 
-`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.
+`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `NOVELAS.md`, `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.

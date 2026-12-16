@@ -45,6 +45,10 @@ apps_registrar(app)
 from musica import registrar as musica_registrar
 musica_registrar(app)
 
+# Novelas (Novela de Bolso: /novela/...: capítulos grátis, compra e o player) — ver docs/NOVELAS.md
+from novelas import registrar as novelas_registrar
+novelas_registrar(app)
+
 # SMS (webhook de entrega da Comtele) e link curto /m/<codigo> — ver docs/SMS.md
 from sms import registrar as sms_registrar
 sms_registrar(app)

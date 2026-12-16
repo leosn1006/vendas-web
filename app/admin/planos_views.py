@@ -31,9 +31,9 @@ def _recursos_musica():
 
 
 def _so_no_site(item):
-    """Item que não vai no plano padrão de produto com WhatsApp (que entrega antes de pagar): app e música
-    (a música nasce no quiz do site)."""
-    return item['tipo'] in ('app', 'musica')
+    """Item que não vai no plano padrão de produto com WhatsApp (que entrega antes de pagar): app, música
+    (a música nasce no quiz do site) e novela (o player é do site, docs/NOVELAS.md)."""
+    return item['tipo'] in ('app', 'musica', 'novela')
 
 
 def _numero(valor, padrao=0.0):
@@ -73,7 +73,8 @@ def listar_entregaveis_view():
 
 def _dados_entregavel(form):
     """(dados, erro) do formulário de entregável."""
-    tipo = form.get('tipo') if form.get('tipo') in ('ebook', 'app', 'musica') else 'ebook'
+    # 'novela' só chega pela edição (o tipo não muda): a novela nasce na migration dela, com os capítulos.
+    tipo = form.get('tipo') if form.get('tipo') in ('ebook', 'app', 'musica', 'novela') else 'ebook'
     dados = {
         'tipo': tipo,
         'nome_venda': (form.get('nome_venda') or '').strip(),
@@ -93,6 +94,8 @@ def _dados_entregavel(form):
         dados['recurso'] = form.get('recurso') or ''
         if dados['recurso'] not in _recursos_musica():
             return dados, 'Escolha o que o item de música libera.'
+    elif tipo == 'novela':
+        pass   # nome, descrição e imagens; capítulos e capítulos grátis ficam na tabela novelas
     else:
         dados['app_slug'] = form.get('app_slug') or ''
         dados['imagem_grande'] = dados['imagem_pequena'] = None  # app: a capa vem do plano
@@ -106,6 +109,8 @@ def _dados_entregavel(form):
 def adicionar_entregavel_view():
     from database import salvar_entregavel
     dados, erro = _dados_entregavel(request.form)
+    if dados['tipo'] == 'novela':
+        erro = 'Novela nova entra pela migration dela (docs/NOVELAS.md), com os capítulos.'
     if erro:
         flash(erro, 'warning')
         return redirect(url_for('admin.listar_entregaveis_view'))

@@ -710,6 +710,8 @@ services:
       - ${NGINX_CONF_DIR:-./infra/nginx/conf.d}:/etc/nginx/conf.d:ro
       - ./infra/nginx/certs:/etc/nginx/certs:ro
       - ./static:/usr/share/nginx/static:ro
+      # Capítulos das novelas: só por X-Accel-Redirect do app (location interna /_novelas/, docs/NOVELAS.md)
+      - ./storage/novelas:/usr/share/nginx/novelas:ro
       - ./infra/certbot/www:/var/www/certbot:ro
       - ./infra/certbot/conf:/etc/letsencrypt:ro
     networks:

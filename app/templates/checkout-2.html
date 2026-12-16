@@ -466,7 +466,7 @@
             <div class="bonus-item">
                 <span class="check">✓</span>
                 <span>
-                    <strong>{{ {'app': '📱', 'musica': '🎵'}.get(p.tipo, '📖') }} {{ p.nome_venda }}</strong>{% if p.tipo == 'app' and p.dias %} — {{ p.dias }} dias de acesso{% endif %}{% if p.descricao %} — {{ p.descricao }}{% endif %}
+                    <strong>{{ {'app': '📱', 'musica': '🎵', 'novela': '🎬'}.get(p.tipo, '📖') }} {{ p.nome_venda }}</strong>{% if p.tipo == 'app' and p.dias %} — {{ p.dias }} dias de acesso{% endif %}{% if p.descricao %} — {{ p.descricao }}{% endif %}
                 </span>
             </div>
             {% endfor %}
@@ -1203,10 +1203,13 @@
     const APP_SLUG = {{ (plano.app_slug or '')|tojson }};
     // Produto Música: depois de pagar vai para a área da música (ouvir, QR, presente, videoclipe).
     const PLANO_MUSICA = {{ 'true' if plano.principais|selectattr('tipo', 'equalto', 'musica')|list else 'false' }};
+    // Novela (docs/NOVELAS.md): depois de pagar vai para o player, já no primeiro capítulo que ela não viu.
+    const PLANO_NOVELA = {{ 'true' if plano.principais|selectattr('tipo', 'equalto', 'novela')|list else 'false' }};
     function pagamentoConfirmado(guid) {
         mostrarEstado('sucesso');
         setTimeout(() => {
             if (PLANO_MUSICA) { window.location.replace('/musica/compra/' + guid); return; }
+            if (PLANO_NOVELA) { window.location.replace('/novela/' + guid); return; }
             window.location.replace(APP_SLUG ? '/pedido2/' + guid + '/abrir-app/' + APP_SLUG : '/pedido2/' + guid);
         }, 1500);
     }

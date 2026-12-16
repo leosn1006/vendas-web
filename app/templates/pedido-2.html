@@ -338,8 +338,27 @@
             </div>
             {% endif %}
 
+            {% if minhas_novelas %}
+            <div class="secao-titulo-lista">Minhas novelas</div>
+            <div class="grid-ebooks">
+                {% for n in minhas_novelas %}
+                <a class="item-ebook" href="{{ n.caminho }}">
+                    <div class="capa-wrap">
+                        {% if n.capa %}
+                        <img class="capa" src="{{ url_for('static', filename='images/' + n.capa) }}" alt="{{ n.titulo }}" loading="lazy" decoding="async">
+                        {% else %}
+                        <div class="capa capa-app" style="display:flex;align-items:center;justify-content:center;font-size:56px;">🎬</div>
+                        {% endif %}
+                    </div>
+                    <div class="titulo">{{ n.titulo }}</div>
+                    <div class="cta-ler">🎬 Assistir</div>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+
             {% if itens %}
-            {% if meus_apps or minha_musica %}<div class="secao-titulo-lista">Meus livros</div>{% endif %}
+            {% if meus_apps or minha_musica or minhas_novelas %}<div class="secao-titulo-lista">Meus livros</div>{% endif %}
             <div class="grid-ebooks">
                 {% for item in itens %}
                 {% if item.bloqueado %}
@@ -379,12 +398,35 @@
                 {% endif %}
                 {% endfor %}
             </div>
-            {% elif not meus_apps and not minha_musica %}
+            {% elif not meus_apps and not minha_musica and not minhas_novelas %}
             <div class="vazio">Nenhum item encontrado.</div>
             {% endif %}
 
             {# Depois dos livros (o livro vem primeiro): baixar, mandar pro próprio WhatsApp, reenviar o e-mail. #}
             {% if guardar %}{% include '_estante_guardar.html' %}{% endif %}
+
+            {# Novelas (docs/NOVELAS.md): o card leva aos capítulos grátis, não ao checkout — quem vende é a história. #}
+            {% if novelas_oferta %}
+            <div class="secao-titulo-lista">Novelas para assistir no celular</div>
+            <div class="grid-ebooks">
+                {% for n in novelas_oferta %}
+                <a class="item-ebook disponivel" href="{{ n.href }}">
+                    <div class="capa-wrap">
+                        {% if n.capa %}
+                        <img class="capa" src="{{ url_for('static', filename='images/' + n.capa) }}" alt="{{ n.titulo }}"
+                             loading="lazy" decoding="async">
+                        {% else %}
+                        <div class="capa placeholder">🎬</div>
+                        {% endif %}
+                        <span class="badge-preco">Grátis</span>
+                    </div>
+                    <div class="titulo">{{ n.titulo }}</div>
+                    <div class="legenda-bloqueado">Os {{ n.capitulos_gratis }} primeiros capítulos são grátis</div>
+                    <div class="btn-comprar">▶ Assistir grátis</div>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
 
             {% if cross_sell %}
             <div class="secao-titulo-lista">Livros que você ainda não tem</div>

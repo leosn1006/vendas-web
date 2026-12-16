@@ -180,11 +180,13 @@ def test_estante_nao_lista_o_app_como_livro(monkeypatch):
 
 
 def test_cross_sell_de_ebook_pula_o_que_ela_tem_e_planos_com_app(monkeypatch):
-    """Também fica fora a Música: a compra dela começa no quiz de /musica, não no checkout."""
-    linhas = [{'produto_id': 12, 'principais': '5', 'tem_app': 0, 'tem_musica': 0, 'nome_venda': 'Fatias'},
-              {'produto_id': 14, 'principais': '6', 'tem_app': 0, 'tem_musica': 0, 'nome_venda': 'Orquídeas'},
-              {'produto_id': 16, 'principais': '18', 'tem_app': 1, 'tem_musica': 0, 'nome_venda': 'App'},
-              {'produto_id': 20, 'principais': '30', 'tem_app': 0, 'tem_musica': 1, 'nome_venda': 'Música'}]
+    """Também ficam fora a Música (a compra começa no quiz de /musica) e as novelas (começa nos capítulos grátis)."""
+    base = {'tem_app': 0, 'tem_musica': 0, 'tem_novela': 0}
+    linhas = [{**base, 'produto_id': 12, 'principais': '5', 'nome_venda': 'Fatias'},
+              {**base, 'produto_id': 14, 'principais': '6', 'nome_venda': 'Orquídeas'},
+              {**base, 'produto_id': 16, 'principais': '18', 'tem_app': 1, 'nome_venda': 'App'},
+              {**base, 'produto_id': 20, 'principais': '30', 'tem_musica': 1, 'nome_venda': 'Música'},
+              {**base, 'produto_id': 23, 'principais': '27', 'tem_novela': 1, 'nome_venda': 'A Marmiteira'}]
     monkeypatch.setattr(database.db, 'execute_query', lambda *a, **k: linhas)
     assert [c['produto_id'] for c in database.listar_produtos_cross_sell_cliente({5})] == [14]
 

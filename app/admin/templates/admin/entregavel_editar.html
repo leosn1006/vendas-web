@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-header">
     <div>
-        <div class="page-title">Editar {{ {'app': 'app', 'musica': 'item de música'}.get(entregavel.tipo, 'e-book') }} do catálogo</div>
+        <div class="page-title">Editar {{ {'app': 'app', 'musica': 'item de música', 'novela': 'novela'}.get(entregavel.tipo, 'e-book') }} do catálogo</div>
         <div class="page-subtitle">{{ entregavel.nome_venda }}</div>
     </div>
     <a href="{{ url_for('admin.listar_entregaveis_view') }}" class="btn btn-ghost btn-sm">← Voltar</a>
@@ -32,6 +32,12 @@
                 <label>O que libera</label>
                 <input type="text" value="{{ recursos[entregavel.recurso].nome if entregavel.recurso in recursos else entregavel.recurso }}" disabled>
                 <small class="form-text text-muted">Não muda depois de criado: é por ele que o pedido pago é liberado.</small>
+            </div>
+            {% elif entregavel.tipo == 'novela' %}
+            <div class="form-group span-2">
+                <label>Capítulos</label>
+                <input type="text" value="Vídeos em storage/novelas, publicados pelo novelas.publicar" disabled>
+                <small class="form-text text-muted">Capítulos e quantos são grátis ficam na tabela novelas (docs/NOVELAS.md).</small>
             </div>
             {% else %}
             <div class="form-group span-2">

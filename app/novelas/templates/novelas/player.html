@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#0E1416">
+    <title>{{ novela.titulo }} — Novela de Bolso</title>
+    {% if capa %}<link rel="preload" as="image" href="{{ url_for('static', filename='images/' + capa) }}" fetchpriority="high">{% endif %}
+    <style>
+        :root { --fundo: #0E1416; --painel: #172125; --linha: #24323a; --ouro: #D4A857; --ouro-escuro: #b98d3c;
+                --texto: #f3efe7; --suave: #a9b4b8; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; background: var(--fundo); color: var(--texto);
+                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { padding-bottom: env(safe-area-inset-bottom); }
+        .topo { text-align: center; padding: 14px 16px 10px; }
+        .marca { font-size: 12px; letter-spacing: .22em; color: var(--ouro); font-weight: 700; }
+        .titulo { font-family: Georgia, "Times New Roman", serif; font-size: 26px; margin: 4px 0 2px; }
+        .qual { font-size: 15px; color: var(--suave); }
+
+        .palco { position: relative; width: 100%; max-width: 480px; margin: 0 auto; aspect-ratio: 9 / 16;
+                 max-height: 74svh; background: #000; overflow: hidden; }
+        @supports not (aspect-ratio: 9 / 16) { .palco { height: 74vh; } }
+        .palco video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+        .legenda { position: absolute; left: 6%; right: 6%; bottom: 13%; text-align: center; pointer-events: none;
+                   font-size: 21px; line-height: 1.3; font-weight: 700; color: #fff;
+                   text-shadow: 0 0 4px #000, 0 2px 6px #000, 0 0 2px #000; }
+        .legenda span { background: rgba(0, 0, 0, .45); padding: 2px 8px; border-radius: 6px;
+                        -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+        .camada { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center;
+                  justify-content: center; text-align: center; padding: 24px; }
+        .camada.aberta { display: flex; }
+        .inicio { background: center / cover no-repeat; }
+        .inicio::before { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 35%, rgba(0,0,0,.75)); }
+        .inicio > * { position: relative; }
+        .btn { border: 0; border-radius: 16px; font-size: 20px; font-weight: 800; padding: 18px 26px; cursor: pointer;
+               background: var(--ouro); color: #1b1407; box-shadow: 0 6px 20px rgba(212, 168, 87, .35);
+               width: 100%; max-width: 340px; }
+        .btn:active { transform: scale(.98); background: var(--ouro-escuro); }
+        .btn-play { margin-top: auto; margin-bottom: 18%; }
+        .link { background: none; border: 0; color: var(--suave); font-size: 16px; text-decoration: underline;
+                margin-top: 16px; padding: 10px; cursor: pointer; }
+
+        .proximo { background: rgba(0, 0, 0, .72); }
+        .proximo h3 { font-size: 20px; margin: 0 0 18px; font-weight: 600; }
+
+        .oferta { background: rgba(8, 11, 12, .86); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+        .oferta h2 { font-family: Georgia, serif; font-size: 32px; margin: 0 0 8px; color: #fff; }
+        .oferta .sub { font-size: 18px; margin: 0 0 18px; color: var(--texto); }
+        .oferta img { width: 120px; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.6); margin-bottom: 16px; }
+        .oferta .preco { font-size: 30px; font-weight: 800; color: var(--ouro); margin: 0; }
+        .oferta .formas { font-size: 15px; color: var(--suave); margin: 4px 0 18px; }
+
+        .lista { max-width: 480px; margin: 18px auto 30px; padding: 0 14px; }
+        .lista h4 { font-size: 15px; color: var(--suave); font-weight: 600; margin: 0 0 8px; }
+        .cap { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; background: var(--painel);
+               border: 1px solid var(--linha); border-radius: 14px; padding: 14px 16px; margin-bottom: 8px;
+               color: var(--texto); font-size: 17px; cursor: pointer; min-height: 56px; }
+        .cap .num { font-weight: 800; color: var(--ouro); width: 26px; text-align: center; }
+        .cap .nome { flex: 1; }
+        .cap .dur { font-size: 14px; color: var(--suave); }
+        .cap .estado { width: 26px; text-align: center; font-size: 18px; }
+        .cap.atual { border-color: var(--ouro); }
+        .cap.trancado { opacity: .62; }
+        .cap.trancado .num { color: var(--suave); }
+        .aviso-compra { text-align: center; background: var(--painel); border: 1px solid var(--ouro); border-radius: 14px;
+                        padding: 16px; margin: 4px 0 14px; }
+        .aviso-compra p { margin: 0 0 12px; font-size: 17px; }
+        .rodape { text-align: center; font-size: 13px; color: var(--suave); padding: 0 16px 28px; }
+    </style>
+</head>
+<body>
+    <div class="topo">
+        <div class="marca">NOVELA DE BOLSO</div>
+        <div class="titulo">{{ novela.titulo }}</div>
+        <div class="qual" id="qual">Capítulo 1 de {{ capitulos|length }}</div>
+    </div>
+
+    <div class="palco" id="palco">
+        <video id="video" playsinline webkit-playsinline preload="none" controls
+               controlslist="nodownload noplaybackrate noremoteplayback" disablepictureinpicture
+               oncontextmenu="return false;"></video>
+        <div class="legenda" id="legenda" aria-live="polite"></div>
+
+        <div class="camada inicio aberta" id="camadaInicio"
+             {% if capa %}style="background-image:url('{{ url_for('static', filename='images/' + capa) }}')"{% endif %}>
+            <button class="btn btn-play" id="btnPlay" type="button">▶ Assistir</button>
+        </div>
+
+        <div class="camada proximo" id="camadaProximo">
+            <h3 id="proximoTexto">Próximo capítulo em 3…</h3>
+            <button class="btn" id="btnProximo" type="button">▶ Assistir agora</button>
+            <button class="link" id="btnFicar" type="button">Ficar aqui</button>
+        </div>
+
+        <div class="camada oferta" id="camadaOferta">
+            <h2>{{ novela.oferta_titulo or 'E agora?' }}</h2>
+            <p class="sub">Assista o final: mais {{ bloqueados }} capítulos</p>
+            {% if capa %}<img src="{{ url_for('static', filename='images/' + capa) }}" alt="{{ novela.titulo }}">{% endif %}
+            {% if link_compra %}
+            <p class="preco">{{ preco }}</p>
+            <p class="formas">Pix{% if parcelas > 1 %} ou cartão em até {{ parcelas }}x{% elif parcelas == 1 %} ou cartão{% endif %}</p>
+            <button class="btn" id="btnComprar" type="button">Quero ver o final</button>
+            {% else %}
+            <p class="sub">Os próximos capítulos ainda não estão disponíveis.</p>
+            {% endif %}
+            <button class="link" id="btnRever" type="button">Ver o capítulo de novo</button>
+        </div>
+    </div>
+
+    <div class="lista">
+        {% if not comprou and bloqueados and link_compra %}
+        <div class="aviso-compra" id="avisoCompra" hidden>
+            <p>Gostou? Os {{ bloqueados }} capítulos finais estão esperando por você.</p>
+            <button class="btn" type="button" data-comprar>Quero ver o final · {{ preco }}</button>
+        </div>
+        {% endif %}
+        <h4>Capítulos</h4>
+        {% for c in capitulos %}
+        <button class="cap{% if not c.liberado %} trancado{% endif %}" type="button" data-cap="{{ c.numero }}">
+            <span class="num">{{ c.numero }}</span>
+            <span class="nome">{{ c.titulo }}</span>
+            {% if c.duracao_s %}<span class="dur">{{ (c.duracao_s // 60) }}:{{ '%02d' % (c.duracao_s % 60) }}</span>{% endif %}
+            <span class="estado">{{ '' if c.liberado else '🔒' }}</span>
+        </button>
+        {% endfor %}
+    </div>
+    <div class="rodape">Novela original · Assista quantas vezes quiser neste link</div>
+
+<script>
+(function () {
+    'use strict';
+    var SLUG = {{ novela.slug|tojson }};
+    var GUID = {{ guid|tojson }};
+    var COMPROU = {{ 'true' if comprou else 'false' }};
+    var CAPS = {{ capitulos|tojson }};
+    var LINK_COMPRA = {{ link_compra|tojson }};
+    var CHAVE = 'novela_' + SLUG;
+
+    var video = document.getElementById('video');
+    var legenda = document.getElementById('legenda');
+    var camadaInicio = document.getElementById('camadaInicio');
+    var camadaProximo = document.getElementById('camadaProximo');
+    var camadaOferta = document.getElementById('camadaOferta');
+    var qual = document.getElementById('qual');
+    var atual = null, contagem = null, ofertaContada = false, filaEventos = [];
+
+    // ── Progresso no aparelho (os assistidos e onde parou): continua de onde parou, inclusive depois de pagar ──
+    function lerProgresso() {
+        try { return JSON.parse(localStorage.getItem(CHAVE)) || {}; } catch (e) { return {}; }
+    }
+    function salvarProgresso(p) { try { localStorage.setItem(CHAVE, JSON.stringify(p)); } catch (e) {} }
+    var progresso = lerProgresso();
+    progresso.assistidos = progresso.assistidos || [];
+    if (!GUID && progresso.guid) { /* clique anterior neste aparelho: o /iniciar reaproveita o pedido */ }
+
+    function cap(n) { for (var i = 0; i < CAPS.length; i++) if (CAPS[i].numero === n) return CAPS[i]; return null; }
+    function endereco(n, ext) {
+        return GUID ? '/novela/' + GUID + '/cap/' + n + '.' + ext : '/novela/' + SLUG + '/gratis/' + n + '.' + ext;
+    }
+
+    // ── Funil (sendBeacon; antes do pedido existir, os eventos esperam na fila) ──
+    function evento(nome, capitulo) {
+        if (!GUID) { filaEventos.push([nome, capitulo || 0]); return; }
+        try {
+            var dados = JSON.stringify({ guid: GUID, evento: nome, capitulo: capitulo || 0 });
+            if (navigator.sendBeacon) navigator.sendBeacon('/api/v1/novela/evento', new Blob([dados], { type: 'application/json' }));
+            else fetch('/api/v1/novela/evento', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: dados, keepalive: true });
+        } catch (e) {}
+    }
+
+    // ── O pedido nasce no primeiro toque em Assistir (nunca ao abrir a página: robô não cria pedido) ──
+    function iniciarPedido() {
+        if (GUID) return;
+        var params = new URLSearchParams(location.search);
+        fetch('/api/v1/novela/iniciar', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                slug: SLUG, guid: progresso.guid || '', url: location.href,
+                gclid: params.get('gclid') || '', campaignid: params.get('gad_campaignid') || '',
+                adgroupid: params.get('adgroupid') || '', creative: params.get('creative') || '',
+                matchtype: params.get('matchtype') || '', device: params.get('device') || '',
+                placement: params.get('placement') || '', video_id: params.get('video_id') || ''
+            })
+        }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+            if (!j || !j.guid) return;
+            if (j.comprou) { location.replace(j.player); return; }
+            GUID = j.guid;
+            progresso.guid = GUID; salvarProgresso(progresso);
+            try { history.replaceState(null, '', j.player); } catch (e) {}
+            var fila = filaEventos; filaEventos = [];
+            fila.forEach(function (ev) { evento(ev[0], ev[1]); });
+        }).catch(function () {});
+    }
+
+    // ── Legenda grande, desenhada pela página (a do navegador é pequena e muda de celular para celular) ──
+    function trocarLegenda(n) {
+        legenda.innerHTML = '';
+        Array.prototype.slice.call(video.querySelectorAll('track')).forEach(function (t) { t.remove(); });
+        if (!cap(n).legenda) return;
+        var t = document.createElement('track');
+        t.kind = 'subtitles'; t.srclang = 'pt'; t.label = 'Português'; t.default = true; t.src = endereco(n, 'vtt');
+        video.appendChild(t);
+        t.track.mode = 'hidden';
+        t.addEventListener('cuechange', function () {
+            var cues = t.track.activeCues, linhas = [];
+            for (var i = 0; cues && i < cues.length; i++) linhas.push(cues[i].text);
+            legenda.innerHTML = '';
+            if (!linhas.length) return;
+            var span = document.createElement('span');
+            span.textContent = linhas.join('\n').replace(/<[^>]+>/g, '');
+            span.innerHTML = span.innerHTML.replace(/\n/g, '<br>');
+            legenda.appendChild(span);
+        });
+    }
+
+    function fecharCamadas() {
+        [camadaInicio, camadaProximo, camadaOferta].forEach(function (c) { c.classList.remove('aberta'); });
+        if (contagem) { clearInterval(contagem); contagem = null; }
+    }
+
+    function marcarLista() {
+        Array.prototype.forEach.call(document.querySelectorAll('.cap'), function (b) {
+            var n = parseInt(b.getAttribute('data-cap'), 10), c = cap(n);
+            b.classList.toggle('atual', n === atual);
+            var estado = b.querySelector('.estado');
+            if (!c.liberado) estado.textContent = '🔒';
+            else if (n === atual) estado.textContent = '▶';
+            else estado.textContent = progresso.assistidos.indexOf(n) >= 0 ? '✓' : '';
+        });
+    }
+
+    function tocar(n, deOndeParou) {
+        var c = cap(n);
+        if (!c) return;
+        if (!c.liberado) { mostrarOferta(); return; }
+        fecharCamadas();
+        atual = n;
+        qual.textContent = 'Capítulo ' + n + ' de ' + CAPS.length;
+        video.src = endereco(n, 'mp4');
+        trocarLegenda(n);
+        if (deOndeParou && progresso.atual === n && progresso.t > 5) {
+            video.addEventListener('loadedmetadata', function pula() {
+                video.removeEventListener('loadedmetadata', pula);
+                if (progresso.t < video.duration - 5) video.currentTime = progresso.t;
+            });
+        }
+        var p = video.play();
+        if (p && p.catch) p.catch(function () { /* sem som automático: os controles do vídeo continuam lá */ });
+        progresso.atual = n; progresso.t = 0; salvarProgresso(progresso);
+        marcarLista();
+        evento('comecou', n);
+    }
+
+    function primeiroParaAssistir() {
+        var pedido = parseInt(new URLSearchParams(location.search).get('cap'), 10);
+        if (pedido && cap(pedido) && cap(pedido).liberado) return pedido;
+        if (progresso.atual && cap(progresso.atual) && cap(progresso.atual).liberado
+            && progresso.assistidos.indexOf(progresso.atual) < 0) return progresso.atual;
+        for (var i = 0; i < CAPS.length; i++) {
+            if (CAPS[i].liberado && progresso.assistidos.indexOf(CAPS[i].numero) < 0) return CAPS[i].numero;
+        }
+        return CAPS[0].numero;
+    }
+
+    function mostrarOferta() {
+        if (COMPROU) return;
+        video.pause();
+        fecharCamadas();
+        camadaOferta.classList.add('aberta');
+        var aviso = document.getElementById('avisoCompra');
+        if (aviso) aviso.hidden = false;
+        if (!ofertaContada) { ofertaContada = true; evento('viu_oferta', 0); }
+    }
+
+    function comprar() {
+        evento('quer_comprar', 0);
+        var destino = LINK_COMPRA;
+        if (!destino) return;
+        if (GUID && destino.indexOf('ref=') < 0) destino += (destino.indexOf('?') < 0 ? '?' : '&') + 'ref=' + encodeURIComponent(GUID);
+        setTimeout(function () { location.href = destino; }, 120);
+    }
+
+    // ── Eventos do vídeo ──
+    video.addEventListener('ended', function () {
+        var n = atual;
+        evento('terminou', n);
+        if (progresso.assistidos.indexOf(n) < 0) progresso.assistidos.push(n);
+        progresso.t = 0; salvarProgresso(progresso);
+        marcarLista();
+        var prox = cap(n + 1);
+        if (!prox) return;
+        if (!prox.liberado) { mostrarOferta(); return; }
+        var falta = 3;
+        document.getElementById('proximoTexto').textContent = 'Próximo capítulo em ' + falta + '…';
+        camadaProximo.classList.add('aberta');
+        contagem = setInterval(function () {
+            falta -= 1;
+            if (falta <= 0) { tocar(n + 1); return; }
+            document.getElementById('proximoTexto').textContent = 'Próximo capítulo em ' + falta + '…';
+        }, 1000);
+    });
+    var ultimoSalvo = 0;
+    video.addEventListener('timeupdate', function () {
+        if (Math.abs(video.currentTime - ultimoSalvo) >= 5) {
+            ultimoSalvo = video.currentTime; progresso.t = video.currentTime; salvarProgresso(progresso);
+        }
+    });
+
+    // ── Botões ──
+    document.getElementById('btnPlay').addEventListener('click', function () {
+        tocar(primeiroParaAssistir(), true);   // o vídeo começa NESTE toque (regra do som no celular); o pedido vem depois
+        iniciarPedido();
+    });
+    document.getElementById('btnProximo').addEventListener('click', function () { tocar(atual + 1); });
+    document.getElementById('btnFicar').addEventListener('click', fecharCamadas);
+    document.getElementById('btnRever').addEventListener('click', function () { tocar(atual || primeiroParaAssistir()); });
+    var btnComprar = document.getElementById('btnComprar');
+    if (btnComprar) btnComprar.addEventListener('click', comprar);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-comprar]'), function (b) { b.addEventListener('click', comprar); });
+    Array.prototype.forEach.call(document.querySelectorAll('.cap'), function (b) {
+        b.addEventListener('click', function () {
+            var n = parseInt(b.getAttribute('data-cap'), 10);
+            tocar(n);
+            if (!GUID && cap(n).liberado) iniciarPedido();
+            if (cap(n).liberado) window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+    });
+
+    // Rótulo do botão inicial: "Continuar" para quem já começou neste aparelho.
+    var primeiro = primeiroParaAssistir();
+    document.getElementById('btnPlay').textContent =
+        (progresso.assistidos.length || progresso.t ? '▶ Continuar · capítulo ' : '▶ Assistir · capítulo ') + primeiro;
+    qual.textContent = 'Capítulo ' + primeiro + ' de ' + CAPS.length;
+    atual = primeiro;
+    marcarLista();
+    if (!COMPROU && progresso.assistidos.length && !CAPS.some(function (c) {
+        return c.liberado && progresso.assistidos.indexOf(c.numero) < 0; })) {
+        var aviso = document.getElementById('avisoCompra');
+        if (aviso) aviso.hidden = false;
+    }
+})();
+</script>
+</body>
+</html>

@@ -21,3 +21,6 @@ email_anexos/**
 
 # Música: músicas, prévias, fotos e videoclipes das clientes (privado, nunca no git)
 musica/
+
+# Novelas: capítulos em vídeo (pagos; repositório público — nunca no git)
+novelas/

@@ -1,0 +1,46 @@
+{# Novelas (docs/NOVELAS.md): cliques em "Assistir" do período (pedidos 1012) → quantos começaram/terminaram cada
+   capítulo → oferta → checkout → pagos (pelo vínculo do checkout ?ref=). A métrica principal é a receita por clique. #}
+{% if funil_novela %}
+{% set f = funil_novela %}
+{% macro pct(n, total) %}{{ n }} <span style="color:var(--muted)">({{ '%.0f'|format(100 * n / total) if total else 0 }}%)</span>{% endmacro %}
+<div class="card" id="funil-novela">
+    <p style="font-weight:700;margin-bottom:4px">🎬 Novela: do clique à compra <span style="font-weight:400;color:var(--muted);font-size:13px">— cliques em Assistir no período</span></p>
+    <p style="font-size:14px;margin:8px 0 12px">
+        <strong>{{ f.cliques }}</strong> cliques ·
+        viu a oferta {{ pct(f.viu_oferta, f.cliques) }} ·
+        tocou em "Quero ver o final" {{ pct(f.quer_comprar, f.cliques) }} ·
+        abriu o checkout {{ pct(f.checkout, f.cliques) }} ·
+        <strong>pagou {{ pct(f.pagos, f.cliques) }}</strong> ·
+        receita {{ f.receita|brl }} ·
+        <strong>receita por clique {{ f.receita_por_clique|brl }}</strong>
+    </p>
+    {% if f.capitulos %}
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Capítulo</th>
+                    <th style="text-align:right;">Começaram</th>
+                    <th style="text-align:right;">Terminaram</th>
+                    <th style="text-align:right;">Terminaram / cliques</th>
+                    <th style="width:40%">Retenção</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in f.capitulos %}
+                {% set ret = (100 * c.terminou / f.cliques) if f.cliques else 0 %}
+                <tr>
+                    <td><strong>{{ c.numero }}</strong></td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ c.comecou }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ c.terminou }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ '%.0f'|format(ret) }}%</td>
+                    <td><div style="height:10px;border-radius:5px;background:var(--accent);width:{{ [ret, 100]|min }}%"></div></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin-top:8px">Onde a barra cai de um capítulo para o outro é onde a história perde gente. Pagos = compras pelo checkout aberto no player.</p>
+    {% endif %}
+</div>
+{% endif %}
