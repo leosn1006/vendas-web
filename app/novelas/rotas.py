@@ -165,6 +165,7 @@ def iniciar():
     try:
         pedido = dados.criar_pedido_assistindo(venda, atrib, plano)
         dados.registrar_evento(pedido['id'], venda['id'], 'clicou')
+        _marcar_estante(pedido['id'], venda['id'], atrib)
         try:
             from database import gravar_clique_pedido
             from meta_clique import ip_e_navegador, registrar_campanha_meta
@@ -180,6 +181,18 @@ def iniciar():
     except Exception as e:
         logger.exception(f'{_TAG} Erro ao iniciar a novela {slug}: {e}')
         return jsonify({'erro': 'interno'}), 500
+
+
+def _marcar_estante(pedido_id: int, novela_id: int, atrib: dict) -> None:
+    """Chegou pela vitrine da Estante 2 (?de=estante): evento 'estante', só do servidor (fora de dados.EVENTOS) —
+    o funil da Analytics Web separa a Estante dos anúncios. Só no pedido que nasce agora: o que o aparelho já tinha
+    fica com a origem do primeiro clique (não muda relatório de dias já vistos nem tira a venda do anúncio)."""
+    if not regras.veio_da_estante(atrib.get('url')):
+        return
+    try:
+        dados.registrar_evento(pedido_id, novela_id, 'estante')
+    except Exception as e:
+        logger.error(f"{_TAG} Erro ao marcar a Estante no pedido #{pedido_id}: {e}")
 
 
 def _resposta_guid(guid: str, slug: str, comprou: bool):

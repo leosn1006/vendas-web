@@ -36,3 +36,32 @@ def evento_valido(evento, capitulo, eventos_validos, total_capitulos: int) -> tu
     if evento in ('comecou', 'terminou') and capitulo == 0:
         return None
     return evento, capitulo
+
+
+ORIGENS = {'estante': 'Estante (cross-sell)', 'google': 'Google Ads', 'meta': 'Meta',
+           'sem_marca': 'Sem marca (link direto, testes)'}
+
+
+def veio_da_estante(url) -> bool:
+    """O card da vitrine da Estante 2 leva a /novela/assistir/<slug>?de=estante (integracao.novelas_para_oferecer)."""
+    from urllib.parse import parse_qs, urlparse
+    try:
+        return 'estante' in parse_qs(urlparse(url or '').query).get('de', [])
+    except ValueError:
+        return False
+
+
+def origem_do_clique(pedido: dict, passou_pela_estante: bool) -> str:
+    """De onde veio o clique em Assistir (chave de ORIGENS), pela mesma regra da conversão: a marca de anúncio que o
+    pedido tem agora (um anúncio novo no mesmo aparelho vale o último — dados.atualizar_clique). A Estante só conta
+    quando o pedido não tem anúncio: ela marca apenas o pedido que nasce por ela (rotas._marcar_estante), e se depois
+    a pessoa volta por um anúncio, a venda vai para o anúncio — como no Google/Meta.
+    Meta antes do Google porque o clique da Meta também grava a campanha — e o fbc pode faltar (fbclid ausente ou
+    inválido), então vale também a plataforma da campanha; iPhone vem do Google com wbraid/gbraid e sem gclid."""
+    if pedido.get('fbc') or pedido.get('plataforma') == 'meta':
+        return 'meta'
+    if any(pedido.get(k) for k in ('gclid', 'wbraid', 'gbraid', 'campaignid')):
+        return 'google'
+    if passou_pela_estante:
+        return 'estante'
+    return 'sem_marca'

@@ -1,5 +1,6 @@
 {# Novelas (docs/NOVELAS.md): cliques em "Assistir" do período (pedidos 1012) → quantos começaram/terminaram cada
-   capítulo → oferta → checkout → pagos (pelo vínculo do checkout ?ref=). A métrica principal é a receita por clique. #}
+   capítulo → oferta → checkout → pagos (pelo vínculo do checkout ?ref=), no total e por origem (Estante pelo ?de=estante,
+   Google, Meta, sem marca). A métrica principal é a receita por clique. #}
 {% if funil_novela %}
 {% set f = funil_novela %}
 {% macro pct(n, total) %}{{ n }} <span style="color:var(--muted)">({{ '%.0f'|format(100 * n / total) if total else 0 }}%)</span>{% endmacro %}
@@ -14,6 +15,38 @@
         receita {{ f.receita|brl }} ·
         <strong>receita por clique {{ f.receita_por_clique|brl }}</strong>
     </p>
+    {% if f.origens and f.origens|length > 0 %}
+    <div class="table-wrap" style="margin-bottom:14px">
+        <table>
+            <thead>
+                <tr>
+                    <th>De onde veio</th>
+                    <th style="text-align:right;">Cliques</th>
+                    <th style="text-align:right;">Viu a oferta</th>
+                    <th style="text-align:right;">Quero ver o final</th>
+                    <th style="text-align:right;">Checkout</th>
+                    <th style="text-align:right;">Pagou</th>
+                    <th style="text-align:right;">Receita</th>
+                    <th style="text-align:right;">Por clique</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for o in f.origens %}
+                <tr>
+                    <td><strong>{{ o.nome }}</strong></td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ o.cliques }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ pct(o.viu_oferta, o.cliques) }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ pct(o.quer_comprar, o.cliques) }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ pct(o.checkout, o.cliques) }}</td>
+                    <td style="text-align:right;font-family:var(--mono);"><strong>{{ pct(o.pagos, o.cliques) }}</strong></td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ o.receita|brl }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ o.receita_por_clique|brl }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
     {% if f.capitulos %}
     <div class="table-wrap">
         <table>

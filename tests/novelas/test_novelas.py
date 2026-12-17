@@ -228,15 +228,59 @@ def test_novela_paga_so_para_pedido_pago(http):
     assert integracao.novela_paga(estado['pedido']('gclique1', 1012, 10)) is None
 
 
-def test_funil_analytics(monkeypatch):
-    monkeypatch.setattr(dados, 'funil', lambda *a: {
-        'cliques': 10, 'pagos': 2, 'receita': 21.80,
-        'eventos': [{'evento': 'comecou', 'capitulo': 1, 'total': 9}, {'evento': 'terminou', 'capitulo': 1, 'total': 8},
-                    {'evento': 'terminou', 'capitulo': 6, 'total': 4}, {'evento': 'viu_oferta', 'capitulo': 0, 'total': 4},
-                    {'evento': 'checkout', 'capitulo': 0, 'total': 3}]})
+def _ev(pid, evento):
+    return {'pedido_id': pid, 'evento': evento}
+
+
+def test_funil_analytics_total_retencao_e_origens(monkeypatch):
+    pedidos = [{'id': 1, 'gclid': 'g1'}, {'id': 2, 'wbraid': 'w2'}, {'id': 3, 'fbc': 'fb.1', 'campaignid': '9'},
+               {'id': 4}, {'id': 5}, {'id': 6, 'campaignid': '9', 'plataforma': 'meta'},   # 6: Meta sem fbclid
+               {'id': 7, 'gclid': 'g7'}]   # 7: nasceu na Estante e voltou por um anúncio — vale o anúncio
+    eventos = [_ev(1, 'viu_oferta'), _ev(2, 'viu_oferta'), _ev(4, 'viu_oferta'), _ev(4, 'quer_comprar'),
+               _ev(4, 'checkout'), _ev(4, 'estante'), _ev(5, 'checkout'), _ev(7, 'estante')]
+    capitulos = [{'evento': 'comecou', 'capitulo': 1, 'total': 2}, {'evento': 'terminou', 'capitulo': 1, 'total': 1},
+                 {'evento': 'terminou', 'capitulo': 5, 'total': 1}]
+    # A compra 90 está vinculada a dois cliques: conta uma vez, no primeiro.
+    pagos = [{'origem_id': 4, 'id': 90, 'valor_pago': 10.90}, {'origem_id': 5, 'id': 90, 'valor_pago': 10.90}]
+    monkeypatch.setattr(dados, 'funil', lambda *a: {'pedidos': pedidos, 'eventos': eventos, 'capitulos': capitulos,
+                                                     'pagos': pagos})
     f = integracao.funil_analytics(23, None, None)
-    assert f['capitulos'] == [{'numero': 1, 'comecou': 9, 'terminou': 8}, {'numero': 6, 'comecou': 0, 'terminou': 4}]
-    assert f['viu_oferta'] == 4 and f['checkout'] == 3 and f['receita_por_clique'] == pytest.approx(2.18)
+    assert f['cliques'] == 7 and f['viu_oferta'] == 3 and f['checkout'] == 2 and f['pagos'] == 1
+    assert f['receita_por_clique'] == pytest.approx(10.90 / 7)
+    assert f['capitulos'] == [{'numero': 1, 'comecou': 2, 'terminou': 1}, {'numero': 5, 'comecou': 0, 'terminou': 1}]
+    por = {o['origem']: o for o in f['origens']}
+    assert [o['origem'] for o in f['origens']] == ['estante', 'google', 'meta', 'sem_marca']
+    assert por['estante']['cliques'] == 1 and por['estante']['pagos'] == 1 and por['estante']['receita'] == 10.90
+    assert por['google']['cliques'] == 3 and por['google']['viu_oferta'] == 2 and por['google']['pagos'] == 0
+    assert por['meta']['cliques'] == 2 and por['sem_marca']['checkout'] == 1 and por['sem_marca']['pagos'] == 0
+
+
+@pytest.mark.parametrize('url,esperado', [
+    ('https://lsnlivros.com.br/novela/assistir/marmiteira?de=estante', True),
+    ('https://lsnlivros.com.br/novela/assistir/marmiteira?cap=2&de=estante&gclid=x', True),
+    ('https://lsnlivros.com.br/novela/assistir/marmiteira?gclid=x', False),
+    ('', False), (None, False),
+])
+def test_veio_da_estante(url, esperado):
+    assert regras.veio_da_estante(url) is esperado
+
+
+def test_estante_marca_so_o_pedido_que_nasce_por_ela(http):
+    c, estado = http
+    _post(c, '/api/v1/novela/iniciar', {'slug': 'marmiteira', 'url': 'http://localhost/novela/assistir/marmiteira?de=estante'})
+    assert (701, 'estante', 0) in estado['eventos']
+    _post(c, '/api/v1/novela/iniciar', {'slug': 'marmiteira', 'gclid': 'g', 'url': 'http://localhost/novela/assistir/marmiteira'})
+    # o clique do anúncio que volta pela Estante continua do anúncio
+    _post(c, '/api/v1/novela/iniciar', {'slug': 'marmiteira', 'guid': 'gnov002',
+                                        'url': 'http://localhost/novela/assistir/marmiteira?de=estante'})
+    assert (702, 'estante', 0) not in estado['eventos'] and estado['criados'] == 2
+
+
+def test_estante_nao_vem_do_navegador(http):
+    c, estado = http
+    estado['pedido']('gclique1', 1012, 10)
+    c.post('/api/v1/novela/evento', json={'guid': 'gclique1', 'evento': 'estante', 'capitulo': 0})
+    assert estado['eventos'] == []
 
 
 def test_capitulo_visto_depois_de_pagar_conta_no_pedido_do_clique(http):

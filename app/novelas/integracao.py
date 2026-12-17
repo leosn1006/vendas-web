@@ -101,30 +101,53 @@ def novelas_da_estante(pedido: dict) -> list:
 def funil_analytics(produto_id: int, data_ini, data_fim) -> dict | None:
     """Analytics Web do produto: o funil das novelas dos cliques do período (pedidos 1012 por data do clique).
     `capitulos`: por capítulo, quantos começaram e quantos terminaram — a retenção, que mostra para a produção onde a
-    história perde gente. None = produto sem novela ou sem clique no período."""
+    história perde gente. `origens`: o mesmo funil por origem do clique (Estante, Google, Meta, sem marca).
+    None = produto sem novela ou sem clique no período."""
     try:
         f = dados.funil(produto_id, data_ini, data_fim)
         if not f:
             return None
-        cont = {}
-        for e in f['eventos']:
-            cont[(e['evento'], int(e['capitulo']))] = int(e['total'])
-        numeros = sorted({c for (ev, c) in cont if ev in ('comecou', 'terminou') and c})
-        cliques = f['cliques']
-        return {
-            'cliques': cliques,
-            'capitulos': [{'numero': n, 'comecou': cont.get(('comecou', n), 0), 'terminou': cont.get(('terminou', n), 0)}
-                          for n in numeros],
-            'viu_oferta': cont.get(('viu_oferta', 0), 0),
-            'quer_comprar': cont.get(('quer_comprar', 0), 0),
-            'checkout': cont.get(('checkout', 0), 0),
-            'pagos': f['pagos'],
-            'receita': f['receita'],
-            'receita_por_clique': f['receita'] / cliques if cliques else 0.0,
-        }
+        return resumir_funil(f['pedidos'], f['eventos'], f['capitulos'], f['pagos'])
     except Exception as e:
         logger.error(f'{_TAG} Erro no funil da Analytics Web do produto #{produto_id}: {e}')
         return None
+
+
+def _etapas(ids: set, por_evento: dict, pagos: dict) -> dict:
+    """Cliques → oferta → "Quero ver o final" → checkout → pagos e receita, para um grupo de pedidos do clique.
+    `por_evento`: evento → pedidos que o tiveram (cada pedido conta uma vez)."""
+    def conta(ev):
+        return len(por_evento.get(ev, set()) & ids)
+    meus = {pid: valor for pid, (origem, valor) in pagos.items() if origem in ids}
+    receita = float(sum(meus.values()))
+    return {'cliques': len(ids), 'viu_oferta': conta('viu_oferta'), 'quer_comprar': conta('quer_comprar'),
+            'checkout': conta('checkout'), 'pagos': len(meus), 'receita': receita,
+            'receita_por_clique': receita / len(ids) if ids else 0.0}
+
+
+def resumir_funil(pedidos: list, eventos: list, capitulos: list, pagos: list) -> dict:
+    """Soma o funil (dados.funil): o total, a retenção por capítulo e o funil por origem. Cada compra conta uma vez,
+    no primeiro clique vinculado a ela entre os cliques do período."""
+    pago_por_id = {}
+    for p in sorted(pagos, key=lambda x: x['origem_id']):
+        pago_por_id.setdefault(p['id'], (p['origem_id'], float(p['valor_pago'] or 0)))
+    por_evento = {}
+    for e in eventos:
+        por_evento.setdefault(e['evento'], set()).add(e['pedido_id'])
+    todos = {p['id'] for p in pedidos}
+    resumo = _etapas(todos, por_evento, pago_por_id)
+    cont = {(c['evento'], int(c['capitulo'])): int(c['total']) for c in capitulos
+            if c['evento'] in ('comecou', 'terminou')}
+    numeros = sorted({n for (_, n) in cont})
+    resumo['capitulos'] = [{'numero': n, 'comecou': cont.get(('comecou', n), 0),
+                            'terminou': cont.get(('terminou', n), 0)} for n in numeros]
+    estante = por_evento.get('estante', set())
+    grupos = {}
+    for p in pedidos:
+        grupos.setdefault(regras.origem_do_clique(p, p['id'] in estante), set()).add(p['id'])
+    resumo['origens'] = [{'origem': chave, 'nome': nome, **_etapas(grupos[chave], por_evento, pago_por_id)}
+                         for chave, nome in regras.ORIGENS.items() if chave in grupos]
+    return resumo
 
 
 def novelas_para_oferecer(minhas: list) -> list:

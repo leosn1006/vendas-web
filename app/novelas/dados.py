@@ -123,31 +123,36 @@ def novela_por_slug_qualquer(slug: str) -> dict | None:
 
 
 def funil(produto_id: int, data_ini, data_fim) -> dict | None:
-    """Analytics Web: o funil das novelas do produto no período (pelo clique em Assistir). Retenção = quantos
-    pedidos terminaram cada capítulo; pagos = pedidos vinculados pagos (ou o próprio, se pago)."""
+    """Analytics Web: o funil das novelas do produto no período (pelo clique em Assistir) — a
+    integracao.funil_analytics soma no total e por origem. `pedidos`: os cliques (1012) com a marca do anúncio e a
+    plataforma da campanha (campanhas.plataforma); `eventos`: (pedido_id, evento) dos eventos sem capítulo;
+    `capitulos`: (evento, capitulo, total) de comecou/terminou; `pagos`: compras pagas com novela e o clique de origem.
+    Tudo pelo JOIN com os cliques do período (sem lista de ids na consulta)."""
+    filtro = """JOIN pedidos p ON p.id = {col} AND p.produto_id = %s AND p.estado_id = %s
+                AND p.data_contato_site BETWEEN %s AND %s"""
+    args = (produto_id, ESTADO_NOVELA_ASSISTINDO, data_ini, data_fim)
     pedidos = db.execute_query(
-        """SELECT p.id FROM pedidos p
+        """SELECT p.id, p.gclid, p.wbraid, p.gbraid, p.fbc, p.campaignid, c.plataforma FROM pedidos p
+           LEFT JOIN campanhas c ON c.produto_id = p.produto_id AND c.campaignid = p.campaignid
            WHERE p.produto_id = %s AND p.estado_id = %s AND p.data_contato_site BETWEEN %s AND %s""",
-        (produto_id, ESTADO_NOVELA_ASSISTINDO, data_ini, data_fim), fetch_all=True) or []
-    ids = [p['id'] for p in pedidos]
-    if not ids:
+        args, fetch_all=True) or []
+    if not pedidos:
         return None
-    marcas = ','.join(['%s'] * len(ids))
+    ev = filtro.format(col='e.pedido_id')
     eventos = db.execute_query(
-        f"""SELECT evento, capitulo, COUNT(*) AS total FROM novela_eventos
-            WHERE pedido_id IN ({marcas}) GROUP BY evento, capitulo""", tuple(ids), fetch_all=True) or []
+        f"SELECT e.pedido_id, e.evento FROM novela_eventos e {ev} WHERE e.capitulo = 0", args, fetch_all=True) or []
+    capitulos = db.execute_query(
+        f"""SELECT e.evento, e.capitulo, COUNT(*) AS total FROM novela_eventos e {ev}
+            WHERE e.capitulo > 0 GROUP BY e.evento, e.capitulo""", args, fetch_all=True) or []
     # Só pedido pago que tem uma novela nos itens (o vínculo também nasce do cross-sell de outra Estante).
     pagos = db.execute_query(
-        f"""SELECT COUNT(*) AS pagos, COALESCE(SUM(t.valor_pago), 0) AS receita FROM (
-                SELECT DISTINCT p.id, p.valor_pago
-                FROM pedidos_vinculados pv
-                JOIN pedidos p ON p.id = pv.pedido_id_adquirido AND p.estado_id IN (0, 1000)
-                JOIN pedido_itens pi ON pi.pedido_id = p.id
-                JOIN plano_entregaveis pe ON pe.id = pi.ebook_produto_id
-                JOIN novelas n ON n.entregavel_id = pe.entregavel_id
-                WHERE pv.pedido_id_origem IN ({marcas})) t""", tuple(ids), fetch_one=True) or {}
-    return {'cliques': len(ids), 'eventos': eventos, 'pagos': int(pagos.get('pagos') or 0),
-            'receita': float(pagos.get('receita') or 0)}
+        f"""SELECT DISTINCT pv.pedido_id_origem AS origem_id, a.id, a.valor_pago
+            FROM pedidos_vinculados pv {filtro.format(col='pv.pedido_id_origem')}
+            JOIN pedidos a ON a.id = pv.pedido_id_adquirido AND a.estado_id IN (0, 1000)
+            JOIN pedido_itens pi ON pi.pedido_id = a.id
+            JOIN plano_entregaveis pe ON pe.id = pi.ebook_produto_id
+            JOIN novelas n ON n.entregavel_id = pe.entregavel_id""", args, fetch_all=True) or []
+    return {'pedidos': pedidos, 'eventos': eventos, 'capitulos': capitulos, 'pagos': pagos}
 
 
 def vinculado(origem_id: int, pedido_id: int) -> bool:

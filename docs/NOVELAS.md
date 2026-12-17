@@ -98,12 +98,19 @@ nenhum tem.
 ## Funil (Analytics Web do produto)
 
 - `novela_eventos` (pedido, evento, capítulo; cada um conta uma vez).
-- O servidor grava `clicou` e `checkout`.
+- O servidor grava `clicou`, `checkout` e `estante` (o clique chegou pela vitrine da Estante 2, `?de=estante` na URL
+  que o player manda ao `/iniciar`; só no pedido que nasce por ela: o pedido que o aparelho já tinha fica com a
+  origem do primeiro clique). O navegador não consegue mandar esses três. O comentário da coluna `evento` (migration
+  121) não lista `estante`.
 - O player grava, por sendBeacon: `comecou`/`terminou` por capítulo, `viu_oferta` e `quer_comprar`.
 - Depois de pagar ela assiste pelo pedido pago, mas o evento conta no pedido do clique de onde ele veio.
 - O card "🎬 Novela: do clique à compra" mostra:
   - cliques, oferta, checkout e pagos (pelo vínculo);
   - **receita por clique**;
+  - **de onde veio** (`regras.origem_do_clique`): Google (gclid, wbraid/gbraid do iPhone ou campanha), Meta (fbc ou
+    `campanhas.plataforma = 'meta'`), Estante ou sem marca (link direto, testadoras). Mesma regra da conversão: vale
+    o anúncio que o pedido tem agora (o último); a Estante só quando não há anúncio. Cada origem tem o mesmo funil e a
+    receita por clique;
   - a **retenção por capítulo** (onde a barra cai é onde a história perde gente).
 
 ## Tráfego
