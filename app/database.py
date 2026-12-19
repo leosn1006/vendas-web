@@ -2562,17 +2562,21 @@ def copiar_atribuicao_pedido(origem_id: int, destino_id: int) -> None:
     """O pedido da contribuição (checkout) herda o clique do anúncio da entrega — só nos campos vazios, para a
     venda voltar à campanha certa. A entrega nunca é paga (não vira conversão): não há conversão dupla.
 
-    Um canal só: Google (gclid/wbraid/gbraid) só vem se o destino não tem fbc; o fbc só vem se NENHUM dos dois tem
-    sinal do Google. As condições olham só os valores de antes (no UPDATE com
-    JOIN o MySQL não garante a ordem do SET), senão a venda poderia ir pro Google e pra Meta ao mesmo tempo.
-    Pedido já pago não muda."""
+    Um canal só e um clique só: os três do Google (gclid/wbraid/gbraid) vêm JUNTOS e só se o destino não tem clique
+    nenhum — o destino com um wbraid novo da URL (iPhone) não pode ganhar o gclid antigo da origem, que valeria mais
+    na planilha (identificador_do_clique). O fbc só vem se nenhum dos dois tem sinal do Google. O que o destino já
+    tem é lido ANTES (no UPDATE com JOIN o MySQL não garante a ordem do SET: uma condição que olhasse um campo
+    do Google já trocado daria resultado diferente conforme a ordem). Pedido já pago não muda."""
+    destino = db.execute_query("SELECT gclid, wbraid, gbraid, fbc FROM pedidos WHERE id = %s", (destino_id,),
+                               fetch_one=True) or {}
+    sem_google = not any((destino.get(c) or '') for c in ('gclid', 'wbraid', 'gbraid'))
+    sem_clique = sem_google and not (destino.get('fbc') or '')
     db.execute_query(
         """UPDATE pedidos d JOIN pedidos o ON o.id = %s
-           SET d.gclid      = IF(COALESCE(d.gclid, '') = '' AND COALESCE(d.fbc, '') = '', o.gclid, d.gclid),
-               d.wbraid     = IF(COALESCE(d.wbraid, '') = '' AND COALESCE(d.fbc, '') = '', o.wbraid, d.wbraid),
-               d.gbraid     = IF(COALESCE(d.gbraid, '') = '' AND COALESCE(d.fbc, '') = '', o.gbraid, d.gbraid),
-               d.fbc        = IF(COALESCE(d.fbc, '') = ''
-                                 AND CONCAT(COALESCE(d.gclid, ''), COALESCE(d.wbraid, ''), COALESCE(d.gbraid, '')) = ''
+           SET d.gclid      = IF(%s, o.gclid, d.gclid),
+               d.wbraid     = IF(%s, o.wbraid, d.wbraid),
+               d.gbraid     = IF(%s, o.gbraid, d.gbraid),
+               d.fbc        = IF(COALESCE(d.fbc, '') = '' AND %s
                                  AND CONCAT(COALESCE(o.gclid, ''), COALESCE(o.wbraid, ''), COALESCE(o.gbraid, '')) = '',
                                  o.fbc, d.fbc),
                d.campaignid = IF(COALESCE(d.campaignid, '') = '', o.campaignid, d.campaignid),
@@ -2583,7 +2587,7 @@ def copiar_atribuicao_pedido(origem_id: int, destino_id: int) -> None:
                d.placement  = IF(COALESCE(d.placement, '') = '', o.placement, d.placement),
                d.video_id   = IF(COALESCE(d.video_id, '') = '', o.video_id, d.video_id)
            WHERE d.id = %s AND d.estado_id NOT IN (0, 1000)""",
-        (origem_id, destino_id))
+        (origem_id, sem_clique, sem_clique, sem_clique, sem_google, destino_id))
 
 
 def buscar_contribuicoes_para_lembrete() -> list:
@@ -2975,11 +2979,22 @@ def get_phone_number_id_produto(produto_id: int):
     return row['api_phone_number_id'] if row else None
 
 
+def da_url(valor) -> str:
+    """Valor de campanha que veio da URL ou do corpo (o cliente escolhe o texto): no máximo os 255 das colunas
+    VARCHAR(255) de pedidos — maior que isso o INSERT falharia (MySQL em modo estrito) e a landing daria 500. Os de
+    verdade têm bem menos (gclid/wbraid ~100 caracteres)."""
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        valor = str(valor)   # número no corpo JSON (ex.: campaignid) vale como texto, como antes
+    return valor[:255] if isinstance(valor, str) else ''
+
+
+
 def criar_pedido_web_inicial(produto_id: int, estado_id: int, dns_origem: str = '',
                              gclid: str = '', campaignid: str = '', adgroupid: str = '',
                              creative: str = '', matchtype: str = '',
                              device: str = '', placement: str = '',
-                             video_id: str = '', fbc: str = None) -> int:
+                             video_id: str = '', fbc: str = None,
+                             wbraid: str = '', gbraid: str = '') -> int:
     """
     Cria um pedido em `pedidos` numa etapa anterior à identificação do cliente
     (estado_id 1004 = chegou na página de vendas, ou 1003 = chegou no checkout) — sem
@@ -2990,30 +3005,32 @@ def criar_pedido_web_inicial(produto_id: int, estado_id: int, dns_origem: str = 
     guid = secrets.token_urlsafe(6)
     return db.execute_query(
         """INSERT INTO pedidos
-             (produto_id, guid, valor_pago, estado_id, fluxo_inicial, gclid, fbc,
+             (produto_id, guid, valor_pago, estado_id, fluxo_inicial, gclid, wbraid, gbraid, fbc,
               data_ultima_atualizacao, data_contato_site,
               dns_origem, campaignid, adgroupid, creative, matchtype, device, placement, video_id)
-           VALUES (%s, %s, 0.0, %s, 'web', %s, %s,
+           VALUES (%s, %s, 0.0, %s, 'web', %s, %s, %s, %s,
                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
                    %s, %s, %s, %s, %s, %s, %s, %s)""",
-        (produto_id, guid, estado_id, gclid or '', fbc,
-         dns_origem or '', campaignid or '', adgroupid or '', creative or '',
-         matchtype or '', device or '', placement or '', video_id or '')
+        (produto_id, guid, estado_id, da_url(gclid), da_url(wbraid), da_url(gbraid), fbc,
+         dns_origem or '', da_url(campaignid), da_url(adgroupid), da_url(creative),
+         da_url(matchtype), da_url(device), da_url(placement), da_url(video_id))
     )
 
 
 def atualizar_campanha_rascunho(pedido_id: int, gclid: str = '', campaignid: str = '', adgroupid: str = '',
                                 creative: str = '', matchtype: str = '', device: str = '', placement: str = '',
-                                video_id: str = '', fbc: str = None) -> None:
+                                video_id: str = '', fbc: str = None, wbraid: str = '', gbraid: str = '') -> None:
     """Visita nova de anúncio num pedido rascunho já existente (1004/1003, mesmo cookie): passa a valer a
-    campanha do último clique — é o gclid ou o fbc que volta para o canal na venda (padrão do Ads; sem isso,
-    quem volta por outro anúncio teria a venda creditada ao primeiro)."""
+    campanha do último clique — é o gclid/wbraid/gbraid (Google) ou o fbc (Meta) que volta para o canal na venda
+    (padrão do Ads; sem isso, quem volta por outro anúncio teria a venda creditada ao primeiro). Os quatro são
+    regravados juntos: o clique novo apaga o do outro canal (a venda vai para um só)."""
     db.execute_query(
-        """UPDATE pedidos SET gclid = %s, fbc = %s, campaignid = %s, adgroupid = %s, creative = %s, matchtype = %s,
-                  device = %s, placement = %s, video_id = %s
+        """UPDATE pedidos SET gclid = %s, wbraid = %s, gbraid = %s, fbc = %s, campaignid = %s, adgroupid = %s,
+                  creative = %s, matchtype = %s, device = %s, placement = %s, video_id = %s
            WHERE id = %s AND estado_id IN (1004, 1003)""",
-        (gclid, fbc, campaignid or '', adgroupid or '', creative or '', matchtype or '', device or '',
-         placement or '', video_id or '', pedido_id))
+        (da_url(gclid), da_url(wbraid), da_url(gbraid), fbc, da_url(campaignid), da_url(adgroupid),
+         da_url(creative), da_url(matchtype), da_url(device),
+         da_url(placement), da_url(video_id), pedido_id))
 
 
 def get_pedido_nao_finalizado(pedido_id: int, produto_id: int):
@@ -3078,27 +3095,28 @@ def criar_pedido_web_unificado(produto_id: int, phone_number_id: str,
                                campaignid: str = '', adgroupid: str = '',
                                creative: str = '', matchtype: str = '',
                                device: str = '', placement: str = '',
-                               video_id: str = '', fbc: str = None) -> int:
+                               video_id: str = '', fbc: str = None,
+                               wbraid: str = '', gbraid: str = '') -> int:
     """Cria pedido em `pedidos` com estado 1001 (Pedido web criado). Retorna o id."""
     _contact_phone = contact_phone or ''
     guid = secrets.token_urlsafe(6)
     return db.execute_query(
         """INSERT INTO pedidos
-             (produto_id, guid, valor_pago, estado_id, fluxo_inicial, gclid, fbc,
+             (produto_id, guid, valor_pago, estado_id, fluxo_inicial, gclid, wbraid, gbraid, fbc,
               data_ultima_atualizacao, data_contato_site, data_pedido,
               phone_number_id, contact_phone, contact_name, contact_to, email,
                 dns_origem,
               campaignid, adgroupid, creative, matchtype, device, placement, video_id)
-           VALUES (%s, %s, 0.0, 1001, 'web', %s, %s,
+           VALUES (%s, %s, 0.0, 1001, 'web', %s, %s, %s, %s,
                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
                    %s, %s, %s, %s, %s,
                     %s,
                    %s, %s, %s, %s, %s, %s, %s)""",
-        (produto_id, guid, gclid or '', fbc,
+        (produto_id, guid, da_url(gclid), da_url(wbraid), da_url(gbraid), fbc,
          phone_number_id or '', _contact_phone, contact_name or '', _contact_phone or None, email or '',
             dns_origem or '',
-         campaignid or '', adgroupid or '', creative or '',
-         matchtype or '', device or '', placement or '', video_id or '')
+         da_url(campaignid), da_url(adgroupid), da_url(creative),
+         da_url(matchtype), da_url(device), da_url(placement), da_url(video_id))
     )
 
 

@@ -164,6 +164,17 @@ def _limpar_linhas_antigas(ws, agora_sp: datetime) -> tuple:
     return sum(fim - inicio + 1 for inicio, fim in trechos), ilegiveis
 
 
+def identificador_do_clique(venda) -> tuple:
+    """(gclid, wbraid, gbraid) com UM só preenchido: o Google aceita um identificador por conversão e recusa a linha
+    que traz mais de um. Vale o gclid; sem ele, o wbraid (iPhone, web); sem os dois, o gbraid (iPhone, app)."""
+    gclid, wbraid, gbraid = ((getattr(venda, c, '') or '').strip() for c in ('gclid', 'wbraid', 'gbraid'))
+    if gclid:
+        return gclid, '', ''
+    if wbraid:
+        return '', wbraid, ''
+    return '', '', gbraid
+
+
 def exportar_para_google_sheets():
     logger.info("=" * 120)
     logger.info("[FLUXO-GOOGLE-SHEETS] 🎬 Iniciando exportação de GCLIDs para Google Sheets")
@@ -218,7 +229,8 @@ def exportar_para_google_sheets():
 
                 conversion_time = dp.strftime("%Y-%m-%d %H:%M:%S") + " America/Sao_Paulo"
                 conversion_value = valor_conversao(venda)
-                rows.append([venda.gclid or '', conversion_name, conversion_time, conversion_value, "BRL", getattr(venda, 'wbraid', '') or '', getattr(venda, 'gbraid', '') or ''])
+                gclid, wbraid, gbraid = identificador_do_clique(venda)
+                rows.append([gclid, conversion_name, conversion_time, conversion_value, "BRL", wbraid, gbraid])
                 ids.append(venda.id)
 
             ws.append_rows(rows, value_input_option="USER_ENTERED")

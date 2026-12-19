@@ -24,7 +24,7 @@ def visita(query='', pedido_id=None, estado_novo=1004):
 
 def foto_do_clique(banco, pedido_id):
     p = banco.ler_pedido(pedido_id)
-    return {c: p[c] for c in ('gclid', 'fbc', 'campaignid', 'adgroupid', 'creative', 'placement')}
+    return {c: p[c] for c in ('gclid', 'wbraid', 'gbraid', 'fbc', 'campaignid', 'adgroupid', 'creative', 'placement')}
 
 
 # ─── Clique ───────────────────────────────────────────────────────────────────
@@ -162,11 +162,12 @@ def test_14_navegacao_sem_parametros_nada_muda(banco):
     assert foto_do_clique(banco, pid) == antes
 
 
-def test_15_gclid_fica_com_visita_so_de_wbraid(banco):
+def test_15_wbraid_e_clique_novo_do_google_e_vale_o_ultimo(banco):
+    """wbraid/gbraid são o clique do Google no iPhone: valem como o gclid (último clique), um só por pedido."""
     pid = banco.pedido(produto_id=1, estado_id=1004, gclid='G1', campaignid='777')
-    antes = foto_do_clique(banco, pid)
     visita('wbraid=W&gad_campaignid=555', pedido_id=pid)
-    assert foto_do_clique(banco, pid) == antes
+    p = banco.ler_pedido(pid)
+    assert (p['gclid'], p['wbraid'], p['gbraid'], p['campaignid']) == ('', 'W', '', '555') and not p['fbc']
 
 
 @pytest.mark.parametrize('braid', ['wbraid', 'gbraid'])
@@ -178,11 +179,47 @@ def test_16_rascunho_da_meta_com_braid_troca_campanha_e_zera_fbc(banco, braid, f
     assert p['campaignid'] == '555' and not p['fbc']
 
 
-def test_16_rascunho_sem_clique_nenhum_com_braid_nada_muda(banco):
+def test_16_rascunho_sem_clique_nenhum_ganha_o_braid(banco):
     banco.campanha('777', plataforma='google')
     pid = banco.pedido(produto_id=1, estado_id=1004, gclid='', campaignid='777')
     visita('wbraid=W&gad_campaignid=555', pedido_id=pid)
-    assert banco.ler_pedido(pid)['campaignid'] == '777'
+    p = banco.ler_pedido(pid)
+    assert p['wbraid'] == 'W' and p['campaignid'] == '555'
+
+
+@pytest.mark.parametrize('braid', ['wbraid', 'gbraid'])
+def test_16_primeira_visita_grava_o_braid(banco, braid):
+    p = banco.ler_pedido(visita(f'{braid}=W1&gad_campaignid=555'))
+    assert p[braid] == 'W1' and p['campaignid'] == '555' and p['gclid'] == '' and p['fbc'] is None
+
+
+def test_16_mesmo_braid_de_novo_nada_muda(banco):
+    pid = visita('wbraid=W1&gad_campaignid=555')
+    antes = foto_do_clique(banco, pid)
+    visita('wbraid=W1&gad_campaignid=999', pedido_id=pid)   # F5 (ou URL com outra campanha): o mesmo clique
+    assert foto_do_clique(banco, pid) == antes
+
+
+def test_16_wbraid_novo_troca_o_antigo(banco):
+    pid = visita('wbraid=W1&gad_campaignid=555')
+    visita('wbraid=W2&gad_campaignid=556', pedido_id=pid)
+    p = banco.ler_pedido(pid)
+    assert p['wbraid'] == 'W2' and p['campaignid'] == '556'
+
+
+def test_16_rascunho_com_braid_e_anuncio_da_meta_zera_o_google(banco):
+    pid = visita('wbraid=W1&gbraid=B1&gad_campaignid=555')
+    visita(f'fbclid=AbC&{ANUNCIO}', pedido_id=pid)
+    p = banco.ler_pedido(pid)
+    assert (p['gclid'], p['wbraid'], p['gbraid']) == ('', '', '') and fbclid_do_fbc(p['fbc']) == 'AbC'
+    assert p['campaignid'] == '123'
+
+
+def test_16_gclid_novo_zera_o_braid(banco):
+    pid = visita('wbraid=W1&gad_campaignid=555')
+    visita('gclid=G9&gad_campaignid=556', pedido_id=pid)
+    p = banco.ler_pedido(pid)
+    assert (p['gclid'], p['wbraid']) == ('G9', '')
 
 
 def test_17_mesmo_gclid_de_novo_nada_muda(banco):
@@ -251,6 +288,18 @@ def test_corpo_captura_clique_ip_e_navegador(banco, checkout_simulado, funcao):
     p = banco.ler_pedido(resposta['pedido_id'])
     assert fbclid_do_fbc(p['fbc']) == 'AbC' and p['client_ip'] == '200.1.2.3' and p['client_user_agent'] == 'Mozilla/5.0'
     assert banco.ler_campanha('123')['plataforma'] == 'meta' and banco.ler_campanha('123')['venda_web'] == 1
+
+
+@pytest.mark.parametrize('funcao', ['gerar_pix', 'gerar_cartao'])
+def test_corpo_grava_wbraid_e_gbraid_sem_a_meta(banco, checkout_simulado, funcao):
+    """iPhone vindo do Google sem rascunho: o wbraid/gbraid do utmData vai para o pedido; o fbclid junto não vira
+    clique da Meta (um canal só)."""
+    corpo = {**CORPO, 'campaignid': '555', 'utm_source': '', 'wbraid': 'W1', 'gbraid': 'B1'}
+    with _APP.test_request_context('/', headers=CABECALHOS):
+        corpo = {**corpo, 'credencial': CREDENCIAL_SOP} if funcao == 'gerar_cartao' else corpo
+        resposta = getattr(checkout_simulado, funcao)(corpo, dns_origem='site.com')
+    p = banco.ler_pedido(resposta['pedido_id'])
+    assert (p['wbraid'], p['gbraid'], p['gclid'], p['fbc']) == ('W1', 'B1', '', None)
 
 
 def test_06_fbclid_numero_no_corpo_nao_derruba_o_checkout(banco, checkout_simulado):
@@ -348,3 +397,8 @@ def test_19_falha_no_clique_do_lead_responde_com_o_whatsapp(banco, lead, monkeyp
         monkeypatch.setattr(lead_incluir, alvo, falha)
     status, corpo = lead(f'https://site.com/fatia?fbclid=AbC&{ANUNCIO}')
     assert status == 200 and corpo['whatsapp_numero'] == '5561999990000'
+
+
+def test_braid_gigante_na_url_e_cortado_e_nao_derruba_a_landing(banco):
+    p = banco.ler_pedido(visita('wbraid=' + 'W' * 400 + '&gad_campaignid=555'))
+    assert p['wbraid'] == 'W' * 255

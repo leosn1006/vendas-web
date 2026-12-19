@@ -14,6 +14,7 @@ except ImportError:
 
 from datetime import datetime  # noqa: E402
 
+import pytest  # noqa: E402
 import pytz  # noqa: E402
 
 from fluxos import fluxo_upload_google_ads as fluxo  # noqa: E402
@@ -101,10 +102,11 @@ class _Aba:
         self.acrescentadas.extend(linhas)
 
 
-def _exportar(monkeypatch, aba):
+def _exportar(monkeypatch, aba, **campos):
     venda = dict(id=7, produto_id=1, estado_id=1000, valor_pago=47.9, gclid='G1', wbraid='', gbraid='',
                  data_pagamento=datetime(2026, 11, 20, 10, 0, 0), google_sheets_spreadsheet_id='PLAN',
                  google_sheets_sheet_name='Aba', google_ads_conversion_name='compra', google_sa_env_var='SA_TESTE')
+    venda.update(campos)
     marcadas = []
     monkeypatch.setenv('SA_TESTE', '{}')
     monkeypatch.setattr(fluxo, 'busca_vendas_pendentes_google_por_dns', lambda: [venda])
@@ -149,3 +151,22 @@ def test_ilegivel_fica_e_avisa(monkeypatch, caplog):
     aba = _Aba(['Conversion Time', '01/08/2026', _h('2026-11-01 10:00:00')])
     _exportar(monkeypatch, aba)
     assert aba.pedidos == [] and '1 linhas com Conversion Time ilegível' in caplog.text
+
+
+@pytest.mark.parametrize('ids, esperado', [
+    (('G1', 'W1', 'B1'), ('G1', '', '')),     # o gclid vale sobre os outros
+    (('', 'W1', 'B1'), ('', 'W1', '')),       # sem gclid: o wbraid
+    (('', '', 'B1'), ('', '', 'B1')),         # só o gbraid
+    ((None, ' W1 ', None), ('', 'W1', '')),   # vazio/None e espaços
+])
+def test_um_identificador_de_clique_por_linha(ids, esperado):
+    """O Google recusa a conversão com mais de um entre gclid, wbraid e gbraid."""
+    venda = SimpleNamespace(gclid=ids[0], wbraid=ids[1], gbraid=ids[2])
+    assert fluxo.identificador_do_clique(venda) == esperado
+
+
+def test_linha_da_planilha_com_wbraid_sai_sem_gclid(monkeypatch):
+    aba = _Aba(['Conversion Time'])
+    _exportar(monkeypatch, aba, **{'gclid': '', 'wbraid': 'W1', 'gbraid': 'B1'})
+    linha = aba.acrescentadas[0]
+    assert linha[0] == '' and linha[5:] == ['W1', '']

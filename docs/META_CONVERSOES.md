@@ -56,4 +56,4 @@ Em **Campanhas**, "Remover" numa campanha da Meta só volta o nome para o ID: o 
 
 ## Fora do escopo
 
-Pixel, `_fbp`, eventos além da compra, anúncio que abre o WhatsApp direto (`ctwa_clid`), retirar conversão após devolução e salvar `wbraid` e `gbraid` no site. A especificação completa está em `META_ESPECIFICACAO.md`.
+Pixel, `_fbp`, eventos além da compra, anúncio que abre o WhatsApp direto (`ctwa_clid`), retirar conversão após devolução. O site grava `wbraid`/`gbraid` (clique do Google no iPhone) desde 19/12/2026. A especificação completa está em `META_ESPECIFICACAO.md`.

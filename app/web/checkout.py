@@ -18,32 +18,31 @@ logger = logging.getLogger(__name__)
 COOKIE_MAX_AGE_FUNIL = 86400  # 24h — alinhado à validade do PIX do BB Pay (gerar_pix: expiracao = now + 24h)
 
 
-def _rascunho_com_clique_meta(pedido: dict) -> bool:
-    """O rascunho está com clique da Meta? O fbclid é opcional, então sem `fbc` quem diz é o canal da campanha."""
-    from database import plataforma_campanha
+# Clique do Google: gclid, ou wbraid/gbraid (iPhone, no lugar do gclid). Vão juntos para a planilha do Ads, que
+# usa um só por linha (fluxo_upload_google_ads.identificador_do_clique).
+CLIQUE_GOOGLE = ('gclid', 'wbraid', 'gbraid')
 
-    if pedido.get('gclid'):
-        return False
-    return bool(pedido.get('fbc')) or plataforma_campanha(pedido['produto_id'], pedido.get('campaignid')) == 'meta'
+
+def _clique_google(origem) -> tuple:
+    """Os três como o banco os guarda (da_url corta em 255): a URL e o rascunho se comparam iguais no F5."""
+    from database import da_url
+    return tuple(da_url(origem.get(c)) for c in CLIQUE_GOOGLE)
 
 
 def _clique_novo_no_rascunho(args, pedido: dict, clique: dict | None) -> bool:
     """A visita traz um clique que substitui o do rascunho? Sem clique na URL (ex.: navegou da landing para o
-    checkout, link da bio), mantém a campanha que já está no pedido."""
+    checkout, link da bio), mantém a campanha que já está no pedido. O mesmo clique de novo (F5) não troca nada."""
     from meta_clique import fbclid_do_fbc
 
-    gclid = args.get('gclid', '')
-    if gclid:
-        return gclid != (pedido.get('gclid') or '')
+    google = _clique_google(args)
+    if any(google):
+        return google != _clique_google(pedido)
     if clique:
-        if pedido.get('gclid'):
+        if any(_clique_google(pedido)):
             return True
         if clique['fbclid']:
             return clique['fbclid'] != fbclid_do_fbc(pedido.get('fbc'))  # o mesmo fbclid é F5
         return clique['campaignid'] != (pedido.get('campaignid') or '')
-    # wbraid/gbraid ainda não são salvos: só tiram o clique da Meta, nunca apagam um gclid.
-    if args.get('wbraid') or args.get('gbraid'):
-        return _rascunho_com_clique_meta(pedido)
     return False
 
 
@@ -111,7 +110,8 @@ def rastrear_visita_funil(request_obj, produto_id: int, estado_novo: int, cookie
             # para um canal só).
             if _clique_novo_no_rascunho(args, pedido, clique):
                 atualizar_campanha_rascunho(
-                    pedido['id'], gclid=args.get('gclid', ''), campaignid=args.get('gad_campaignid', ''),
+                    pedido['id'], gclid=args.get('gclid', ''), wbraid=args.get('wbraid', ''),
+                    gbraid=args.get('gbraid', ''), campaignid=args.get('gad_campaignid', ''),
                     adgroupid=args.get('adgroupid', ''), creative=args.get('creative', ''),
                     matchtype=args.get('matchtype', ''), device=args.get('device', ''),
                     placement=args.get('placement', ''), video_id=args.get('video_id', ''),
@@ -122,6 +122,8 @@ def rastrear_visita_funil(request_obj, produto_id: int, estado_novo: int, cookie
     return criar_pedido_web_inicial(
         produto_id, estado_novo, dns_origem=dns_origem,
         gclid=args.get('gclid', ''),
+        wbraid=args.get('wbraid', ''),
+        gbraid=args.get('gbraid', ''),
         campaignid=args.get('gad_campaignid', ''),
         adgroupid=args.get('adgroupid', ''),
         creative=args.get('creative', ''),
@@ -332,6 +334,8 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
             dns_origem=dns_origem,
             email=body.get('email', ''),
             gclid=body.get('gclid', ''),
+            wbraid=body.get('wbraid', ''),
+            gbraid=body.get('gbraid', ''),
             campaignid=body.get('campaignid', ''),
             adgroupid=body.get('adgroupid', ''),
             creative=body.get('creative', ''),
@@ -783,7 +787,8 @@ def gerar_cartao(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
         pedido_id = criar_pedido_web_unificado(
             produto_id=produto_id, phone_number_id=phone_number_id, contact_phone=_phone,
             contact_name=body.get('nome', ''), dns_origem=dns_origem, email=body.get('email', ''),
-            gclid=body.get('gclid', ''), campaignid=body.get('campaignid', ''),
+            gclid=body.get('gclid', ''), wbraid=body.get('wbraid', ''), gbraid=body.get('gbraid', ''),
+            campaignid=body.get('campaignid', ''),
             adgroupid=body.get('adgroupid', ''), creative=body.get('creative', ''),
             matchtype=body.get('matchtype', ''), device=body.get('device', ''),
             placement=body.get('placement', ''), video_id=body.get('video_id', ''),

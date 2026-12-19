@@ -43,7 +43,7 @@ São os nomes que o código já lê, então landings e checkout não mudam de co
 - O clique vale enquanto o rascunho existir (24 horas, o cookie do funil que já existe).
 - Último clique no rascunho (`rastrear_visita_funil`): clique novo troca campanha, `gclid` e `fbc` juntos. A venda vai para um canal só.
 - Clique do Google na mesma URL vence o da Meta.
-- Visita só com `wbraid` ou `gbraid`: troca a campanha e zera o `fbc` apenas se o pedido estiver com clique da Meta. Em qualquer outro caso, não muda nada, para não apagar um `gclid` que o pedido já tem. O site ainda não salva `wbraid` e `gbraid`; isso fica para outro trabalho.
+- `wbraid` e `gbraid` são o clique do Google no iPhone (no lugar do `gclid`) e valem como ele: desde 19/12/2026 o site os grava, e clique do Google diferente do gravado (`gclid`, `wbraid` e `gbraid` comparados juntos) é clique novo — troca a campanha e os três e zera o `fbc`. O mesmo clique (F5) não muda nada. A planilha do Google leva um só por linha: `gclid`, senão `wbraid`, senão `gbraid` (`fluxo_upload_google_ads.identificador_do_clique`).
 - Pedido criado sem rascunho (corpo do `gerar_pix` e do `gerar_cartao`) também captura o clique. Os templates `checkout.html`, `checkout-2.html`, `dicas-quimio.html` e `guia-paes-sem-gluten.html` mandam `wbraid`, `gbraid`, `fbclid` e `utm_source` em `utmData`.
 - Landing do WhatsApp (`persistir_lead`): a URL chega no corpo, e os parâmetros dela seguem a mesma regra. Falha ao gravar o clique nunca pode impedir a resposta com o número do WhatsApp.
 - IP (`X-Real-IP`, depois `remote_addr`) e navegador (`User-Agent`) são gravados ao finalizar o pedido, ou ao criar o lead. Falha aqui nunca derruba o checkout.
@@ -100,7 +100,7 @@ user_data:
 - `docs/META_CONVERSOES.md` para quem vai operar, e menção no `CLAUDE.md`.
 
 ## Fora do escopo
-Pixel, cookie de clique, `_fbp`, eventos além da compra, anúncio que abre o WhatsApp direto (`ctwa_clid`), retirar conversão após devolução, salvar `wbraid` e `gbraid` no site, mudanças no fluxo do Google e na exportação para a planilha, mudanças em `app/config.py` e no hook.
+Pixel, cookie de clique, `_fbp`, eventos além da compra, anúncio que abre o WhatsApp direto (`ctwa_clid`), retirar conversão após devolução, mudanças no fluxo do Google (exceto, desde 19/12/2026, um identificador do clique por linha na planilha) e na exportação para a planilha, mudanças em `app/config.py` e no hook.
 
 ## Cenários que os testes precisam cobrir
 
@@ -121,7 +121,7 @@ Pixel, cookie de clique, `_fbp`, eventos além da compra, anúncio que abre o Wh
 12. Rascunho da Meta, `fbclid` novo: troca o `fbc`.
 13. Rascunho da Meta, anúncio sem `fbclid` em outra campanha: troca a campanha e zera o `fbc`. Na mesma campanha: nada muda.
 14. Navegação sem parâmetros: nada muda.
-15. Rascunho com `gclid`, visita só com `wbraid` em outra campanha: **nada muda**, e o `gclid` fica.
+15. Rascunho com `gclid`, visita só com `wbraid`: clique novo do Google — grava o `wbraid`, zera o `gclid` e troca a campanha (até 18/12/2026 nada mudava, porque o site não salvava o `wbraid`).
 16. Rascunho da Meta, visita só com `wbraid` ou `gbraid`: troca a campanha e zera o `fbc`.
 17. Mesmo `gclid` de novo: nada muda.
 

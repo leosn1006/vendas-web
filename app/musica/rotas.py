@@ -297,14 +297,14 @@ def _veio_do_convite():
 
 
 def _rascunho_com_campanha():
-    """O rascunho do cookie do funil (24 h) ainda aberto e com campanha (GCLID, fbc ou campanha)? O convite não o
+    """O rascunho do cookie do funil (24 h) ainda aberto e com campanha (gclid/wbraid/gbraid, fbc ou campanha)? O convite não o
     reaproveita; o sem campanha sim (o F5 da landing não cria outro)."""
     cookie = request.cookies.get(f'pedido_web_{_pid()}', '')
     if not cookie.isdigit():
         return False
     from database import get_pedido_nao_finalizado
     pedido = get_pedido_nao_finalizado(int(cookie), _pid()) or {}
-    return bool(pedido.get('gclid') or pedido.get('fbc') or pedido.get('campaignid'))
+    return any(pedido.get(c) for c in ('gclid', 'wbraid', 'gbraid', 'fbc', 'campaignid'))
 
 
 def _rascunho_do_funil():
