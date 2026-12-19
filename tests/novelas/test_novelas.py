@@ -146,6 +146,18 @@ def test_player_mostra_os_cadeados_e_o_link_do_checkout_com_o_pedido(http):
     assert html.count('class="cap trancado"') == 9 and html.count('class="cap"') == 6
     assert '/pay2/23?ref=gclique1' in html
     assert 'cartão em até 2x' in html and 'R$ 10,90' in html
+    # A oferta vende o final, não a quantidade (16 a 18/12: a conta "R$ 1 por capítulo" afastava): sem "mais N
+    # capítulos"; o subtítulo é por novela, com padrão.
+    assert 'Descubra como essa história termina' in html and 'capítulos finais' not in html
+    assert 'Assista o final' not in html and '9 capítulos' not in html
+
+
+def test_subtitulo_da_oferta_vem_da_novela(http, monkeypatch):
+    c, estado = http
+    estado['pedido']('gclique1', 1012, 10)
+    monkeypatch.setitem(NOVELA, 'oferta_subtitulo', 'Ela vai descobrir tudo')
+    html = c.get('/novela/gclique1').get_data(as_text=True)
+    assert 'Ela vai descobrir tudo' in html and 'Descubra como essa história termina' not in html
 
 
 def test_destino_do_anuncio_nao_cria_pedido_ao_abrir(http):

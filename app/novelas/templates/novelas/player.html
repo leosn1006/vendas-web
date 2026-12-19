@@ -97,11 +97,11 @@
 
         <div class="camada oferta" id="camadaOferta">
             <h2>{{ novela.oferta_titulo or 'E agora?' }}</h2>
-            <p class="sub">Assista o final: mais {{ bloqueados }} capítulos</p>
+            {% if link_compra %}<p class="sub">{{ novela.oferta_subtitulo or 'Descubra como essa história termina' }}</p>{% endif %}
             {% if capa %}<img src="{{ url_for('static', filename='images/' + capa) }}" alt="{{ novela.titulo }}">{% endif %}
             {% if link_compra %}
             <p class="preco">{{ preco }}</p>
-            <p class="formas">Pix{% if parcelas > 1 %} ou cartão em até {{ parcelas }}x{% elif parcelas == 1 %} ou cartão{% endif %}</p>
+            <p class="formas">A história completa, até o último capítulo<br>Pix{% if parcelas > 1 %} ou cartão em até {{ parcelas }}x{% elif parcelas == 1 %} ou cartão{% endif %}</p>
             <button class="btn" id="btnComprar" type="button">Quero ver o final</button>
             {% else %}
             <p class="sub">Os próximos capítulos ainda não estão disponíveis.</p>
@@ -113,7 +113,7 @@
     <div class="lista">
         {% if not comprou and bloqueados and link_compra %}
         <div class="aviso-compra" id="avisoCompra" hidden>
-            <p>Gostou? Os {{ bloqueados }} capítulos finais estão esperando por você.</p>
+            <p>Gostou? O final da história está esperando por você.</p>
             <button class="btn" type="button" data-comprar>Quero ver o final · {{ preco }}</button>
         </div>
         {% endif %}

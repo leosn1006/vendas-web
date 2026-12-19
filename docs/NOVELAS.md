@@ -19,8 +19,10 @@ R$ 10,90 (Pix ou cartão em até 2x), produto **Novela de Bolso** (LB, sem NF-e 
 3. **Capítulos grátis**: no fim de cada um, o próximo começa sozinho em 3 s. A lista mostra ✓ nos assistidos e 🔒 nos
    pagos.
 4. **Oferta**: no fim do último grátis (e ao tocar num 🔒), a cena escurece e sobe a oferta:
-   - `oferta_titulo` ("E agora, Maria?");
-   - "mais N capítulos", a capa, o preço e as formas de pagamento;
+   - `oferta_titulo` ("E agora, Maria?") e `oferta_subtitulo` (NULL = "Descubra como essa história termina");
+   - a capa, o preço, "A história completa, até o último capítulo" e as formas de pagamento;
+   - a oferta vende **o final, não a quantidade**: até 18/12/2026 ela dizia "mais N capítulos", e a cliente fazia a
+     conta de R$ 1 por capítulo de 1 minuto;
    - o botão "Quero ver o final".
    - Não é pop-up e não tem preço "de" inventado.
 5. **Checkout** `/pay2/<produto>?ref=<guid>`: venda normal do site (1000, conversão com o valor real, e-mail de
@@ -78,7 +80,8 @@ fica fora do cross-sell, do follow-up e do WhatsApp (não tem `phone_number_id`)
 
 1. **Migration da novela**, no padrão da `121_novelas.sql`:
    - entregável `tipo='novela'` com as capas;
-   - linha em `novelas`: slug, título, sinopse, `capitulos_gratis`, `oferta_titulo`;
+   - linha em `novelas`: slug, título, sinopse, `capitulos_gratis`, `oferta_titulo` e, se quiser, `oferta_subtitulo`
+     (migration 122);
    - item **principal** no plano que a vende (hoje, um plano por novela no produto Novela de Bolso).
    - O admin não cria novela: o catálogo recusa e só edita nome e imagens.
 2. **Copiar os mp4 finais + .srt** para `storage/novelas/_entrada/<slug>/` (no servidor, via scp).
