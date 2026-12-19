@@ -205,7 +205,7 @@ class RepositorioMysql:
         linhas = db.execute_query(
             """SELECT mp.pedido_id FROM musica_pedidos mp
                JOIN musicas m ON m.id = mp.musica_id JOIN pedidos p ON p.id = mp.pedido_id
-               WHERE m.liberada_em IS NULL AND p.estado_id = %s
+               WHERE m.liberada_em IS NULL AND m.arquivos_apagados_em IS NULL AND p.estado_id = %s
                  AND p.data_pagamento >= NOW() - INTERVAL 30 DAY""", (_ESTADO_PAGO,), fetch_all=True) or []
         return [l['pedido_id'] for l in linhas]
 
@@ -431,6 +431,28 @@ class RepositorioMysql:
                                  WHERE mp.musica_id = m.id AND p.estado_id = %s)
                LIMIT 500""", (dias, _ESTADO_PAGO), fetch_all=True) or []
         return [dict(l) for l in linhas]
+
+    def arquivos_para_apagar(self, dias, limite=500):
+        """Não pagas cujos arquivos ainda estão no disco e cuja última geração (ou a criação) tem mais de `dias`: a
+        prévia refeita pela recuperação ou gerada dias depois do quiz conta da geração. Fora: o que está em andamento
+        (escrevendo/gerando/processando), pedido pago e pedido ligado à música
+        nos últimos `dias` (PIX estático não expira, cartão reconcilia até 7 dias, OXXO da Hotmart fica pendente) e
+        rascunho do admin ainda não aplicado (sai só com a linha, aos 90 dias)."""
+        linhas = db.execute_query(
+            """SELECT m.id, m.token FROM musicas m
+               WHERE m.liberada_em IS NULL AND m.arquivos_apagados_em IS NULL
+                 AND GREATEST(m.criado_em, COALESCE(m.gerando_desde, m.criado_em)) < NOW() - INTERVAL %s DAY
+                 AND m.status NOT IN ('escrevendo', 'gerando', 'processando')
+                 AND (m.rascunho_de IS NULL OR m.rascunho_usado_em IS NOT NULL)
+                 AND NOT EXISTS (SELECT 1 FROM musica_pedidos mp JOIN pedidos p ON p.id = mp.pedido_id
+                                 WHERE mp.musica_id = m.id
+                                   AND (p.estado_id = %s OR mp.criado_em >= NOW() - INTERVAL %s DAY))
+               ORDER BY m.id LIMIT %s""", (dias, _ESTADO_PAGO, dias, int(limite)), fetch_all=True) or []
+        return [dict(l) for l in linhas]
+
+    def marcar_arquivos_apagados(self, musica_id):
+        db.execute_query("UPDATE musicas SET arquivos_apagados_em = NOW(), atualizado_em = atualizado_em "
+                         "WHERE id = %s AND liberada_em IS NULL", (musica_id,))
 
     def apagar(self, musica_id):
         db.execute_query("DELETE FROM musicas WHERE id = %s AND liberada_em IS NULL", (musica_id,))

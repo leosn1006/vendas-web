@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 bp = Blueprint('musica', __name__, url_prefix='/musica', template_folder='templates', static_folder='static',
                static_url_path='/static')
 
-ATUALIZADO_LEGAL = '21 de novembro de 2026'
+ATUALIZADO_LEGAL = '19 de dezembro de 2026'
 
 
 # ================================================================ utilidades
@@ -378,6 +378,8 @@ def pagina_previa(token):
         return _nao_encontrada()
     if musica['liberada_em']:
         return redirect(_rota('pagina_presente', token=token))
+    if musica.get('arquivos_apagados_em'):   # não paga, arquivos apagados aos 7 dias (limpar_antigas)
+        return render_template('musica/legal.html', pagina='previa_expirada', atualizado=_atualizado_legal()), 410
     return render_template('musica/pedido.html', token=token)
 
 

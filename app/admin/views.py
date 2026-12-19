@@ -3241,7 +3241,8 @@ def _funil_previas(produto_id, data_ini, data_fim):
     """Música: clientes que fizeram prévia no período (músicas criadas nele, sem os ajustes pós-venda) por faixa de
     prévias vistas (1, 2, 3, 4+ = 1 por música + outras versões; as novas tentativas automáticas não contam), quantas
     compraram e o ApiFrame delas (créditos de musica_geracoes). A cliente = e-mail (ou WhatsApp); música sem os dois
-    fica à parte. Só cobre 90 dias: as músicas não pagas são apagadas depois disso (limpar_antigas). None em erro."""
+    fica à parte. Só cobre 90 dias: as linhas das não pagas são apagadas depois disso (limpar_antigas; os arquivos
+    saem aos 7 dias, a linha fica). None em erro."""
     from custos_variaveis import usd_por_credito
     from musica import config as config_musica
     try:

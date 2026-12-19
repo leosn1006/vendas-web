@@ -1,11 +1,11 @@
 {% extends "musica/musica_base.html" %}
 {# MODELO: revisar com um advogado antes de publicar. Os dados da empresa vêm da configuração fiscal ligada ao
    produto (nfe_config_id → nfe_configuracao: a LBE); o e-mail, do remetente do produto. Também serve as telas
-   "não encontrada" e "liberando". #}
+   "não encontrada", "prévia expirada" e "liberando". #}
 {% set empresa = dominio_cfg.razao_social or "[RAZÃO SOCIAL]" %}
 {% set cnpj = dominio_cfg.cnpj or "[CNPJ]" %}
 {% set email = dominio_cfg.email_suporte or "[E-MAIL DE SUPORTE]" %}
-{% block titulo %}{{ {"termos": t('legal.titulo_termos'), "privacidade": t('legal.titulo_privacidade'), "liberando": t('legal.titulo_liberando')}.get(pagina, t('legal.titulo_nao_encontrada')) }} · {{ marca }}{% endblock %}
+{% block titulo %}{{ {"termos": t('legal.titulo_termos'), "privacidade": t('legal.titulo_privacidade'), "liberando": t('legal.titulo_liberando'), "previa_expirada": t('legal.titulo_previa_expirada')}.get(pagina, t('legal.titulo_nao_encontrada')) }} · {{ marca }}{% endblock %}
 {% block estilo %}
 <style>
 .legal{max-width:760px;margin:0 auto;padding:0 20px 72px}
@@ -28,6 +28,10 @@
   <h1>{{ t('legal.nao_encontrada') }}</h1>
   <p>{{ t('legal.nao_encontrada_sub') }}</p>
   <p><a class="botao" href="{{ rota('inicio') }}">{{ t('legal.criar_uma') }}</a></p>
+{% elif pagina == "previa_expirada" %}
+  <h1>{{ t('legal.previa_expirada') }}</h1>
+  <p>{{ t('legal.previa_expirada_sub') }}</p>
+  <p><a class="botao" href="{{ rota('criar') }}">{{ t('legal.criar_nova') }}</a></p>
 {% elif pagina == "sem_lembretes" %}
   <h1>{{ t('legal.sem_lembretes') }}</h1>
   <p>{{ t('legal.sem_lembretes_sub') }}</p>

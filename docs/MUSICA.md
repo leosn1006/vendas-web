@@ -208,7 +208,7 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
   Custo = créditos × `APIFRAME_USD_POR_CREDITO` × PTAX × (1 + `APIFRAME_IOF`/100).
 - **SMS:** `sms_envios` que saíram (`enviado_em` preenchido, a mesma regra de Admin → SMS enviados, inclusive o que a
   operadora recusou depois) × `SMS_CUSTO_UNITARIO` (resposta recebida custa R$ 0,12 na Comtele e fica de fora: é pouco).
-- **Sem FK para `musicas`:** as músicas não pagas são apagadas depois de 90 dias (`limpar_antigas`) e o custo delas tem
+- **Sem FK para `musicas`:** as linhas das não pagas são apagadas depois de 90 dias (`limpar_antigas`) e o custo delas tem
   de ficar. O funil por cliente, que lê `musicas`, só cobre esses 90 dias. A tabela não guarda e-mail nem telefone.
 - **Passado:** a migration 117 estimou as gerações desde 20/11/2026 (início do ciclo do financeiro) a partir de
   `musicas.geracoes` menos as linhas que o código já gravou (`estimado = 1`, motivo `estimado`). Fica um pouco abaixo
@@ -464,7 +464,28 @@ o pico das datas fortes). Arquivos em `storage/musica/<token>/` (privado, volume
 
 **Rotinas (beat):** `musica.manutencao` (5 min: presentes na hora marcada, destravar tarefa perdida, reconciliar
 pagos), `musica.lembretes` (a cada 5 min; ver "Lembretes"),
-`musica.limpeza` (04h13: apaga músicas não compradas de 90+ dias, banco e disco — promessa da privacidade).
+`musica.limpeza` (04h13; ver "Limpeza").
+
+**Limpeza (dois tempos, desde 19/12/2026):** em 18 e 19/12 o disco de 150 GB lotou duas vezes (Redis em MISCONF, site
+~12 h fora): 72 dos 90 GB de `storage/musica` eram de músicas não pagas, guardadas por 90 dias. Agora:
+1. **aos 7 dias** (`MUSICA_DIAS_ARQUIVOS_NAO_PAGAS`) saem só os **arquivos** da não paga e `musicas.arquivos_apagados_em`
+   (migration 123) marca a prévia como expirada: `/p/<token>` mostra "Esta prévia expirou" (410, com o botão para
+   criar outra) e `musica_para_checkout` recusa (o nosso checkout e o da Hotmart). Em dez/2026, 99,8% das compras
+   aconteceram até o 7º dia (máximo 11) e os lembretes param no 3º. Ficam: pedido pago, pedido ligado à música nos
+   últimos 7 dias (PIX estático não expira, cartão reconcilia até 7 dias, OXXO pendente) e rascunho do admin ainda não
+   aplicado. Em lotes de 500 até acabar (teto `MUSICA_LIMPEZA_MAX_POR_RODADA`, 10 mil): um dia sem rodar é recuperado
+   no seguinte. O prazo conta da última geração (`gerando_desde`) quando ela é mais nova que o quiz (prévia refeita
+   pela recuperação, cliente que voltou dias depois) e nada em andamento (escrevendo/gerando/processando) é tocado.
+   Cada música é relida antes de apagar (paga no meio da rodada fica). Prévia expirada não gera de novo (gerar, outra
+   versão e ajuste recusam com 410). Pagamento que chegar depois da limpeza **não libera** (seria uma área da compra
+   sem áudio): `liberar_do_pedido` avisa a equipe ("pago depois que a prévia expirou") e a reconciliação
+   (`pagas_sem_liberar`) deixa de insistir → atendimento refaz pelo admin ou devolve. Obs.: o aviso à equipe hoje só
+   vai para o log (`[MUSICA][ALERTA]`), porque o WhatsApp da equipe está desligado;
+2. **aos 90 dias** (`DIAS_GUARDAR_NAO_PAGAS`) sai a **linha** (promessa da privacidade). A linha fica até lá porque o
+   funil de prévias, a origem das vendas e a recompra contam as não pagas.
+
+As pagas crescem ~8 GB/semana e não são apagadas (as duas versões completas são o que a cliente compra): a
+solução de espaço para elas (Volume na Hetzner) está pendente.
 
 **Custo e abuso:** cada quiz custa uma letra na OpenAI e cada prévia uma geração (~11 créditos). Limites por e-mail
 ou IP em 24 h: `MUSICA_LIMITE_LETRAS_DIA` (5 quizzes) e `MUSICA_LIMITE_PREVIAS_DIA` (3 músicas — conta só o que a

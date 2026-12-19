@@ -26,6 +26,7 @@ class RepositorioMemoria:
 
     def __init__(self):
         self.musicas, self.vinculos, self.pedidos, self.itens = {}, {}, {}, {}
+        self.vinculos_em = {}   # musica_pedidos.criado_em por pedido (limpeza: pedido recente segura os arquivos)
         self.geracoes_24h = 0
         self.geracoes_registradas = []   # musica_geracoes: (musica_id, produto_id, job_id, motivo, creditos)
         self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
@@ -53,6 +54,7 @@ class RepositorioMemoria:
             'comprador_wa_em': None, 'criado_em': self.agora or datetime.now(),
             'rascunho_de': None, 'rascunho_usado_em': None, 'refeita_em': None,
             'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0, 'origem': origem,
+            'arquivos_apagados_em': None,
         }
         return dict(self.musicas[mid])
 
@@ -106,6 +108,7 @@ class RepositorioMemoria:
 
     def vincular_pedido(self, musica_id, pedido_id):
         self.vinculos[pedido_id] = musica_id
+        self.vinculos_em.setdefault(pedido_id, self.agora or datetime.now())
 
     def pedido_pago(self, pedido_id):
         p = self.pedidos.get(pedido_id)
@@ -155,7 +158,8 @@ class RepositorioMemoria:
 
     def pagas_sem_liberar(self):
         return [pid for pid, mid in self.vinculos.items()
-                if self.pedido_pago(pid) and not self.musicas[mid]['liberada_em']]
+                if self.pedido_pago(pid) and not self.musicas[mid]['liberada_em']
+                and not self.musicas[mid]['arquivos_apagados_em']]
 
     def presentes_para_enviar(self):
         agora = datetime.now()
@@ -321,6 +325,24 @@ class RepositorioMemoria:
 
     def nao_pagas_antigas(self, dias):
         return []
+
+    def arquivos_para_apagar(self, dias, limite=500):
+        agora = self.agora or datetime.now()
+        limite_data = agora - timedelta(days=dias)
+
+        def segura(m):   # pedido pago ou ligado à música nos últimos `dias`
+            return any(mid == m['id'] and ((self.pedidos.get(pid) or {}).get('estado_id') == 1000
+                                           or self.vinculos_em.get(pid, agora) >= limite_data)
+                       for pid, mid in self.vinculos.items())
+        return [{'id': m['id'], 'token': m['token']} for m in sorted(self.musicas.values(), key=lambda m: m['id'])
+                if not m['liberada_em'] and not m['arquivos_apagados_em']
+                and max(m['criado_em'], m['gerando_desde'] or m['criado_em']) < limite_data
+                and m['status'] not in ('escrevendo', 'gerando', 'processando')
+                and (not m['rascunho_de'] or m['rascunho_usado_em']) and not segura(m)][:limite]
+
+    def marcar_arquivos_apagados(self, musica_id):
+        if not self.musicas[musica_id]['liberada_em']:
+            self.musicas[musica_id]['arquivos_apagados_em'] = self.agora or datetime.now()
 
     def apagar(self, musica_id):
         self.musicas.pop(musica_id, None)

@@ -50,6 +50,10 @@ PREVIA_SEGUNDOS = _int('MUSICA_PREVIA_SEGUNDOS', 40)
 MAX_TENTATIVAS_GERACAO = 3      # se o gerador falhar, tenta de novo até este total
 MINUTOS_PARA_TRAVA = 6          # geração que passa disso é tratada como falha (e tenta de novo)
 DIAS_GUARDAR_NAO_PAGAS = 90     # promessa da política de privacidade
+# Limpeza em dois tempos (docs/MUSICA.md "Limpeza"): aos N dias saem os ARQUIVOS da não paga (a prévia expira; dez/2026:
+# 99,8% das compras até o 7º dia, os lembretes param no 3º); a linha só sai aos DIAS_GUARDAR_NAO_PAGAS (funil e origem).
+DIAS_GUARDAR_ARQUIVOS_NAO_PAGAS = _int('MUSICA_DIAS_ARQUIVOS_NAO_PAGAS', 7)
+LIMPEZA_MAX_POR_RODADA = _int('MUSICA_LIMPEZA_MAX_POR_RODADA', 10000)   # teto da rodada diária (lotes de 500)
 
 # A cliente ajusta a música já paga (docs/MUSICA.md "A cliente ajusta a música"): uma vez grátis, nos dias depois da
 # compra; até N pedidos de ajuste da letra antes de criar; e novas tentativas se o gerador falhar de vez.

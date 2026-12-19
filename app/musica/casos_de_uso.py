@@ -62,6 +62,13 @@ def _bloquear_se_comprada(musica):
         raise Recusa('Esta música já foi comprada.')
 
 
+def _bloquear_se_expirada(musica):
+    """Prévia expirada (limpar_antigas apagou os arquivos): nada de gerar de novo — gastaria crédito e deixaria
+    arquivos que a limpeza já não vê (aba aberta desde antes, POST direto na API)."""
+    if musica.get('arquivos_apagados_em') and not musica['liberada_em']:
+        raise Recusa('Esta prévia expirou. Crie uma nova música.', 410)
+
+
 # ============================================================== antes de pagar
 
 # Microfone da tela de lembranças: formatos do MediaRecorder (webm/opus no Android, mp4 no iPhone) e os que o Whisper
@@ -139,6 +146,7 @@ def escrever_letra(s, musica_id, ajuste=None, devolver=False):
 
 def pedir_ajuste(s, token, ajuste):
     musica = _musica(s, token)
+    _bloquear_se_expirada(musica)
     ajuste = (ajuste or '').strip()[:800]
     if musica['status'] != m_.LETRA_PRONTA or not ajuste:
         raise Recusa('Escreva o que você quer mudar na letra.')
@@ -171,6 +179,7 @@ def _mandar_gerar(s, musica, motivo):
 def gerar(s, token, ip):
     """'Criar a música': cada geração custa crédito, então tem limite por e-mail/IP e trava contra clique duplo."""
     musica = _musica(s, token)
+    _bloquear_se_expirada(musica)
     if musica['status'] != m_.LETRA_PRONTA:
         raise Recusa('Esta música já está sendo criada.')
     if s.repositorio.geracoes_recentes(musica['email'], ip) >= config.LIMITE_PREVIAS_DIA:
@@ -189,6 +198,7 @@ def gerar(s, token, ip):
 def outra_versao(s, token):
     musica = _musica(s, token)
     _bloquear_se_comprada(musica)
+    _bloquear_se_expirada(musica)
     if musica['status'] != m_.PREVIA_PRONTA or musica['outras_versoes'] >= config.LIMITE_OUTRA_VERSAO:
         raise Recusa('Não dá para criar outra versão desta música.')
     if not s.repositorio.trocar_status(musica['id'], m_.PREVIA_PRONTA, m_.GERANDO):
@@ -291,6 +301,7 @@ def musica_para_checkout(s, token, produto_id):
         raise Recusa('Não encontramos a sua música. Volte para a página da prévia e clique em comprar de novo.')
     if musica['liberada_em']:
         raise Recusa('Esta música já foi comprada. Veja o seu e-mail.')
+    _bloquear_se_expirada(musica)   # limpar_antigas apagou os arquivos: não há o que vender
     if musica['status'] != m_.PREVIA_PRONTA:
         raise Recusa('A sua música ainda não ficou pronta. Volte para a página da prévia.')
     return musica
@@ -328,6 +339,13 @@ def liberar_do_pedido(s, pedido_id) -> bool:
         return False
     if not musica:
         s.notificador.equipe(f'Pedido #{pedido_id} pago com música, mas sem música ligada a ele')
+        return False
+    if musica.get('arquivos_apagados_em') and not musica['liberada_em']:
+        # Pagou depois que a limpeza apagou os arquivos (PIX estático pago tarde, raro): liberar mandaria uma área da
+        # compra sem áudio. Fica sem liberar (fora da reconciliação: pagas_sem_liberar) para o atendimento refazer
+        # pelo admin ou devolver.
+        s.notificador.equipe(f"Pedido #{pedido_id} pago depois que a prévia da música #{musica['id']} expirou "
+                             f"(arquivos apagados): refazer pelo admin ou devolver")
         return False
     if not s.repositorio.marcar_liberada(musica['id'], pedido_id):
         if musica['liberada_em'] and musica['pedido_id'] != pedido_id:
@@ -1376,14 +1394,38 @@ def parar_lembretes(s, token) -> bool:
     return True
 
 
-def limpar_antigas(s) -> int:
-    """Músicas não compradas há mais de 90 dias: apaga do banco e do disco (promessa da política de privacidade)."""
-    apagadas = 0
+def limpar_antigas(s) -> dict:
+    """Limpeza diária das não compradas, em dois tempos (docs/MUSICA.md "Limpeza"):
+    1. aos DIAS_GUARDAR_ARQUIVOS_NAO_PAGAS (7): só os ARQUIVOS saem e a música fica marcada como expirada (a página da
+       prévia avisa, o checkout recusa). Em lotes, até acabar ou bater o teto da rodada: o acumulado de quando o prazo
+       era 90 dias (~6 mil) sai de uma vez, e um dia sem rodar (worker parado) é recuperado no seguinte;
+    2. aos DIAS_GUARDAR_NAO_PAGAS (90): a linha sai do banco (promessa da política de privacidade).
+    Cada música é relida antes de apagar: a que foi paga entre a consulta e o apagamento fica."""
+    arquivos = 0
+    vistas = set()
+    while arquivos < config.LIMPEZA_MAX_POR_RODADA:
+        lote = [m for m in s.repositorio.arquivos_para_apagar(config.DIAS_GUARDAR_ARQUIVOS_NAO_PAGAS) if m['id'] not in vistas]
+        if not lote:
+            break
+        for item in lote:
+            vistas.add(item['id'])
+            musica = s.repositorio.por_id(item['id'])
+            if not musica or musica['liberada_em'] or musica.get('arquivos_apagados_em'):
+                continue
+            s.arquivos.apagar(musica['token'])
+            s.repositorio.marcar_arquivos_apagados(musica['id'])
+            arquivos += 1
+            if arquivos >= config.LIMPEZA_MAX_POR_RODADA:
+                break
+    linhas = 0
     for musica in s.repositorio.nao_pagas_antigas(config.DIAS_GUARDAR_NAO_PAGAS):
         s.arquivos.apagar(musica['token'])
         s.repositorio.apagar(musica['id'])
-        apagadas += 1
-    return apagadas
+        linhas += 1
+    resultado = {'arquivos_apagados': arquivos, 'linhas_apagadas': linhas}
+    if arquivos or linhas:
+        logger.info(f'[MUSICA] Limpeza: {resultado}')
+    return resultado
 
 
 
