@@ -1,0 +1,68 @@
+{% extends "musica/musica_base.html" %}
+{# A página da música (/musica/compra/<guid>) enquanto o Pix não confirma (pedido 1002; docs/MUSICA.md "Pagamento
+   esperando o banco"): a tela do Pix leva para cá depois de 8 min sem confirmação, e o mesmo link está no e-mail de
+   entrega. Nada da música aparece aqui (nem áudio nem letra). Confere sozinha e, quando o banco confirma, recarrega
+   e vira a área da compra. O botão reabre o MESMO pedido no checkout (mesmo QR): nunca um pedido novo. #}
+{% block titulo %}{{ t('aguardando.titulo') }} · {{ marca }}{% endblock %}
+{% block estilo %}
+<style>
+.aguardando{text-align:center;padding:40px 0;max-width:560px;margin:0 auto}
+.aguardando .icone{font-size:3rem;color:var(--cor)}
+.girando{animation:gira 1.6s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+.aguardando .email{font-weight:700;color:var(--texto);word-break:break-all}
+.aguardando .ja-pagou{font-size:1.1rem;font-weight:600;margin:20px 0}
+.aguardando .lento{background:#fff6e0;border:1px solid #f0c36d;color:#7a5200;border-radius:12px;padding:14px 16px;
+  margin:20px 0;text-align:left}
+.aguardando .pagar{margin-top:36px;padding-top:20px;border-top:1px solid var(--linha, #eee)}
+.aguardando .pagar p{margin-bottom:10px}
+.aguardando [hidden]{display:none}
+</style>
+{% endblock %}
+{% block conteudo %}
+<section class="aguardando" aria-live="polite">
+  <i class="ti ti-loader-2 girando icone" aria-hidden="true"></i>
+  <h1>{{ t('aguardando.h1') }}</h1>
+  {% set partes = t('aguardando.sub').split('{email}') %}
+  <p class="suave">{{ partes[0] }}<span class="email">{{ email }}</span>{{ partes[1] if partes|length > 1 else '' }}</p>
+  <p class="ja-pagou">{{ t('aguardando.ja_pagou') }}</p>
+  <p class="lento" id="lento" hidden><i class="ti ti-clock" aria-hidden="true"></i> {{ t('aguardando.lento') }}</p>
+  <p class="suave" id="atualize" hidden>{{ t('aguardando.atualize') }}</p>
+  <div class="pagar">
+    <p class="suave">{{ t('aguardando.ainda_nao_pagou') }}</p>
+    <a class="botao secundario" href="{{ link_pagamento }}">{{ t('aguardando.voltar_qr') if veio_do_pix else t('aguardando.abrir_pagamento') }}</a>
+  </div>
+</section>
+{% endblock %}
+{% block script %}
+<script>
+(function () {
+  // A cada 20 s na primeira meia hora, depois a cada 60 s, por até 2 h (aba esquecida não fica perguntando para
+  // sempre). Ao voltar para a aba (saiu para o app do banco), confere na hora.
+  const URL_STATUS = {{ rota('status_compra', guid=guid)|tojson }};
+  const inicio = Date.now(), MEIA_HORA = 30 * 60000, DUAS_HORAS = 120 * 60000;
+  let timer = null, conferindo = false;
+  // O botão de pagamento reabre o checkout por ?pedido=, que não recebe o guid da API: fica no aparelho.
+  try { localStorage.setItem("guidPedido:" + {{ pedido_id|tojson }}, {{ guid|tojson }}); } catch (e) {}
+  async function confere() {
+    if (conferindo) return;            // a conferência em andamento agenda a próxima
+    clearTimeout(timer);
+    if (Date.now() - inicio > DUAS_HORAS) { document.getElementById("atualize").hidden = false; return; }
+    conferindo = true;
+    try {
+      const r = await fetch(URL_STATUS, {credentials: "same-origin", cache: "no-store"});
+      if (r.status === 404) { location.reload(); return; }   // o pedido mudou (cancelado etc.): a página explica
+      const d = await r.json();
+      if (d.pago) { location.reload(); return; }
+      document.getElementById("lento").hidden = !d.banco_lento;
+    } catch (e) { /* rede instável: tenta de novo */ }
+    conferindo = false;
+    timer = setTimeout(confere, Date.now() - inicio < MEIA_HORA ? 20000 : 60000);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") confere();
+  });
+  timer = setTimeout(confere, 3000);
+})();
+</script>
+{% endblock %}

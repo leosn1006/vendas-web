@@ -26,6 +26,8 @@ _CONTAS = {
     },
 }
 
+TENANTS = tuple(_CONTAS)
+
 
 def _conta(tenant_slug: str) -> dict:
     conta = _CONTAS.get(tenant_slug)
@@ -34,20 +36,43 @@ def _conta(tenant_slug: str) -> dict:
     return conta
 
 
+def _consultar(tenant_slug: str, url: str, **kwargs):
+    """requests.get de uma consulta de Pix ao BB, registrando a saúde da conta (bb_saude): timeout/conexão, 401/403/
+    429/5xx = falha; resposta (achou ou 404) = sucesso. Erros de rede continuam subindo para quem chamou."""
+    import bb_saude
+    try:
+        resp = requests.get(url, **kwargs)
+    except requests.RequestException as e:
+        bb_saude.registrar_erro(tenant_slug, type(e).__name__)
+        raise
+    if resp.ok or resp.status_code == 404:
+        bb_saude.registrar_sucesso(tenant_slug)
+    elif bb_saude.eh_falha(resp.status_code):
+        bb_saude.registrar_erro(tenant_slug, f'HTTP {resp.status_code}')
+    return resp
+
+
 def _get_token(tenant_slug: str = 'lsn-livros') -> str:
     """Obtém access_token via OAuth Basic (com mTLS) para a conta informada."""
+    import bb_saude
     conta = _conta(tenant_slug)
-    resp = requests.post(
-        _OAUTH_URL,
-        data={'grant_type': 'client_credentials', 'scope': 'pix.read'},
-        headers={
-            'Authorization': f"Basic {conta['basic']}",
-            'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        cert=(conta['cert_pem'], conta['cert_key']),
-        timeout=10,
-    )
+    try:
+        resp = requests.post(
+            _OAUTH_URL,
+            data={'grant_type': 'client_credentials', 'scope': 'pix.read'},
+            headers={
+                'Authorization': f"Basic {conta['basic']}",
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            cert=(conta['cert_pem'], conta['cert_key']),
+            timeout=10,
+        )
+    except requests.RequestException as e:
+        bb_saude.registrar_erro(tenant_slug, f'token: {type(e).__name__}')
+        raise
     if not resp.ok:
+        if bb_saude.eh_falha(resp.status_code):
+            bb_saude.registrar_erro(tenant_slug, f'token: HTTP {resp.status_code}')
         logger.error(f'[BB-PIX][{tenant_slug}] Erro ao obter token {resp.status_code}: {resp.text}')
     resp.raise_for_status()
     logger.debug(f'[BB-PIX][{tenant_slug}] Token obtido com sucesso')
@@ -75,8 +100,8 @@ def consultar_todos_pix(inicio: datetime, fim: datetime, tenant_slug: str = 'lsn
     pagina = 0
 
     while True:
-        resp = requests.get(
-            f'{_API_URL}/pix',
+        resp = _consultar(
+            tenant_slug, f'{_API_URL}/pix',
             params={
                 'inicio':                   inicio.isoformat(),
                 'fim':                      fim.isoformat(),
@@ -129,8 +154,8 @@ def consultar_pix_por_txid(txid: str, inicio: datetime, fim: datetime,
     """
     conta = _conta(tenant_slug)
     token = token or _get_token(tenant_slug)
-    resp = requests.get(
-        f'{_API_URL}/pix',
+    resp = _consultar(
+        tenant_slug, f'{_API_URL}/pix',
         params={
             'txid':                     txid,
             'inicio':                   inicio.isoformat(),
@@ -180,8 +205,8 @@ def consultar_devolucoes_pix(inicio: datetime, fim: datetime, tenant_slug: str =
     pagina = 0
 
     while True:
-        resp = requests.get(
-            f'{_API_URL}/pix-bb/devolucoes',
+        resp = _consultar(
+            tenant_slug, f'{_API_URL}/pix-bb/devolucoes',
             params={
                 'inicio':                   inicio.isoformat(),
                 'fim':                      fim.isoformat(),

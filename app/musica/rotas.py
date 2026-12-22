@@ -457,11 +457,49 @@ def previa(token, numero):
     return send_file(arquivo, mimetype='audio/mpeg', conditional=True, max_age=0)
 
 
+def _pagina_aguardando(guid, pedido, musica):
+    """A página da música enquanto o Pix não confirma: a espera, sem nada da música. O botão volta para o MESMO
+    pedido no checkout (?pedido=, que reabre o mesmo QR): "Voltar para o QR Code" para quem veio da tela do Pix
+    (?de=pix), "Abrir o pagamento" para quem chegou por outro caminho (link salvo, e-mail)."""
+    from web.links import link_checkout
+    _usar_idioma_da_musica(musica)
+    plano = {'slug': pedido['plano_slug'], 'padrao': False} if pedido.get('plano_slug') else None
+    return render_template('musica/aguardando.html', guid=guid, pedido_id=pedido['id'], email=_email_mascarado(pedido.get('email')),
+                           veio_do_pix=request.args.get('de') == 'pix',
+                           link_pagamento=link_checkout(pedido['produto_id'], plano, pedido=pedido['id'],
+                                                        musica=musica['token']))
+
+
+def _email_mascarado(email):
+    """'pa•••••@gmail.com': ela reconhece o e-mail que digitou, mas a página de espera (pedido ainda não pago, guid
+    alcançável por /api/v1/pix/pedido/<id>) não expõe o e-mail inteiro de ninguém."""
+    usuario, _, dominio = (email or '').strip().partition('@')
+    if not dominio:
+        return ''
+    return f"{usuario[:2]}{'•' * max(3, len(usuario) - 2)}@{dominio}"
+
+
+@bp.get('/compra/<guid>/status')
+def status_compra(guid):
+    """A página de espera confere aqui (a cada 20–60 s): pago? banco lento? Pergunta ao BB pelo mesmo caminho da tela
+    do Pix (web.checkout.verificar_pagamento), com as mesmas proteções (bb_saude)."""
+    pedido = servicos().repositorio.pedido_por_guid(guid) if guid else None
+    if not pedido or pedido['estado_id'] not in (1000, uc.ESTADO_AGUARDANDO_PIX):
+        return jsonify(pago=False), 404
+    if pedido['estado_id'] == 1000:
+        return jsonify(pago=True)
+    from web.checkout import verificar_pagamento
+    resultado = verificar_pagamento(str(pedido['id']))
+    return jsonify(pago=bool(resultado.get('pago')), banco_lento=bool(resultado.get('banco_lento')))
+
+
 @bp.get('/compra/<guid>')
 def pagina_compra(guid):
     """Área de quem comprou: ouvir e baixar, cartão QR, presente por e-mail, fotos do videoclipe."""
     try:
         pedido, musica, recursos = uc.compra(servicos(), guid)
+    except uc.Aguardando as a:
+        return _pagina_aguardando(guid, a.pedido, a.musica)
     except Recusa as r:
         if r.status == 409:
             return render_template('musica/legal.html', pagina='liberando', atualizado=_atualizado_legal()), 409

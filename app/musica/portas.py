@@ -106,6 +106,9 @@ class Repositorio(Protocol):
     def presente_wa_sem_wamid(self, telefone: str) -> bool:
         """Há presente_surpresa saindo agora (há poucos minutos) para este número, ainda sem wamid gravado?"""
     def candidatas_lembrete(self) -> list[dict]: ...
+    def cobranca_liberada(self, produto_id: int) -> bool:
+        """Pode mandar lembrete de pagamento (etapa checkout) deste produto? Não enquanto o BB da conta do Pix está
+        com problema ou ainda sem uma reserva completa depois da falha (bb_saude.pode_avisar_cobranca)."""
     def series_lembrete(self) -> dict:
         """{(chave_email, etapa): {'inicio', 'desde', 'enviados', 'ultimo_em', 'musica_id', 'musica_status'}} das
         séries recentes (musica_id/_status: a música da vez e em que pé ela está — sem eles a troca de música não

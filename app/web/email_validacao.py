@@ -124,7 +124,53 @@ def _consultar_dns(dominio: str):
         return None
 
 
+# Os grandes: um domínio a 1 letra deles ("gemail.com", "gmial.com") é quase sempre erro de digitação.
+GRANDES = ['gmail.com', 'hotmail.com', 'outlook.com', 'hotmail.com.br', 'yahoo.com.br']
+
+
+def _uma_letra(a: str, b: str) -> bool:
+    """A 1 letra: uma a mais, a menos, trocada ou duas vizinhas invertidas ("gmial" = "gmail")."""
+    if _levenshtein(a, b) == 1:
+        return True
+    if len(a) != len(b):
+        return False
+    dif = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    return len(dif) == 2 and dif[1] == dif[0] + 1 and a[dif[0]] == b[dif[1]] and a[dif[1]] == b[dif[0]]
+
+
+def email_suspeito(email: str) -> str | None:
+    """E-mail com cara de erro, mas que pode existir (por isso a tela só pede confirmação; o servidor nunca bloqueia)
+    — dez/2026: "adrielerodriguesoutlook.com@gmail.com" pagou e nunca recebeu a música. Devolve o e-mail sugerido:
+      1. provedor antes do @: "fulanaoutlook.com@gmail.com" / "fulana.gmail.com@gmail.com" → "fulana@outlook.com"
+      2. quase um dos grandes: "fulana@gemail.com" → "fulana@gmail.com"
+    Mesma regra de emailSuspeito em static/js/email-validacao.js (o teste confere os dois com a mesma tabela)."""
+    e = (email or '').strip().lower()
+    if '@' not in e:
+        return None
+    usuario, dominio = e.split('@', 1)
+    provedores = sorted((d for d in DOMINIOS_COMUNS if len(usuario) > len(d) and usuario.endswith(d)), key=len,
+                        reverse=True)
+    if provedores:
+        resto = usuario[:-len(provedores[0])].rstrip('._-')
+        if resto:
+            return f'{resto}@{provedores[0]}'
+    if dominio not in DOMINIOS_COMUNS:
+        grande = next((d for d in GRANDES if _uma_letra(dominio, d)), None)
+        if grande:
+            return f'{usuario}@{grande}'
+    return None
+
+
 def validar_email(email: str) -> dict:
+    """validar_formato_e_dominio + `sugestao_email` (e-mail suspeito, só informativo: nunca bloqueia — a confirmação
+    é da tela, static/js/email-validacao.js confirmarSeSuspeito)."""
+    resultado = validar_formato_e_dominio(email)
+    sugerido = email_suspeito(email) if resultado['valido'] else None
+    resultado['sugestao_email'] = sugerido if sugerido and sugerido != (email or '').strip().lower() else None
+    return resultado
+
+
+def validar_formato_e_dominio(email: str) -> dict:
     """
     Retorna {'valido': bool, 'motivo': str|None, 'sugestao': str|None}.
 

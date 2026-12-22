@@ -39,6 +39,12 @@ O admin recusa recurso no papel errado e item de música no plano padrão de pro
 - **Liberação:** `tasks.enviar_email_entrega` chama `musica.liberar_do_pedido` (ponto único, como os apps). Redes de
   segurança: a página da compra e `musica.manutencao` (beat, 5 min). Liberada = `musicas.liberada_em` + `pedido_id`.
 - **E-mail de entrega:** o mesmo do sistema, com o botão "🎵 Ouvir minha música" para a área da compra.
+- **Pagamento esperando o banco (desde dez/2026, `docs/PIX_CONFIRMACAO.md`):** o `guid` do pedido vai na resposta do
+  Pix (só planos de música). Sem confirmação em 8 min, a tela do Pix leva para `/musica/compra/<guid>?de=pix`. Com o
+  pedido em 1002, `uc.compra` levanta `Aguardando` e a página mostra só a espera (`aguardando.html`: nada da música, o
+  e-mail mascarado, o aviso de banco lento). Ela confere sozinha em `/compra/<guid>/status` e recarrega quando pagar.
+  O botão reabre o **mesmo** pedido no checkout: "Voltar para o QR Code" para quem veio da tela (`?de=pix`), "Abrir o
+  pagamento" para quem chegou de outro jeito. Outros estados não pagos continuam "não encontrada".
 - **Presente por e-mail (e/ou WhatsApp, ver a seção WhatsApp):** o e-mail sempre com cópia (cc) para quem comprou. Se não chegar (erro no envio, ou devolução do
   servidor de quem recebe — quase sempre caixa lotada — que a leitura da caixa do `admin@` reconhece pelo thread do
   envio), tenta de novo: até **4 envios no mesmo dia**, esperando 1 h, 2 h e 4 h. Depois, quem comprou recebe o link
@@ -110,6 +116,13 @@ A solução de fundo (pendente) é tirar os lembretes do Gmail (Amazon SES ou ou
   quer mais estes lembretes?" no rodapé (`/musica/p/<token>/sem-lembretes`: o link só pergunta, o botão confirma — leitores de e-mail abrem links
   sozinhos). O pedido de saída vale para a pessoa por 90 dias (`musica_lembretes_saida`).
 - Pedido de música **não** recebe o e-mail genérico de PIX não pago (`fluxo_followup_web`): a etapa `checkout` cuida.
+- **BB com problema segura o checkout (desde dez/2026):** a etapa `checkout` (e-mail e SMS, inclusive o SMS
+  guardado) só sai se `repositorio.cobranca_liberada(produto)`, ou seja, se `bb_saude.pode_avisar_cobranca` da conta
+  da chave Pix do produto (`docs/PIX_CONFIRMACAO.md`). Durante a pane, e até uma reserva completa rodar depois dela,
+  ninguém recebe "falta pagar". Letra e prévia seguem normais. Os 2 textos do checkout dizem "Já fez o Pix? … Não
+  precisa pagar de novo" (`mensagens.JA_PAGOU`), e o 2º passou a dizer "se você ainda não finalizou". Na pane de 20/12
+  o lembrete foi para quem já tinha pago, e três contestaram. O checkout existe só no Brasil (México = Hotmart), mas os
+  textos estão nos dois idiomas.
 - **SMS junto (desde 14/11/2026, `docs/SMS.md`):** cada e-mail das etapas `previa` e `checkout` também sai por SMS
   para o celular do quiz/checkout. Texto sem acento em 1 parte, com link curto `/m/<codigo>` para o mesmo destino
   do e-mail. A etapa `letra` não recebe. Resultado em Admin → SMS enviados.

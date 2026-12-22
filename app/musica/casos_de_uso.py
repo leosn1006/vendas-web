@@ -384,9 +384,26 @@ def whatsapp_comprador(s, musica_id):
         s.repositorio.atualizar(musica_id, comprador_wa_msg_id=wamid, comprador_wa_em=_agora())
 
 
+class Aguardando(Recusa):
+    """O pedido da página da música ainda espera o Pix (1002): a página mostra a espera (sem nada da música) e confere
+    sozinha até o banco confirmar."""
+
+    def __init__(self, pedido, musica):
+        super().__init__('Aguardando a confirmação do pagamento.', 402)
+        self.pedido, self.musica = pedido, musica
+
+
+ESTADO_AGUARDANDO_PIX = 1002
+
+
 def compra(s, guid):
-    """(pedido, música, recursos) da área de quem comprou; Recusa se o pedido não está pago ou não tem música."""
+    """(pedido, música, recursos) da área de quem comprou; Recusa se o pedido não está pago ou não tem música, e
+    Aguardando se ele ainda espera o Pix (a tela do Pix leva para cá depois de 8 min sem confirmação)."""
     pedido = s.repositorio.pedido_por_guid(guid) if guid else None
+    if pedido and pedido['estado_id'] == ESTADO_AGUARDANDO_PIX:
+        musica = s.repositorio.do_pedido(pedido['id'])
+        if musica:
+            raise Aguardando(pedido, musica)
     if not pedido or pedido['estado_id'] != 1000:
         raise Recusa('Não encontramos esta compra.', 404)
     musica = s.repositorio.do_pedido(pedido['id'])
@@ -973,6 +990,26 @@ def _hora_local(idioma, agora):
     return servidor.astimezone(ZoneInfo(idiomas.cfg(idioma)['fuso'])).hour
 
 
+class _CobrancaLiberada:
+    """repositorio.cobranca_liberada por produto, uma consulta por rodada. Falha ao consultar = liberada (como antes
+    da regra: um problema no Redis/banco não pode calar os lembretes)."""
+
+    def __init__(self, s):
+        self.s, self.cache = s, {}
+
+    def __call__(self, produto_id):
+        if produto_id not in self.cache:
+            try:
+                self.cache[produto_id] = self.s.repositorio.cobranca_liberada(produto_id)
+            except Exception:
+                logger.exception(f'[MUSICA] Não deu para saber se a cobrança do produto {produto_id} está liberada')
+                self.cache[produto_id] = True
+            if not self.cache[produto_id]:
+                logger.info(f'[MUSICA] Lembretes do checkout do produto {produto_id} esperando o BB '
+                            '(falha recente, sem reserva completa depois)')
+        return self.cache[produto_id]
+
+
 def enviar_lembretes(s) -> int:
     """Tarefa (a cada 5 min): lembretes para quem parou na letra, na prévia ou no checkout, nos tempos da etapa
     (config.LEMBRETES_MINUTOS: 15 min/30 min e 3 h depois de a pessoa entrar nela) — uma série por pessoa e etapa,
@@ -994,6 +1031,7 @@ def enviar_lembretes(s) -> int:
     _sem_derrubar(enviar_sms_guardados, s, candidatas, agora)
     escolhidas = regras.escolher_lembretes(candidatas, s.repositorio.series_lembrete(), agora,
                                            config.LEMBRETES_MINUTOS, config.LEMBRETES_DIAS)
+    cobranca = _CobrancaLiberada(s)
     for musica, etapa, serie, ultimo in escolhidas:
         idioma = _idioma(musica)
         chave = regras.chave_email(musica['email'])
@@ -1001,6 +1039,8 @@ def enviar_lembretes(s) -> int:
                                                regras.minutos_da_etapa(config.LEMBRETES_MINUTOS, etapa),
                                                config.LEMBRETES_DIAS, config.LEMBRETES_INTERVALO_EMAIL)
         email_livre = False
+        if acao == 'enviar' and etapa == 'checkout' and not cobranca(musica['produto_id']):
+            continue   # BB com problema: quem pagou ainda não foi confirmado — nada de "falta pagar" (sai depois)
         if acao == 'enviar':
             if na_rodada >= config.LEMBRETES_POR_RODADA:
                 break   # o resto fica para a próxima rodada (nada foi gravado para eles)
@@ -1240,6 +1280,7 @@ def enviar_sms_guardados(s, candidatas, agora) -> int:
     No máximo LEMBRETES_POR_RODADA por rodada: os da noite saem espalhados pela manhã, não todos às 8h."""
     por_id = {m['id']: m for m in candidatas}
     enviados = tentados = 0
+    cobranca = _CobrancaLiberada(s)
     for guardado in s.repositorio.sms_guardados():
         if tentados >= config.LEMBRETES_POR_RODADA:
             break   # o resto continua guardado para a rodada seguinte
@@ -1248,6 +1289,8 @@ def enviar_sms_guardados(s, candidatas, agora) -> int:
                 and agora - guardado['inicio'] <= timedelta(days=config.LEMBRETES_DIAS))
         if vale and not _sms_agora(musica, numero, agora):
             continue   # ainda fora do horário
+        if vale and etapa == 'checkout' and not cobranca(musica['produto_id']):
+            continue   # BB com problema: continua guardado até a cobrança ser liberada
         if not s.repositorio.tirar_sms_guardado(guardado['email_chave'], etapa, numero) or not vale:
             continue   # outra rodada já tirou (e mandou), ou não vale mais: descartado
         de = regras.primeiro_nome(musica['respostas'].get('de'))

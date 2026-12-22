@@ -4418,12 +4418,14 @@ def buscar_chave_pix_tenant_web(produto_id: int) -> dict | None:
     )
 
 
-def buscar_pedidos_pendentes_pix_estatico() -> list:
+def buscar_pedidos_pendentes_pix_estatico(minutos: int = None) -> list:
     """
     Retorna pedidos em estado 1002 com QR estático (numero_solicitacao_bb IS NULL),
-    sem expiração ou ainda dentro da janela, gerados nos últimos 90 dias.
+    sem expiração ou ainda dentro da janela, atualizados nas últimas 24 h — ou só nos últimos
+    `minutos` (a reserva rápida, a cada 2 min).
     Inclui tenant_slug e data_ultima_atualizacao para consulta per-txid na API BB.
     """
+    janela = f'{int(minutos)} MINUTE' if minutos else '24 HOUR'
     return db.execute_query(
         """SELECT p.id, p.produto_id, p.valor_pago, p.nome_pagador,
                   p.cpf_cnpj_pagador, p.e2e_id, p.email, p.contact_name,
@@ -4435,7 +4437,7 @@ def buscar_pedidos_pendentes_pix_estatico() -> list:
            WHERE p.estado_id = 1002
              AND p.numero_solicitacao_bb IS NULL
              AND (p.expiracao_solicitacao_bb IS NULL OR p.expiracao_solicitacao_bb > NOW())
-             AND p.data_ultima_atualizacao > NOW() - INTERVAL 24 HOUR
+             AND p.data_ultima_atualizacao > NOW() - INTERVAL """ + janela + """
            ORDER BY p.data_ultima_atualizacao""",
         fetch_all=True,
     ) or []

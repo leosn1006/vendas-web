@@ -25,6 +25,14 @@
         border: 2px solid #c9d2e0; color: #1a1a2e; background: #fff; }
     .guardar-input:focus { outline: none; border-color: #1967D2; }
     .guardar-msg a { color: inherit; font-weight: 700; }
+    .email-confirma { background: #fff6e0; border: 1px solid #f0c36d; border-radius: 10px; padding: 12px 14px;
+        margin-top: 10px; font-size: 15px; color: #5a3d00; }
+    .email-confirma[hidden] { display: none; }
+    .email-confirma p { margin: 0 0 10px; line-height: 1.45; }
+    .email-confirma button { display: block; width: 100%; padding: 12px; margin-top: 8px; border-radius: 10px;
+        font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .email-confirma .email-confirma-usar { background: #1967D2; color: #fff; border: 0; }
+    .email-confirma .email-confirma-manter { background: #fff; color: #555; border: 1px solid #ccc; font-weight: 600; }
 </style>
 
 <section class="guardar" id="guardar">
@@ -55,6 +63,7 @@
                autocapitalize="off" spellcheck="false" placeholder="seuemail@gmail.com">
         <button type="submit" class="guardar-reenviar" id="guardarEnviarEmail">Receber no meu e-mail</button>
         <span class="guardar-msg" id="guardarSugestaoEmail" hidden></span>
+        <div class="email-confirma" id="guardarConfirmaEmail" hidden></div>
         <span class="guardar-msg" id="guardarMsgEmail" hidden></span>
     </form>
     {% endif %}
@@ -91,6 +100,12 @@
                     : 'Confere o e-mail? Ele precisa ter @ e terminar com .com ou .com.br', true);
                 return;
             }
+            // Cara de erro ("fulanaoutlook.com@gmail.com", "gemail.com"): pergunta uma vez antes de enviar; não bloqueia.
+            if (window.EmailValidacao && EmailValidacao.confirmarSeSuspeito && EmailValidacao.confirmarSeSuspeito(campo,
+                    document.getElementById('guardarConfirmaEmail'),
+                    { pergunta: 'Confira o seu e-mail: é nele que chega o link. Você quis dizer {email}?',
+                      usar: 'Usar este e-mail', continuar: 'Está certo, enviar para {email}' },
+                    function () { formEmail.requestSubmit ? formEmail.requestSubmit() : enviar.click(); })) return;
             enviar.disabled = true; enviar.textContent = 'Enviando…';
             fetch('/api/v1/estante/{{ guid }}/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email }) })
                 .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })

@@ -699,3 +699,33 @@ def test_no_dev_email_que_nao_saiu_nao_conta_como_enviado(s, monkeypatch):
     monkeypatch.setattr(s.notificador, 'email', lambda *a, **k: 'dev-sem-envio')
     _rodar(s, monkeypatch, DIA + timedelta(minutes=15))
     assert s.notificador.links == []
+
+
+# --------------------------------------------------------------- BB com problema (dez/2026)
+# Na pane de 20/12 o lembrete "falta só o pagamento" foi para quem já tinha pago e esperava o BB confirmar.
+
+def test_bb_com_problema_segura_o_lembrete_do_checkout(s, monkeypatch):
+    musica = _na_etapa(s, 'checkout')
+    _rodar(s, monkeypatch, DIA)
+    s.repositorio.cobranca_bloqueada.add(musica['produto_id'])
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=30)) == 0
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=45)) == 0
+    assert s.notificador.emails == [] and s.notificador.smss == []
+    s.repositorio.cobranca_bloqueada.clear()                       # o BB voltou e a reserva passou por todos
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=60)) == 1   # sai na rodada seguinte, com as regras de sempre
+    assert s.notificador.links[0]['marca'] == 'email-checkout-1'
+
+
+@pytest.mark.parametrize('etapa', ['letra', 'previa'])
+def test_bb_com_problema_nao_segura_letra_nem_previa(s, monkeypatch, etapa):
+    musica = _na_etapa(s, etapa)
+    s.repositorio.cobranca_bloqueada.add(musica['produto_id'])
+    _rodar(s, monkeypatch, DIA)
+    assert _rodar(s, monkeypatch, DIA + timedelta(minutes=15)) == 1   # não falam de pagamento
+
+
+def test_lembretes_do_checkout_tranquilizam_quem_ja_pagou():
+    for numero in (1, 2):
+        html = mensagens.lembrete('checkout', numero, '', 'a Dona Lena', 'x', 'y')[1]
+        assert 'Já fez o Pix?' in html and 'Não precisa pagar de novo' in html, numero
+    assert 'se você ainda não finalizou' in mensagens.lembrete('checkout', 2, '', 'a Dona Lena', 'x', 'y')[1].lower()

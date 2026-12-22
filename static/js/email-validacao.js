@@ -2,8 +2,11 @@
 // Mesma regra de app/web/email_validacao.py (o servidor repete a checagem e ainda confere o domínio por DNS);
 // a lista de domínios é conferida pelo teste tests/web/test_email_validacao_js.py — não deixa os dois lados
 // divergirem. Uso:
-//   EmailValidacao.validar(email)  → { ok, motivo?: 'formato'|'sobra_apos_dominio', sugestao?: 'gmail.com' }
+//   EmailValidacao.validar(email)  → { ok, motivo?: 'formato'|'sobra_apos_dominio', sugestao?: 'gmail.com',
+//                                      confirmar?: true, sugestao_email?: 'fulana@outlook.com' }
 //   EmailValidacao.ligarSugestao(input, elementoAviso, textos?) → "Você quis dizer gmail.com?" ao sair do campo
+//   EmailValidacao.confirmarSeSuspeito(input, caixa, textos, aoContinuar, aoCorrigir?) → true = parou o envio e
+//       mostrou "Confira o seu e-mail…" (o envio segue por aoContinuar, depois que a pessoa escolhe)
 (function () {
     const DOMINIOS_COMUNS = [
         'gmail.com', 'hotmail.com', 'outlook.com', 'hotmail.com.br', 'outlook.com.br',
@@ -38,9 +41,52 @@
         return anterior[b.length];
     }
 
+    // Os grandes: um domínio a 1 letra deles ("gemail.com", "gmai.com") é quase sempre erro de digitação.
+    const GRANDES = ['gmail.com', 'hotmail.com', 'outlook.com', 'hotmail.com.br', 'yahoo.com.br'];
+
+    // E-mail com cara de erro, mas que pode existir (por isso só pede confirmação, nunca bloqueia) — dez/2026: a
+    // cliente digitou "adrielerodriguesoutlook.com@gmail.com", pagou e nunca recebeu a música. Devolve o e-mail
+    // sugerido ou null.
+    //   1. provedor antes do @: "fulanaoutlook.com@gmail.com" / "fulana.gmail.com@gmail.com" → "fulana@outlook.com"
+    //   2. quase um dos grandes: "fulana@gemail.com" → "fulana@gmail.com"
+    // A 1 letra: uma a mais, a menos, trocada ou duas vizinhas invertidas ("gmial" = "gmail").
+    function umaLetra(a, b) {
+        if (distancia(a, b) === 1) return true;
+        if (a.length !== b.length) return false;
+        const dif = [];
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) dif.push(i);
+        return dif.length === 2 && dif[1] === dif[0] + 1 && a[dif[0]] === b[dif[1]] && a[dif[1]] === b[dif[0]];
+    }
+
+    function emailSuspeito(email) {
+        const [usuario, dominio] = email.split('@');
+        const provedor = DOMINIOS_COMUNS.filter(d => usuario.length > d.length && usuario.endsWith(d))
+            .sort((a, b) => b.length - a.length)[0];
+        if (provedor) {
+            const resto = usuario.slice(0, -provedor.length).replace(/[._-]+$/, '');
+            if (resto) return resto + '@' + provedor;
+        }
+        if (!DOMINIOS_COMUNS.includes(dominio)) {
+            const grande = GRANDES.find(d => umaLetra(dominio, d));
+            if (grande) return usuario + '@' + grande;
+        }
+        return null;
+    }
+
     // ok=false só nos casos de altíssima confiança (formato, ou um domínio comum com algo a mais: gmail.comm);
-    // `sugestao` com ok=true é só uma dica ("gmial.com" → "gmail.com"), nunca bloqueia.
+    // `sugestao` com ok=true é só uma dica ("gmial.com" → "gmail.com"), nunca bloqueia. `confirmar` (com
+    // `sugestao_email`): e-mail suspeito (emailSuspeito) — a tela pergunta antes de seguir.
     function validar(emailBruto) {
+        const r = validarFormatoEDominio(emailBruto);
+        if (r.ok) {
+            const email = (emailBruto || '').trim().toLowerCase();
+            const sugerido = emailSuspeito(email);
+            if (sugerido && sugerido !== email) { r.confirmar = true; r.sugestao_email = sugerido; }
+        }
+        return r;
+    }
+
+    function validarFormatoEDominio(emailBruto) {
         const email = (emailBruto || '').trim().toLowerCase();
         if (!REGEX_ESTRUTURAL.test(email)) return { ok: false, motivo: 'formato' };
         const dominio = email.split('@')[1];
@@ -96,5 +142,64 @@
         return mostrar;
     }
 
-    window.EmailValidacao = { validar, ligarSugestao, DOMINIOS_COMUNS };
+    // Confirmados ("Está certo" ou a sugestão escolhida) valem no site todo (quiz → checkout): não pergunta de novo.
+    function jaConfirmado(email) {
+        try { return localStorage.getItem('emailConfirmado:' + email) === '1'; } catch (e) { return false; }
+    }
+    function marcarConfirmado(email) {
+        try { localStorage.setItem('emailConfirmado:' + email, '1'); } catch (e) { /* aba anônima: pergunta de novo */ }
+    }
+
+    // Na hora de avançar/pagar: e-mail suspeito ainda não confirmado → mostra a caixa e devolve true (quem chamou
+    // para). "Usar este" troca o campo (e chama aoCorrigir(novo)); "Está certo, continuar" mantém. Os dois seguem
+    // por aoContinuar(). `textos`: {pergunta: 'Confira… {email}?', usar, continuar} (cada idioma passa o seu).
+    const _vistos = {};
+    function confirmarSeSuspeito(input, caixa, textos, aoContinuar, aoCorrigir) {
+        const email = (input.value || '').trim().toLowerCase();
+        const r = validar(email);
+        if (!r.ok || !r.confirmar || jaConfirmado(email) || _vistos[email]) { caixa.hidden = true; return false; }
+        const t = textos || {};
+        const [antes, depois] = (t.pergunta || 'Confira o seu e-mail: é nele que chega a sua compra. Você quis dizer {email}?').split('{email}');
+        caixa.textContent = '';
+        const texto = document.createElement('p');
+        texto.appendChild(document.createTextNode(antes || ''));
+        const forte = document.createElement('strong');
+        forte.textContent = r.sugestao_email;
+        texto.appendChild(forte);
+        texto.appendChild(document.createTextNode(depois || ''));
+        const usar = document.createElement('button');
+        usar.type = 'button'; usar.className = 'email-confirma-usar'; usar.textContent = t.usar || 'Usar este';
+        const manter = document.createElement('button');
+        manter.type = 'button'; manter.className = 'email-confirma-manter';
+        manter.textContent = (t.continuar || 'Está certo, continuar com {email}').replace('{email}', email);
+        // Ela mexeu no campo depois da pergunta: a caixa some e os botões não valem mais (nunca trocar um e-mail já
+        // corrigido pela sugestão antiga).
+        const mudou = function () { return (input.value || '').trim().toLowerCase() !== email; };
+        if (!input._confirmaLigado) {
+            input._confirmaLigado = true;
+            input.addEventListener('input', function () { if (input._confirmaCaixa) input._confirmaCaixa.hidden = true; });
+        }
+        input._confirmaCaixa = caixa;
+        usar.addEventListener('click', function () {
+            if (mudou()) { caixa.hidden = true; return; }
+            input.value = r.sugestao_email;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            marcarConfirmado(r.sugestao_email); _vistos[r.sugestao_email] = true;
+            caixa.hidden = true;
+            if (aoCorrigir) aoCorrigir(r.sugestao_email);
+            if (aoContinuar) aoContinuar();
+        });
+        manter.addEventListener('click', function () {
+            if (mudou()) { caixa.hidden = true; return; }
+            marcarConfirmado(email); _vistos[email] = true;
+            caixa.hidden = true;
+            if (aoContinuar) aoContinuar();
+        });
+        caixa.appendChild(texto); caixa.appendChild(usar); caixa.appendChild(manter);
+        caixa.hidden = false;
+        if (caixa.scrollIntoView) caixa.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return true;
+    }
+
+    window.EmailValidacao = { validar, ligarSugestao, confirmarSeSuspeito, DOMINIOS_COMUNS, GRANDES };
 })();

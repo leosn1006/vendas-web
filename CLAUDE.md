@@ -78,4 +78,4 @@ Hooks em `.claude/hooks/` automatizam duas dessas regras: no dev, negam por padr
 
 ## Documentação
 
-`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `NOVELAS.md`, `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.
+`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `PIX_CONFIRMACAO.md` (confirmação do Pix, saúde do BB, e-mail suspeito), `NOVELAS.md`, `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.

@@ -95,6 +95,14 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(minute='*/15'),
         'options': {'queue': 'baixa'},
     },
+    # Reserva rápida: só os Pix gerados nos últimos 30 min (quem pagou e saiu da tela não espera a de 15 min).
+    # Com lock e parando na 1ª falha do BB (bb_saude.py), não enche a fila baixa numa pane.
+    'reconciliar-pix-pendentes-web-rapida': {
+        'task': 'tasks.reconciliar_pix_pendentes_web',
+        'schedule': crontab(minute='*/2'),
+        'kwargs': {'minutos': 30},
+        'options': {'queue': 'baixa'},
+    },
     # NF-e — LBE LIVROS LTDA: emite para PIX e cartão com mais de 2 dias (garantia)
     # dhEmi usa data do pagamento (validado com contador — prazo DF: até dia 20 do mês seguinte)
     # Religada em 2026-09-13: causa raiz era ambiente=1 (produção) no banco de dev, que emitiu

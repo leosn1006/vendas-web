@@ -75,6 +75,11 @@ def presente_nao_entregue(nome_quem_recebe, email, link, tentativas, idioma=None
     return f'Não conseguimos entregar a música para {nome_quem_recebe}', corpo
 
 
+# Fim de todo lembrete do checkout (ver o comentário em _LEMBRETES['checkout']).
+JA_PAGOU = ('<span style="color:#888;">Já fez o Pix? Fique tranquila: às vezes o banco demora para confirmar, '
+            'e a música chega no seu e-mail. Não precisa pagar de novo.</span>')
+
+
 # Lembretes (docs/MUSICA.md "Lembretes"): etapa → os 3 e-mails (15 min, 3 h, 24 h) como (assunto, parágrafos, botão).
 # {oi}/{de_} = saudação/vocativo com o primeiro nome de quem cria (ou sem nome), {para} = nome de quem recebe. Sem urgência falsa: a música fica guardada 90 dias.
 _LEMBRETES = {
@@ -106,17 +111,21 @@ _LEMBRETES = {
           'Um presente que ninguém mais no mundo tem, com o nome de <b>{para}</b>.'],
          'Ouvir a música'),
     ),
+    # JA_PAGOU no fim de todos (dez/2026): na pane do BB de 20/12 quem já tinha pago recebeu "falta só o pagamento",
+    # achou que era golpe e contestou o Pix. Com o BB em falha os lembretes do checkout nem saem (bb_saude); a frase
+    # cobre o atraso pequeno que o BB não acusa como erro.
     'checkout': (
         ('Ficou alguma dúvida no pagamento?',
          ['{oi} Vimos que você começou a liberar a música de <b>{para}</b>.',
-          'Se algo deu errado no PIX ou no cartão, é só continuar de onde parou. Dúvidas? Responda este e-mail.'],
+          'Se algo deu errado no PIX ou no cartão, é só continuar de onde parou. Dúvidas? Responda este e-mail.',
+          JA_PAGOU],
          'Continuar o pagamento'),
         ('A música de {para} está quase sua 🎁',
-         ['{de_}falta só o pagamento para liberar a música completa.',
-          'Pagamento seguro, no PIX ou no cartão, e a música chega na hora.'],
+         ['{de_}se você ainda não finalizou, falta só o pagamento para liberar a música completa.',
+          'Pagamento seguro, no PIX ou no cartão, e a música chega na hora.', JA_PAGOU],
          'Liberar a música'),
         ('Ainda dá tempo de surpreender {para}',
-         ['{de_}seu pedido continua guardado com tudo o que você escolheu.', 'É só finalizar.'],
+         ['{de_}seu pedido continua guardado com tudo o que você escolheu.', 'É só finalizar.', JA_PAGOU],
          'Finalizar o pedido'),
     ),
 }

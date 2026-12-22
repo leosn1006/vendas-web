@@ -32,6 +32,7 @@ class RepositorioMemoria:
         self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
         self.relatorio_primeiras, self.relatorio_links_recompra = {}, []   # recompra: {e-mail: 1ª compra}, links
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
+        self.cobranca_bloqueada = set()   # produtos com o BB em falha (bb_saude): sem lembrete do checkout
         self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
 
     def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma='pt-BR',
@@ -222,6 +223,9 @@ class RepositorioMemoria:
 
     def presentes_sem_confirmacao(self, minutos):
         return [self.por_id(m['id']) for m in self.musicas.values() if m.get('_envio_interrompido')]
+
+    def cobranca_liberada(self, produto_id):
+        return produto_id not in self.cobranca_bloqueada
 
     def candidatas_lembrete(self):
         """Como o SQL: não pagas, com e-mail, na letra ou na prévia, de pessoas sem "não quero mais" e sem compra

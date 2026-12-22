@@ -389,7 +389,7 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
             qr_code_pix=qrcode_texto,
             expiracao=None,               # QR estático não expira — campo fica NULL
         )
-        return {
+        resposta = {
             'txid':          str(pedido_id),
             'qrcode_texto':  qrcode_texto,
             'qrcode_base64': qrcode_b64,
@@ -397,6 +397,16 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
             'valor':         valor,
             'pedido_id':     pedido_id,
         }
+        # Música: o link da página da música (/musica/compra/<guid>, o mesmo do e-mail de entrega) já vai para a
+        # tela — sem confirmação em 8 min, ela leva para lá, onde a página espera o banco e abre sozinha.
+        from musica.dominio.recursos import plano_vende_musica
+        if plano_vende_musica(plano):
+            try:   # sem o link, a tela só não leva para a página da música: nunca perder o Pix por isso
+                from database import garantir_guid_pedido
+                resposta['guid'] = garantir_guid_pedido(pedido_id)
+            except Exception as e:
+                logger.warning(f'[WEB-CHECKOUT] Pedido #{pedido_id} sem guid na resposta do Pix: {e}')
+        return resposta
 
         # --- FLUXO BB PAY DINÂMICO (mantido para rollback) ---
         # if not url_base:
@@ -499,11 +509,19 @@ def verificar_pagamento(txid: str) -> dict:
         else:
             pix = buscar_pagamento_pix_por_txid(str(pedido['id']))
 
+            chave_info = None
             if not pix:
                 # Fallback: consulta BB API diretamente por txid para confirmação imediata
-                # (sem esperar o beat horário ou a rodada de reconciliação de 15 min)
+                # (sem esperar o beat horário ou a rodada de reconciliação de 15 min).
+                # Proteção (bb_saude): depois de uma falha do BB, 1 min sem perguntar (a tela só lê o banco local,
+                # que a reserva vai preenchendo), no máximo 1 pergunta por pedido a cada 20 s e, com o BB em falha, uma só
+                # tela por conta testando a cada 30 s — numa pane, as telas
+                # abertas não penduram os workers no BB (timeout de 15 s) e derrubam o site e o webhook.
+                import bb_saude
                 chave_info = buscar_chave_pix_tenant_web(pedido['produto_id'])
-                if chave_info:
+                if (chave_info and not bb_saude.esperar_para_consultar(chave_info['tenant_slug'])
+                        and bb_saude.reservar_consulta(pedido['id'])
+                        and bb_saude.pode_sondar(chave_info['tenant_slug'])):
                     try:
                         from bb_pix import consultar_pix_por_txid
                         from datetime import timezone, timedelta as _td
@@ -529,7 +547,9 @@ def verificar_pagamento(txid: str) -> dict:
                         logger.warning(f'[WEB-CHECKOUT] Fallback per-txid falhou para pedido #{pedido["id"]}: {_exc}')
 
             if not pix and pedido['estado_id'] != 1000:
-                return {'pago': False}
+                import bb_saude
+                tenant = (chave_info or buscar_chave_pix_tenant_web(pedido['produto_id']) or {}).get('tenant_slug')
+                return {'pago': False, 'banco_lento': bool(tenant) and bb_saude.bb_lento(tenant)}
             if pix:
                 # Vincular pagamento ao pedido (idempotente; marca duplicatas também)
                 vincular_pedido_ao_pagamento_pix(pix['id'], pedido['id'])

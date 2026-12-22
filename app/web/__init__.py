@@ -457,13 +457,20 @@ def pix_pedido(pedido_id):
     # PIX, e não só o card vazio com "Carregando...".
     qrcode_texto = pedido.get('qr_code_pix') or ''
     pago = pedido.get('estado_id') == 1000
+    # QR estático (sem numero_solicitacao_bb): o txid é o próprio pedido_id. Sem isso a retomada (?pedido=, o
+    # "Voltar para o QR Code" da página da música e o lembrete do checkout) caía no formulário vazio, não no QR.
+    txid = pedido.get('numero_solicitacao_bb')
+    if not txid and qrcode_texto and pedido.get('estado_id') == 1002:
+        txid = str(pedido_id)
     resposta = {
-        'txid': pedido.get('numero_solicitacao_bb'),
+        'txid': txid,
         'estado': pedido.get('estado_id'),
         'pago': pago,
         # garantir_guid_pedido cobre pedidos web criados antes da migration 062 (guid NULL) —
         # sem isso, reabrir o link de um pedido antigo já pago mandaria pra "/pedido/null".
-        'guid': garantir_guid_pedido(pedido_id) if pago else pedido.get('guid'),
+        # Não pago: sem guid (dez/2026). O id é sequencial e o guid abre a página da música em espera; quem gerou o
+        # Pix já recebeu o guid no gerar_pix (o checkout guarda no localStorage).
+        'guid': garantir_guid_pedido(pedido_id) if pago else None,
         'qrcode_texto': qrcode_texto,
         'qrcode_base64': _gerar_qrcode_base64(qrcode_texto) if qrcode_texto else '',
         'url_bbpay': pedido.get('url_bbpay') or '',

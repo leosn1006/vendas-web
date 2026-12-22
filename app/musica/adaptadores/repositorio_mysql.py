@@ -166,8 +166,11 @@ class RepositorioMysql:
                                 "WHERE id = %s AND estado_id = %s", (pedido_id, _ESTADO_PAGO), fetch_one=True)
 
     def pedido_por_guid(self, guid):
-        return db.execute_query("SELECT id, guid, email, contact_name, produto_id, estado_id FROM pedidos "
-                                "WHERE guid = %s", (guid,), fetch_one=True)
+        """`plano_slug`: o plano do pedido (NULL = o padrão), para a página de espera reabrir o mesmo checkout."""
+        return db.execute_query("SELECT p.id, p.guid, p.email, p.contact_name, p.produto_id, p.estado_id, "
+                                "IF(pp.padrao = 1, NULL, pp.slug) AS plano_slug FROM pedidos p "
+                                "LEFT JOIN produto_planos pp ON pp.id = p.plano_id "
+                                "WHERE p.guid = %s", (guid,), fetch_one=True)
 
     def videos_esperando_fotos(self, horas):
         """Compras com o videoclipe pagas há mais de `horas` (e há até 7 dias), com o e-mail da compra já enviado
@@ -558,6 +561,13 @@ class RepositorioMysql:
         a Música é da LBE). Ligar o produto à empresa não emite NF-e: ele está com nfe_automatica = 0."""
         from database import get_empresa_produto
         return get_empresa_produto(produto)
+
+    def cobranca_liberada(self, produto_id):
+        import bb_saude
+        chave = db.execute_query("SELECT tenant_slug FROM chaves_pix_produto "
+                                 "WHERE produto_id = %s AND ativo = 1 AND para_venda_web = 1 LIMIT 1",
+                                 (produto_id,), fetch_one=True)
+        return not chave or bb_saude.pode_avisar_cobranca(chave['tenant_slug'])
 
     def remetente_do_produto(self, produto_id):
         return db.execute_query("SELECT id, nome, idioma, email_remetente, email_nome_remetente, email_cor_primaria, "

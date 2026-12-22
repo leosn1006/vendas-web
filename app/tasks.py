@@ -1068,22 +1068,39 @@ def finalizar_execucao_nfe_diaria(self, resultados: list[dict], execucao_id: int
 
 
 @shared_task(name='tasks.reconciliar_pix_pendentes_web', bind=True, max_retries=0)
-def reconciliar_pix_pendentes_web(self):
+def reconciliar_pix_pendentes_web(self, minutos: int = None):
     """
-    Beat task (15 min) — confirma pedidos web em estado_id=1002 com QR estático
+    Beat task — confirma pedidos web em estado_id=1002 com QR estático
     que não foram confirmados pelo polling do checkout (browser fechado, timeout etc.).
+
+    Duas rodadas (docs/CARTAO.md não cobre; ver bb_saude.py):
+      - completa (sem `minutos`, a cada 15 min): todos os pendentes das últimas 24 h. Terminando sem nenhuma falha
+        do BB, grava `rodada_ok_em` da conta — é ela que libera de novo os lembretes de pagamento depois de uma pane.
+      - rápida (`minutos=30`, a cada 2 min): só os Pix gerados nos últimos 30 min — quem acabou de pagar e saiu da
+        tela não espera a de 15 min. Com lock (não sobrepõe) e respeitando a espera de 1 min depois de uma falha.
 
     Para cada pedido pendente:
       1. Verifica banco local (rápido, sem custo de API)
       2. Se não encontrou: consulta BB API diretamente por txid (per-txid)
       3. Se encontrou: salva PIX, confirma e envia e-mail (se fluxo_inicial='web')
+    Na 1ª falha do BB de uma conta, a rodada para de perguntar por aquela conta (não martela o BB numa pane).
 
     O beat horário (executar_pix_bb) continua responsável pela ingestion completa
     de todos os PIX do dia — este task é focado em confirmação de pedidos pendentes.
     """
-    _TAG = 'TASK-RECONCILIA-PIX'
+    _TAG = 'TASK-RECONCILIA-PIX' + ('-RAPIDA' if minutos else '')
+    lock_key = 'lock:reconciliar_pix_rapida'
+    if minutos:
+        try:
+            if not _redis.set(lock_key, 1, nx=True, ex=110):
+                logger.info(f'[{_TAG}] ⏭ Outra rodada rápida em execução — ignorando')
+                return
+        except Exception as exc_lock:   # Redis fora: segue sem lock (confirmar é idempotente)
+            logger.warning(f'[{_TAG}] Sem lock (Redis indisponível): {exc_lock}')
     try:
+        import time as _time
         import bb_pix as _bb_pix
+        import bb_saude
         from datetime import datetime, timezone, timedelta
         from database import (buscar_pedidos_pendentes_pix_estatico,
                                buscar_pagamento_pix_por_txid,
@@ -1093,30 +1110,39 @@ def reconciliar_pix_pendentes_web(self):
 
         _SP_TZ = timezone(timedelta(hours=-3))
 
-        pendentes = buscar_pedidos_pendentes_pix_estatico()
-        if not pendentes:
-            logger.debug(f'[{_TAG}] Nenhum pedido pendente')
-            return
-
-        logger.info(f'[{_TAG}] {len(pendentes)} pedido(s) pendente(s) — iniciando reconciliação per-txid')
+        _inicio_rodada = _time.time()
+        pendentes = buscar_pedidos_pendentes_pix_estatico(minutos)
+        falharam = set()   # contas cujo BB falhou nesta rodada
         confirmados = 0
+        if pendentes:
+            logger.info(f'[{_TAG}] {len(pendentes)} pedido(s) pendente(s) — iniciando reconciliação per-txid')
+        else:
+            logger.debug(f'[{_TAG}] Nenhum pedido pendente')
 
         for pedido in pendentes:
             pedido_id = pedido['id']
+            tenant = pedido.get('tenant_slug', 'lsn-livros')
             try:
                 pix = buscar_pagamento_pix_por_txid(str(pedido_id))
 
                 if not pix:
+                    if tenant in falharam or (minutos and bb_saude.esperar_para_consultar(tenant)):
+                        continue
                     # Consulta BB API por txid — mais cirúrgico que varredura diária
-                    tenant = pedido.get('tenant_slug', 'lsn-livros')
                     _dt_base = pedido['data_ultima_atualizacao']
                     if _dt_base.tzinfo is None:
                         _dt_base = _dt_base.replace(tzinfo=_SP_TZ)
                     _inicio = _dt_base - timedelta(hours=1)
                     _fim    = datetime.now(_SP_TZ)
-                    pix_bb = _bb_pix.consultar_pix_por_txid(
-                        str(pedido_id), _inicio, _fim, tenant_slug=tenant,
-                    )
+                    _antes = _time.time()
+                    try:
+                        pix_bb = _bb_pix.consultar_pix_por_txid(
+                            str(pedido_id), _inicio, _fim, tenant_slug=tenant,
+                        )
+                    finally:
+                        if bb_saude.falhou_desde(tenant, _antes):
+                            falharam.add(tenant)
+                            logger.warning(f'[{_TAG}] BB da conta {tenant} falhou — parando de consultá-la nesta rodada')
                     if pix_bb:
                         salvar_pagamento_pix(
                             pix_bb, pedido['produto_id'], tenant_slug=tenant,
@@ -1158,10 +1184,22 @@ def reconciliar_pix_pendentes_web(self):
 
         if confirmados:
             logger.info(f'[{_TAG}] ✅ {confirmados} pedido(s) confirmado(s) nesta rodada')
+        if not minutos:
+            # Rodada completa: as contas sem falha (inclusive as sem pendentes — não há quem confirmar) ficam "ok".
+            # Falha registrada por outro caminho durante a rodada (a tela do Pix, o beat horário) também segura.
+            for tenant in _bb_pix.TENANTS:
+                if tenant not in falharam and not bb_saude.falhou_desde(tenant, _inicio_rodada):
+                    bb_saude.registrar_rodada_ok(tenant)
     except Exception as exc:
         logger.error(f'[{_TAG}] ❌ Erro: {exc}')
         import traceback
         traceback.print_exc()
+    finally:
+        if minutos:
+            try:
+                _redis.delete(lock_key)
+            except Exception:
+                pass
 
 
 # ============ APPS DAS CLIENTES (App Fatias etc.) ============

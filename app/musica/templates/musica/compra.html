@@ -10,6 +10,12 @@
    no instante do toque (o toque cairia fora dele) */
 .sugestao-email[hidden]{display:block;visibility:hidden}
 .sugestao-email a{color:inherit;text-decoration:underline}
+.email-confirma{background:#fff6e0;border:1px solid #f0c36d;border-radius:12px;padding:12px 14px;margin-top:10px;color:#5a3d00;text-align:left}
+.email-confirma[hidden]{display:none}
+.email-confirma p{margin:0 0 10px;line-height:1.45}
+.email-confirma button{display:block;width:100%;padding:12px;margin-top:8px;border-radius:10px;font-size:1rem;font-weight:700;cursor:pointer;font-family:inherit}
+.email-confirma .email-confirma-usar{background:var(--cor);color:var(--sobre-cor);border:0}
+.email-confirma .email-confirma-manter{background:#fff;color:#555;border:1px solid #ccc;font-weight:600}
 .funil{max-width:680px;margin:0 auto;padding:0 20px 72px}
 .funil-topo{display:flex;align-items:center;justify-content:space-between;height:68px}
 .capa{position:relative;border-radius:var(--raio);overflow:hidden;background:#1C1917;color:#fff;padding:44px 28px 34px;margin-top:12px;text-align:center}
@@ -192,7 +198,8 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
         <div><label for="pr-whats">{{ t('compra.label_whats') }}</label><input class="campo" id="pr-whats" type="tel" inputmode="tel" placeholder="{{ t('compra.whats_exemplo') }}" value="{{ '+' ~ musica.presente_whatsapp if musica.presente_whatsapp else '' }}"></div>
         {% endif %}
         <div><label for="pr-email">{{ t('compra.label_email') }}{% if whatsapp_ativo %}{{ t('compra.opcional') }}{% endif %}</label><input class="campo" id="pr-email" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="{{ t('compra.email_exemplo') }}" value="{{ musica.presente_email or '' }}">
-          <p class="sugestao-email" id="pr-sugestao-email" hidden></p></div>
+          <p class="sugestao-email" id="pr-sugestao-email" hidden></p>
+          <div class="email-confirma" id="pr-confirma-email" hidden></div></div>
         <div><label for="pr-dia">{{ t('compra.label_dia') }}</label><input class="campo" id="pr-dia" type="date" value="{{ presente_em_local.strftime('%Y-%m-%d') if presente_em_local else '' }}"></div>
         <div><label for="pr-hora">{{ t('compra.label_hora') }}</label><input class="campo" id="pr-hora" type="time" value="{{ presente_em_local.strftime('%H:%M') if presente_em_local else '09:00' }}"></div>
       </div>
@@ -438,6 +445,10 @@ async function enviarPresente(agora){
   if (emailPresente && !emailOk) {
     erro.textContent = T.erro_email; erro.style.display = "block"; document.getElementById("pr-email").focus(); return;
   }
+  // Cara de erro ("fulanaoutlook.com@gmail.com", "gemail.com"): pergunta uma vez antes de enviar; não bloqueia.
+  if (emailPresente && window.EmailValidacao && EmailValidacao.confirmarSeSuspeito
+      && EmailValidacao.confirmarSeSuspeito(document.getElementById("pr-email"), document.getElementById("pr-confirma-email"),
+           {pergunta: T.email_confirma, usar: T.email_confirma_usar, continuar: T.email_confirma_continuar}, () => enviarPresente(agora))) return;
   // "de Rose para Rose": o comprador pôs o nome de quem recebe no "Seu nome". Avisa uma vez; tocando de novo, segue.
   const de = ((document.getElementById("pr-de") || {}).value || "").trim();
   if (de && avisadoDe !== de && MesmoNome(de, document.getElementById("pr-nome").value, ...NOMES_QUEM_RECEBE)) {

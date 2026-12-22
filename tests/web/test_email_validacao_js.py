@@ -78,3 +78,56 @@ def test_dns_guardado_por_uma_hora(monkeypatch):
     email_validacao._dominio_existe('outra.com.br'); email_validacao._dominio_existe('outra.com.br')
     assert consultas.count('outra.com.br') == 2   # "não deu para confirmar" não fica guardado
     email_validacao._CACHE_DNS.clear()
+
+
+# E-mail com cara de erro (dez/2026: "adrielerodriguesoutlook.com@gmail.com" pagou e nunca recebeu a música).
+SUSPEITOS = {
+    'adrielerodriguesoutlook.com@gmail.com': 'adrielerodrigues@outlook.com',
+    'fulana.gmail.com@gmail.com': 'fulana@gmail.com',
+    'ana@gemail.com': 'ana@gmail.com',
+    'ana@gmai.com': 'ana@gmail.com',
+    'ana@gmial.com': 'ana@gmail.com',
+    'ana@hotmial.com': 'ana@hotmail.com',
+    'ana@outlok.com': 'ana@outlook.com',
+}
+NORMAIS = ('ana@gmail.com', 'ana@empresa.com.br', 'ana@hotmail.com.br', 'ana@yahoo.com.br', 'ana.gmail@gmail.com',
+           'lupita@yahoo.com.mx')
+
+
+def test_email_suspeito_no_servidor(monkeypatch):
+    monkeypatch.setattr(email_validacao, '_dominio_existe', lambda d: None)
+    for email, sugerido in SUSPEITOS.items():
+        r = email_validacao.validar_email(email)
+        assert r['valido'] and r['sugestao_email'] == sugerido, email   # nunca bloqueia
+    for email in NORMAIS:
+        assert email_validacao.validar_email(email)['sugestao_email'] is None, email
+
+
+def test_navegador_tem_a_mesma_lista_de_grandes():
+    bloco = re.search(r'const GRANDES = \[(.*?)\];', JS.read_text(), re.S).group(1)
+    assert re.findall(r"'([^']+)'", bloco) == email_validacao.GRANDES
+
+
+def test_email_suspeito_igual_no_navegador():
+    import json
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('sem node')
+    emails = list(SUSPEITOS) + list(NORMAIS)
+    script = (f"global.window = global; require({json.dumps(str(JS))});"
+              f"const r = {{}}; for (const e of {json.dumps(emails)}) {{ const v = window.EmailValidacao.validar(e);"
+              f" r[e] = v.confirmar ? v.sugestao_email : null; }} console.log(JSON.stringify(r));")
+    saida = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
+    for email in emails:
+        assert saida[email] == email_validacao.email_suspeito(email), email
+
+
+def test_telas_pedem_confirmacao_do_email_suspeito():
+    raiz = JS.parents[2] / 'app'
+    for tela in ('templates/checkout.html', 'templates/checkout-2.html', 'templates/_estante_guardar.html',
+                 'musica/templates/musica/quiz.html', 'musica/templates/musica/compra.html'):
+        html = (raiz / tela).read_text()
+        assert 'EmailValidacao.confirmarSeSuspeito' in html and 'class="email-confirma"' in html, tela

@@ -173,6 +173,15 @@
             margin-top: 4px;
         }
         .dica-campo a { color: var(--laranja); font-weight: 700; }
+        /* "Confira o seu e-mail" (static/js/email-validacao.js confirmarSeSuspeito): e-mail com cara de erro */
+        .email-confirma { background: #fff6e0; border: 1px solid #f0c36d; border-radius: 10px; padding: 12px 14px;
+                          margin-top: 10px; font-size: 15px; color: #5a3d00; }
+        .email-confirma[hidden] { display: none; }
+        .email-confirma p { margin: 0 0 10px; line-height: 1.45; }
+        .email-confirma button { display: block; width: 100%; padding: 12px; margin-top: 8px; border-radius: 8px;
+                                 font-size: 15px; font-weight: 700; cursor: pointer; }
+        .email-confirma .email-confirma-usar { background: var(--laranja); color: #fff; border: 0; }
+        .email-confirma .email-confirma-manter { background: #fff; color: #555; border: 1px solid #ccc; font-weight: 600; }
         .dica-campo.oculto { display: none; }
         .dica-inbox {
             font-size: 14px;
@@ -379,6 +388,8 @@
         .btn-tentar-novamente:hover { background: #f0f7f3; }
 
         /* Botão "já paguei" sempre visível junto ao QR (não só depois do timeout) */
+        .banco-lento { background: #fff6e0; border: 1px solid #f0c36d; color: #7a5200; border-radius: 10px;
+                       padding: 12px 14px; margin: 14px 0; font-size: 14px; text-align: left; line-height: 1.45; }
         .ja-paguei-wrap { text-align: center; margin-top: 16px; }
         .ja-paguei-wrap p { font-size: 12px; color: #999; margin-top: 6px; }
 
@@ -506,6 +517,7 @@
                 <label for="inputEmail">E-mail</label>
                 <input type="email" id="inputEmail" placeholder="seu@email.com" autocomplete="email" value="{{ prefill.email or '' }}">
                 <span class="dica-campo oculto" id="sugestaoEmail"></span>
+                <div class="email-confirma" id="confirmaEmailSuspeito" hidden></div>
             </div>
             <div class="campo" id="campoEmailConfirma"{% if email_do_quiz %} hidden{% endif %}>
                 {# inputEmailConfirma fica sempre vazio, mesmo com e-mail pré-preenchido: seu
@@ -663,11 +675,24 @@
         </a>
         <div class="spinner-wrap" id="spinnerWrap">
             <div class="spinner"></div>
-            <span>Aguardando confirmação do pagamento…<span id="countdownDisplay" class="countdown-txt"></span></span>
+            <span>Conferindo o seu pagamento<span id="countdownDisplay" class="countdown-txt"></span></span>
+        </div>
+        {# Banco lento (bb_saude: o BB falhou e não respondeu mais há > 1 min) — a cliente que já pagou não pode achar
+           que caiu num golpe. Nunca diz "fora do ar" nem "não pague": o Pix funciona, só a confirmação atrasa. #}
+        <div id="bancoLento" class="banco-lento" style="display:none;">
+            ⏳ O banco está demorando mais que o normal para confirmar os pagamentos. Se você já fez o Pix, está tudo
+            certo: <span id="bancoLentoEntrega">os seus produtos vão</span> para o seu e-mail<strong id="bancoLentoEmail"></strong>
+            assim que o banco confirmar. <strong>Não precisa pagar de novo.</strong>
         </div>
         <div class="ja-paguei-wrap" id="jaPagueiWrap">
             <button onclick="reiniciarPolling()" class="btn-tentar-novamente">✅ Já paguei — verificar agora</button>
             <p>Pagou e não atualizou sozinho? Clique acima que a gente confere na hora.</p>
+        </div>
+        {# Retomada (?pedido=: cookie, página da música, lembrete): o QR antigo pode ter outro valor/bump ou o e-mail
+           errado — ela pode voltar ao formulário na hora, sem esperar os 8 min (gerar de novo cria outro pedido, como
+           sempre foi ao trocar o bump: get_pedido_nao_finalizado não reaproveita 1002). #}
+        <div id="pixRetomadoVoltar" style="display:none; margin-top:16px; text-align:center;">
+            <button onclick="voltarFormulario()" class="btn-tentar-novamente" style="border-color:#aaa; color:#666;">✏️ Mudar a compra ou os meus dados</button>
         </div>
         <div id="pixExpirado" style="display:none; font-size:13px; color:#888; margin-top:16px; text-align:center;">
             Tempo de verificação encerrado.<br>
@@ -743,6 +768,14 @@
     let PEDIDO_ID_INICIAL = _cfg.pedidoIdInicial ? parseInt(_cfg.pedidoIdInicial) : null;
 
     let currentTxid     = null;
+    let currentGuid     = null;   // Música: a página da música (/musica/compra/<guid>), para onde a tela leva aos 8 min
+    // Música: o guid do pedido fica no aparelho de quem gerou o Pix (a retomada por ?pedido= não o recebe da API).
+    function guardarGuid(pedidoId, guid) {
+        try { if (pedidoId && guid) localStorage.setItem('guidPedido:' + pedidoId, guid); } catch (e) {}
+    }
+    function guidGuardado(pedidoId) {
+        try { return localStorage.getItem('guidPedido:' + pedidoId); } catch (e) { return null; }
+    }
     let currentPedidoId = null;
     let pollingTimer    = null;
     let countdownTimer  = null;
@@ -1154,8 +1187,40 @@
         countdownTimer = null;
     }
 
+    // Uma conferência agora (o intervalo, a volta para a aba depois do app do banco). Com o banco lento, mostra o
+    // aviso âmbar; quando o BB volta a responder, esconde.
+    async function conferirPagamento() {
+        try {
+            const resp = await fetch(`/api/v1/pix/status/${currentTxid}`);
+            const data = await resp.json();
+            if (data.pago) {
+                pararPolling();
+                pagamentoConfirmado(data.guid);
+                return;
+            }
+            mostrarBancoLento(!!data.banco_lento);
+        } catch (e) { /* continua tentando */ }
+    }
+
+    function mostrarBancoLento(lento) {
+        const aviso = document.getElementById('bancoLento');
+        if (!aviso) return;
+        if (lento) {
+            const email = (document.getElementById('inputEmail') || {}).value || '';
+            document.getElementById('bancoLentoEmail').textContent = email ? ' ' + email.trim() : '';
+            document.getElementById('bancoLentoEntrega').textContent = PLANO_MUSICA ? 'a música vai' : 'os seus produtos vão';
+        }
+        aviso.style.display = lento ? 'block' : 'none';
+    }
+
+    // Voltou para a aba (saiu para o app do banco; o celular congela os timers em segundo plano): confere na hora.
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && currentTxid && pollingTimer) conferirPagamento();
+    });
+
     function iniciarPolling() {
         if (!currentTxid) return;
+        pararPolling();   // nunca dois timers ao mesmo tempo ("já paguei" com a conferência ainda rodando)
 
         // Esconde opção BB Pay enquanto aguarda confirmação PIX
         document.getElementById('linkBBPay').style.display = 'none';
@@ -1178,18 +1243,17 @@
         pollingTimer = setInterval(async () => {
             if (Date.now() >= expiracao) {
                 pararPolling();
+                // Música: 8 min sem confirmação → a página da música, que espera o banco, confere sozinha e abre
+                // a música quando o Pix confirmar (com "Voltar para o QR Code", que reabre este mesmo pedido).
+                if (PLANO_MUSICA && currentGuid) {
+                    window.location.replace('/musica/compra/' + encodeURIComponent(currentGuid) + '?de=pix');
+                    return;
+                }
                 document.getElementById('spinnerWrap').style.display = 'none';
                 document.getElementById('pixExpirado').style.display = 'block';
                 return;
             }
-            try {
-                const resp = await fetch(`/api/v1/pix/status/${currentTxid}`);
-                const data = await resp.json();
-                if (data.pago) {
-                    pararPolling();
-                    pagamentoConfirmado(data.guid);
-                }
-            } catch (e) { /* continua tentando */ }
+            await conferirPagamento();
         }, POLLING_INTERVAL_MS);
     }
 
@@ -1254,6 +1318,8 @@
 
     // Volta ao formulário sem recarregar (cliente quer corrigir os dados)
     function voltarFormulario() {
+        pararPolling();   // senão a conferência segue e, na Música, os 8 min levariam para a página da música
+        document.getElementById('pixRetomadoVoltar').style.display = 'none';
         // Reseta o botão para o estado inicial
         const btnFinalizar = document.getElementById('btnFinalizar');
         btnFinalizar.disabled = false;
@@ -1277,6 +1343,9 @@
                     const itensServidor = (data.itens || []).map(i => ({ nome: i.nome, preco: i.valor }));
                     exibirPix(data, itensServidor);
                     currentTxid = data.txid;
+                    currentGuid = guidGuardado(currentPedidoId);   // a API não devolve o guid de pedido não pago
+                    PEDIDO_ID_INICIAL = currentPedidoId;   // como no ramo do formulário (o servidor decide se reaproveita)
+                    document.getElementById('pixRetomadoVoltar').style.display = 'block';
                     mostrarEstado('pix');
                     iniciarPolling();
                 } else {
@@ -1294,6 +1363,19 @@
     document.getElementById('btnFinalizar').addEventListener('click', async function () {
         const dados = validarComuns();
         if (!dados) return;
+
+        // E-mail com cara de erro ("fulanaoutlook.com@gmail.com", "gemail.com"): pergunta antes de pagar — é nele
+        // que a compra chega. Não bloqueia: "Está certo" segue (e não pergunta de novo).
+        if (window.EmailValidacao && window.EmailValidacao.confirmarSeSuspeito) {
+            const parou = window.EmailValidacao.confirmarSeSuspeito(
+                document.getElementById('inputEmail'), document.getElementById('confirmaEmailSuspeito'),
+                { pergunta: 'Confira o seu e-mail: é nele que chega ' + (PLANO_MUSICA ? 'a sua música' : 'a sua compra')
+                            + '. Você quis dizer {email}?',
+                  usar: 'Usar este e-mail', continuar: 'Está certo, continuar com {email}' },
+                () => document.getElementById('btnFinalizar').click(),
+                novo => { const c = document.getElementById('inputEmailConfirma'); if (c) c.value = novo; });
+            if (parou) return;
+        }
 
         let dadosCartao = null;
         if (metodoAtual === 'cartao') {
@@ -1402,6 +1484,8 @@
             }
 
             currentTxid = data.txid;
+            currentGuid = data.guid || null;
+            guardarGuid(data.pedido_id, currentGuid);
 
             // PIX: mostra QR Code e inicia polling
             exibirPix(data, itensAntesDoEnvio);

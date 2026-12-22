@@ -210,6 +210,9 @@
       "erro_email": "Confira o e-mail.",
       "erro_email_sobra": "Esse e-mail parece ter algo digitado a mais sem querer. Confira antes de continuar.",
       "email_sugestao": "Você quis dizer {dominio}?",
+      "email_confirma": "Confira o seu e-mail: é nele que chega a sua música. Você quis dizer {email}?",
+      "email_confirma_usar": "Usar este e-mail",
+      "email_confirma_continuar": "Está certo, continuar com {email}",
       "erro_celular": "Confira o celular com DDD (ex.: 11 91234-5678) ou deixe em branco.",
       "escrevendo_eu": "Escrevendo a sua letra",
       "escrevendo_de": "Escrevendo a letra de {nome}",
@@ -375,6 +378,9 @@
       "escolha_dia": "Escolha o dia e o horário, ou toque em Enviar agora.",
       "erro_email": "Confira o e-mail de quem vai receber: parece que ficou algo digitado a mais ou faltando.",
       "email_sugestao": "Você quis dizer {dominio}?",
+      "email_confirma": "Confira o e-mail de quem vai receber: é nele que chega o presente. Você quis dizer {email}?",
+      "email_confirma_usar": "Usar este e-mail",
+      "email_confirma_continuar": "Está certo, enviar para {email}",
       "enviando": "Enviando...",
       "agendando": "Agendando...",
       "quem_vai_receber": "quem vai receber",
@@ -416,6 +422,18 @@
     "sem_lembretes_ok_sub": "Não vamos mais te lembrar desta música por e-mail. Se mudar de ideia, o link da música continua funcionando.",
     "liberando": "Sua música está sendo liberada 🎵",
     "liberando_sub": "O pagamento foi confirmado e estamos preparando tudo. Atualize esta página em alguns minutos."
+  },
+  "aguardando": {
+    "_como_usar": "A página da música (/musica/compra/<guid>) enquanto o Pix não confirma (pedido 1002): espera o banco, confere sozinha e vira a área da compra. {email} = o e-mail do pedido.",
+    "titulo": "Aguardando a confirmação",
+    "h1": "Estamos aguardando a confirmação do banco para liberar a sua música 💛",
+    "sub": "Assim que o pagamento for confirmado, ela aparece aqui e chega no seu e-mail {email}.",
+    "ja_pagou": "Já fez o Pix? Não precisa pagar de novo. Guarde este link.",
+    "lento": "O banco está demorando mais que o normal para confirmar os pagamentos agora. Se você já fez o Pix, está tudo certo: a sua música chega assim que o banco confirmar.",
+    "ainda_nao_pagou": "Ainda não pagou?",
+    "voltar_qr": "Voltar para o QR Code",
+    "abrir_pagamento": "Abrir o pagamento",
+    "atualize": "Ainda não confirmou. Atualize esta página daqui a pouco."
   },
   "obrigado": {
     "titulo": "Obrigado pela compra",
