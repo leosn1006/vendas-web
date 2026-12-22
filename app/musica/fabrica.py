@@ -1,8 +1,9 @@
 """Monta os serviços (adaptadores das portas) a partir do .env. É o único lugar que conhece os provedores.
 
-MUSICA_GERADOR=apiframe (MVP) | suno (conta própria, quando existir) | simulado (dev e testes).
+Geradores (config.GERADORES, em ordem: principal e reserva): apiframe:mureka | apiframe:suno | suno (conta própria,
+quando existir) | simulado (dev e testes). Sem MUSICA_GERADORES, vale o MUSICA_GERADOR de antes.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from musica import config, idiomas, portas
@@ -22,12 +23,18 @@ class Servicos:
     arquivos: object
     instrucoes_letra: str
     estilos: dict
+    # A troca automática (casos_de_uso): os geradores em ordem e o disjuntor. Vazios (testes antigos): só `gerador`.
+    geradores: list = field(default_factory=list)
+    saude: portas.SaudeGerador | None = None
 
 
 def criar_gerador(nome: str) -> portas.GeradorMusica:
-    if nome == 'apiframe':
+    """`nome` = um item de config.GERADORES ('apiframe:mureka'...); 'apiframe' sozinho = o MUSICA_APIFRAME_MODELO."""
+    if nome == 'apiframe' or nome.startswith('apiframe:'):
         from musica.adaptadores.gerador_apiframe import GeradorApiframe
-        return GeradorApiframe(config.APIFRAME_API_KEY, config.SUNO_VERSAO, config.APIFRAME_MODELO, config.MUREKA_VERSAO)
+        modelo = nome.partition(':')[2] or config.APIFRAME_MODELO
+        return GeradorApiframe(config.APIFRAME_API_KEY, config.SUNO_VERSAO, modelo, config.MUREKA_VERSAO,
+                               config.creditos_do_gerador(f'apiframe:{modelo}'))
     if nome == 'suno':
         from musica.adaptadores.gerador_suno import GeradorSuno
         return GeradorSuno()
@@ -62,9 +69,11 @@ def servicos() -> Servicos:
     else:
         from musica.adaptadores.transcritor_openai import DitadoOpenAI
         ditado = DitadoOpenAI(config.MODELO_DITADO)
+    from musica.adaptadores.saude_gerador import SaudeGerador
     repositorio = RepositorioMysql()
+    geradores = [criar_gerador(nome) for nome in config.GERADORES]
     return Servicos(
-        gerador=criar_gerador(config.GERADOR),
+        gerador=geradores[0],
         escritor=criar_escritor(),
         transcritor=transcritor,
         ditado=ditado,
@@ -77,4 +86,6 @@ def servicos() -> Servicos:
         # Conteúdo do Brasil (o padrão). Música de outro idioma lê o dela em musica/idiomas.py (casos_de_uso).
         instrucoes_letra=idiomas.instrucoes_letra(idiomas.IDIOMA_PADRAO),
         estilos=idiomas.estilos(idiomas.IDIOMA_PADRAO),
+        geradores=geradores,
+        saude=SaudeGerador(config.DISJUNTOR_FALHAS, config.DISJUNTOR_MINUTOS),
     )

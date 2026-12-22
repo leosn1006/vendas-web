@@ -85,10 +85,38 @@ class RepositorioMysql:
         return db.execute_query(f"UPDATE musicas SET video_status = 'fazendo'{colunas} WHERE id = %s AND {condicao}",
                                 (*campos.values(), musica_id), return_rowcount=True) == 1
 
-    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
-        """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica)."""
-        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos) "
-                         "VALUES (%s, %s, %s, %s, %s)", (musica_id, produto_id, job_id, motivo, creditos))
+    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos, gerador=None):
+        """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica), com o
+        gerador que aceitou ('apiframe:mureka'...) e os créditos dele."""
+        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos, gerador) "
+                         "VALUES (%s, %s, %s, %s, %s, %s)", (musica_id, produto_id, job_id, motivo, creditos, gerador))
+
+    def resultado_geracao(self, job_id, resultado):
+        """pronta | falhou | travou, uma vez por job (a consulta repetida depois de um download que falhou não muda)."""
+        db.execute_query("UPDATE musica_geracoes SET resultado = %s WHERE job_id = %s AND resultado IS NULL",
+                         (resultado, job_id))
+
+    def geracoes_por_gerador(self, produto_id, inicio, fim):
+        """Gerações do período por gerador: quantas, créditos, prontas e falhas (Analytics Web, "Gerador da música")."""
+        return db.execute_query(
+            """SELECT COALESCE(gerador, '') AS gerador, COUNT(*) AS geracoes, SUM(creditos) AS creditos,
+                      SUM(resultado = 'pronta') AS prontas, SUM(resultado IN ('falhou', 'travou')) AS falhas,
+                      MAX(IF(resultado IN ('falhou', 'travou'), criado_em, NULL)) AS ultima_falha
+               FROM musica_geracoes WHERE produto_id = %s AND criado_em BETWEEN %s AND %s
+               GROUP BY COALESCE(gerador, '') ORDER BY geracoes DESC""", (produto_id, inicio, fim),
+            fetch_all=True) or []
+
+    def vendas_por_gerador(self, produto_id, inicio, fim):
+        """Músicas criadas no período por gerador (o da prévia que ela ouviu): com prévia, pagas e R$."""
+        return db.execute_query(
+            """SELECT COALESCE(m.gerador, '') AS gerador,
+                      SUM(m.status = 'previa_pronta' OR m.liberada_em IS NOT NULL) AS com_previa,
+                      SUM(m.liberada_em IS NOT NULL) AS pagas, COALESCE(SUM(p.valor_pago), 0) AS valor
+               FROM musicas m LEFT JOIN pedidos p ON p.id = m.pedido_id AND m.liberada_em IS NOT NULL
+               WHERE m.produto_id = %s AND m.rascunho_de IS NULL AND m.criado_em BETWEEN %s AND %s
+                 AND m.provedor IS NOT NULL
+               GROUP BY COALESCE(m.gerador, '') ORDER BY com_previa DESC""", (produto_id, inicio, fim),
+            fetch_all=True) or []
 
     def para_recuperar(self, desde):
         """Músicas paradas em erro criadas desde `desde` (queda do gerador), para gerar de novo e avisar: uma por
@@ -373,6 +401,7 @@ class RepositorioMysql:
     # ---------------------------------------------------------- admin: músicas vendidas e rascunhos
 
     _SQL_VENDAS = """SELECT m.id, m.token, m.titulo, m.liberada_em, m.refeita_em, m.ajuste_cliente_em, m.video_status, m.dominio,
+                             m.gerador,
                              p.id AS pedido_id, p.guid, p.contact_name, p.email AS email_compra, p.contact_phone,
                              p.valor_pago, p.data_pagamento, p.dns_origem, pp.nome AS plano
                       FROM musicas m JOIN pedidos p ON p.id = m.pedido_id

@@ -399,6 +399,58 @@
 {% endif %}
 {% endfor %}
 
+{% if painel_gerador and painel_gerador.geradores %}
+{# Gerador da música: troca automática (docs/MUSICA.md "Troca automática de gerador") #}
+<div class="section-title">Gerador da música</div>
+<div class="section-subtitle" style="margin-top:-8px; margin-bottom:16px; color:#888; font-size:13px; line-height:1.6;">
+    O principal gera tudo; quando ele falha, a nova tentativa vai para a reserva, e com 3 músicas seguidas falhando
+    as novas já começam pela reserva (a cada 15 min, uma música testa se o principal voltou). <strong>Prévias e vendas</strong>:
+    músicas criadas no período, pelo gerador da prévia que ela ouviu. <strong>Gerações</strong>: cada pedido ao gerador no
+    período, com as novas tentativas (falha = terminou em erro ou travou; o ROI conta o custo delas).
+</div>
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Gerador</th>
+                    <th>Agora</th>
+                    <th style="text-align:right;">Prévias</th>
+                    <th style="text-align:right;">Vendas</th>
+                    <th style="text-align:right;">Conversão</th>
+                    <th style="text-align:right;">R$</th>
+                    <th style="text-align:right;">Gerações</th>
+                    <th style="text-align:right;">Falhas</th>
+                    <th style="text-align:right;">Créditos</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for g in painel_gerador.geradores %}
+                <tr>
+                    <td style="min-width:140px;"><strong>{{ g.nome }}</strong>
+                        {% if g.principal %}<span class="badge badge-green">principal</span>{% elif g.reserva %}<span class="badge">reserva</span>{% endif %}</td>
+                    <td style="font-size:12px; color:var(--muted);">
+                        {% if g.fora_desde %}<span class="badge badge-red">fora desde {{ g.fora_desde.strftime('%d/%m %H:%M') }}</span>
+                        {% elif g.principal or g.reserva %}ok{% endif %}
+                        {% if g.ultima_troca %}<div>última troca: {{ g.ultima_troca.strftime('%d/%m %H:%M') }}</div>{% endif %}
+                        {% if g.voltou_em and not g.fora_desde %}<div>voltou: {{ g.voltou_em.strftime('%d/%m %H:%M') }}</div>{% endif %}
+                    </td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ g.com_previa }}</td>
+                    <td style="text-align:right; font-family:var(--mono); font-weight:600;">{{ g.pagas }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.1f'|format(g.conversao) ~ '%' if g.conversao is not none else '—' }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ '%.2f'|format(g.valor) }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ g.geracoes }}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ g.falhas }}{% if g.pct_falha is not none and g.falhas %} <span style="color:var(--muted);">({{ '%.0f'|format(g.pct_falha) }}%)</span>{% endif %}
+                        {% if g.ultima_falha %}<div style="color:var(--muted); font-size:11px;">última {{ g.ultima_falha.strftime('%d/%m %H:%M') }}</div>{% endif %}</td>
+                    <td style="text-align:right; font-family:var(--mono);">{{ g.creditos }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
 {% if origem_compra and (origem_compra.total or origem_compra.lembretes) %}
 {# De onde veio a compra (Música, docs/MUSICA.md) #}
 {% set nomes_canal = {'email': 'E-mail', 'sms': 'SMS'} %}

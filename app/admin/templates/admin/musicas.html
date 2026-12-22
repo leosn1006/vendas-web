@@ -24,6 +24,7 @@
                     <th>Quem comprou</th>
                     <th>Música</th>
                     <th>Plano</th>
+                    <th>Gerador</th>
                     <th style="text-align:right;">Valor</th>
                     <th>Paga em</th>
                     <th></th>
@@ -36,6 +37,7 @@
                     <td style="font-size: 14px;">{{ v.contact_name or '—' }}<br><span style="color: var(--muted); font-size: 12px;">{{ v.email_compra or '' }}</span></td>
                     <td style="font-size: 14px;">{{ v.titulo or '—' }}{% if v.refeita_em %} <span class="badge badge-yellow">refeita</span>{% endif %}</td>
                     <td style="font-size: 13px;">{{ v.plano or '—' }}</td>
+                    <td style="font-size: 13px;">{{ nome_gerador(v.gerador) if v.gerador else '—' }}</td>
                     <td style="text-align:right; font-family: var(--mono); font-size: 13px;">R$&nbsp;{{ ('%.2f'|format(v.valor_pago or 0)).replace('.', ',') }}</td>
                     <td style="font-size: 13px; color: var(--muted);">{{ v.liberada_em.strftime('%d/%m/%Y %H:%M') if v.liberada_em else '—' }}</td>
                     <td style="text-align:right;"><a href="{{ url_for('admin.musica_detalhe', musica_id=v.id) }}" class="btn btn-ghost btn-sm">Abrir</a></td>

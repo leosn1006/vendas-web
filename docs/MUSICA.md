@@ -216,7 +216,11 @@ prévias = as que ela viu, 1 por música + outras versões; as novas tentativas 
 Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
 
 - **ApiFrame:** cada pedido de geração aceito pelo gerador vira uma linha em `musica_geracoes` (migration 117), gravada
-  em `casos_de_uso._mandar_gerar` logo depois do aceite, com o motivo (`primeira`, `nova_tentativa`, `outra_versao`, `ajuste`) e os créditos.
+  em `casos_de_uso._mandar_gerar` logo depois do aceite, com o motivo (`primeira`, `nova_tentativa`, `outra_versao`, `ajuste`,
+  `recuperacao`), o gerador e os créditos dele; quando o job termina, o `resultado` (pronta / falhou / travou).
+  **A falha conta custo** até confirmarmos no painel da Apiframe que ela reembolsa (a Apiframe disse no Discord, em
+  08/12, que sim); confirmado, basta tirar `resultado = 'falhou'` da soma em `custos_variaveis.py` ("travou" continua:
+  o job pode terminar e ser cobrado).
   Recusa do gerador não grava (não gasta crédito); erro ao gravar só vai para o log (nunca trava a música).
   Custo = créditos × `APIFRAME_USD_POR_CREDITO` × PTAX × (1 + `APIFRAME_IOF`/100).
 - **SMS:** `sms_envios` que saíram (`enviado_em` preenchido, a mesma regra de Admin → SMS enviados, inclusive o que a
@@ -230,12 +234,12 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
 
 | Variável | Padrão | O que é |
 |---|---|---|
-| `MUSICA_APIFRAME_CREDITOS_GERACAO` | 11 Suno / 6 Mureka | créditos por geração (o par de músicas), gravado em cada linha |
+| `MUSICA_APIFRAME_CREDITOS_MUREKA` / `_SUNO` | 6 / 11 | créditos por geração (o par de músicas) de cada modelo, gravados em cada linha com o gerador que aceitou (o antigo `MUSICA_APIFRAME_CREDITOS_GERACAO`, valor único, não vale mais) |
 | `APIFRAME_USD_POR_CREDITO` | 0.0099 | plano Pro US$ 99/10.000 e recarga US$ 100 ≈ 10.000 (dez/2026) |
 | `APIFRAME_IOF` | 0 | IOF (%) do cartão que paga o ApiFrame (o do Leo não cobra); separado do IOF da Meta |
 | `SMS_CUSTO_UNITARIO` | 0.09 | tarifa da Comtele desde nov/2026 |
 
-**Conferência mensal** (sem alarme): gerações do ciclo × 11 × US$ 0,0099 contra as faturas do ApiFrame (Billing →
+**Conferência mensal** (sem alarme): créditos do ciclo (`SUM(creditos)`, já por modelo) × US$ 0,0099 contra as faturas do ApiFrame (Billing →
 Invoices), e SMS do ciclo × R$ 0,09 contra o extrato da Comtele (Financeiro → Extrato de Saldo). Em dez/2026 bateu:
 3.589 gerações ≈ US$ 391 × US$ 399 pagos (23/11 a 06/12). Fora da conta: as ferramentas `gerar_amostras`/`gerar_exemplos`.
 
@@ -442,19 +446,67 @@ conteudo/<idioma>/  estilos.json · instrucoes_letra.md · quiz.py (dados) · te
 templates/musica/legal/<idioma>.html   termos e privacidade (texto jurídico, revisado inteiro)
 ```
 
-**Trocar a Apiframe por uma conta própria do Suno:** implementar os 3 métodos de `adaptadores/gerador_suno.py`
-(`criar`, `consultar`, `webhook_valido`, devolvendo os objetos de `dominio/modelos.py`) e `MUSICA_GERADOR=suno`.
-Nada mais muda. Antes, confirmar se existe acesso oficial do Suno por API para uso comercial.
+**Um gerador fora da Apiframe (ex.: conta própria do Suno):** implementar os 3 métodos de `adaptadores/gerador_suno.py`
+(`criar`, `consultar`, `webhook_valido`, devolvendo os objetos de `dominio/modelos.py`; `ErroGerador(fora_do_ar=...)`
+nas quedas) e pôr `suno` na lista do `MUSICA_GERADORES` (ex.: `apiframe:mureka,apiframe:suno,suno`). A consulta e o
+webhook vão ao gerador que criou o job; nada mais muda. Antes, confirmar se existe acesso oficial do Suno por API para uso comercial.
 
-**Suno ou Mureka (pela mesma Apiframe):** `MUSICA_APIFRAME_MODELO=suno` (padrão) ou `mureka`, no `.env` de produção,
-e recriar app/workers/beat (+ `make reload-nginx`). Criado na queda do Suno de 08/12/2026 (todo job falhando desde
-21h04). O Mureka custa 6 créditos por geração (Suno 11) e também devolve 2 versões; no ROI, os créditos seguem o
-modelo sozinhos — **deixe `MUSICA_APIFRAME_CREDITOS_GERACAO` vazio/fora do `.env`**, senão o valor fixo vence.
-Diferenças: o Mureka não tem título, campo de voz nem `negative_tags` (a voz e o idioma já vão no estilo, em
-`conteudo/<idioma>/estilos.json`), e a letra tem limite de 3.000 caracteres (a da IA tem ~700). Versão em
-`MUSICA_MUREKA_VERSAO` (padrão `auto`). Para voltar: `MUSICA_APIFRAME_MODELO=suno` e recriar os serviços.
+**Troca automática de gerador (desde 22/12/2026).** O gerador caiu três vezes (Mureka 19/11, Suno 08/12 21h04,
+Mureka 22/12 06h) e em todas alguém precisou perceber e trocar à mão — em 22/12, 74 clientes ficaram sem prévia
+numa manhã. Agora os geradores ficam em ordem no `.env`:
 
-**Recuperar músicas que não geraram** (queda do gerador; `ferramentas/recuperar_erros.py`): gera de novo as músicas
+```
+MUSICA_GERADORES=apiframe:mureka,apiframe:suno    # principal (mais barato), reserva
+```
+
+- **Por música, na 1ª falha:** a nova tentativa (até `MAX_TENTATIVAS_GERACAO` = 3) começa por outro gerador
+  (Mureka → Suno → Mureka). Recusa na criação (5xx, sem conexão, letra acima de 3.000 no Mureka) passa para o próximo na
+  hora. **Sem crédito (402) ou chave errada não troca de modelo:** a conta da Apiframe é a mesma; só um gerador de
+  outro provedor seria tentado.
+- **Disjuntor** (`adaptadores/saude_gerador.py`, Redis, no estilo do `bb_saude.py`): 3 músicas **diferentes** falhando
+  seguidas, sem sucesso no meio (`MUSICA_DISJUNTOR_FALHAS`), tiram o gerador da frente: as músicas novas começam
+  pela reserva. 15 min depois da última falha (`MUSICA_DISJUNTOR_MINUTOS`), uma música por vez testa o principal;
+  sucesso fecha, falha deixa mais 15 min (e ela vai para a reserva). Falha = job que terminou em erro ou travou
+  (`MINUTOS_PARA_TRAVA`), ou recusa por queda (5xx, 429, sem conexão); falha no download/corte é nossa e não conta.
+  Os dois fora: tenta pelo principal assim mesmo. **Redis fora:** vale a ordem do `.env` e a troca por música.
+- **Tudo segue a mesma regra** — primeira geração, outra versão, refazer no admin, ajuste da cliente e recuperação:
+  começa pelo principal (decisão de 22/12: a alteração depois da venda é gerada no principal, não no gerador que fez a
+  original; a cliente compara a nova com a dela e escolhe). Só a nova tentativa depois de falha começa pela reserva.
+- **O que fica gravado:** `musicas.gerador` = o gerador da prévia que ela ouve (`apiframe:mureka`, `apiframe:suno`),
+  gravado só quando a prévia fica pronta — a "outra versão" que falhou devolve a prévia anterior com o gerador dela;
+  `musicas.provedor` = o gerador do job em andamento, quem consulta (antes só `apiframe`: o job antigo é consultado
+  pelo provedor). Em `musica_geracoes`, `gerador` + `resultado` (pronta / falhou / travou). Migration 124 (**antes do
+  código**; o passado sai dos créditos: 6 = Mureka, 11 = Suno). O webhook continua `/musica/webhook/apiframe` para os
+  dois modelos. Refazer/ajuste usado na compra: a música passa a ter o gerador do rascunho (é o áudio novo).
+- **Tempo no request:** "criar a música" e "outra versão" pedem ao gerador dentro do request (gunicorn mata aos 30 s):
+  a criação espera até 5 s para conectar e 18 s pela resposta, e só tenta o próximo gerador se a recusa veio em menos
+  de 3 s (5xx, conexão recusada). **Sem resposta depois do envio** (timeout de resposta, conexão derrubada no meio) não
+  (nem 502/504/52x, que vêm do gateway na frente da Apiframe) troca: o job pode ter sido aceito e cobrado, e outro
+  gerador seria cobrança em dobro — a cliente vê "estúdio ocupado". **No worker** (nova tentativa depois de falha,
+  recuperação) não há limite de tempo e a cliente vem antes: tenta todos os geradores, mesmo arriscando um job em dobro
+  (~6 créditos), em vez de deixar a música em erro com tentativas sobrando. A outra versão tem as próprias 3 tentativas (o contador zera,
+  como no refazer e na recuperação).
+- **Produção nunca usa o simulado:** `MUSICA_GERADORES` com erro de digitação, ou sem nenhuma variável, cai em
+  `apiframe:mureka,apiframe:suno` com erro no log (nunca no tom de teste).
+- **Onde ver (sem alarme):** Analytics Web do produto → **"Gerador da música"** (por gerador: prévias e vendas das
+  músicas criadas no período, conversão, R$, gerações, falhas, créditos e, agora, "fora desde", última troca e
+  "voltou"); Admin → Músicas vendidas mostra o gerador na lista e no detalhe; no log, `[MUSICA-GERADOR] ... fora` /
+  `... voltou`. Consulta pronta:
+
+```sql
+SELECT gerador, DATE_FORMAT(criado_em, '%d/%m %Hh') hora, COUNT(*) geracoes,
+       SUM(resultado = 'pronta') prontas, SUM(resultado IN ('falhou', 'travou')) falhas
+FROM musica_geracoes WHERE criado_em >= NOW() - INTERVAL 24 HOUR GROUP BY gerador, hora ORDER BY hora, gerador;
+```
+
+Diferenças entre os modelos: o Mureka não tem título, campo de voz nem `negative_tags` (a voz e o idioma — "Brazilian
+Portuguese", "Mexican Spanish" — vão no estilo, em `conteudo/<idioma>/estilos.json`), e a letra tem limite de 3.000
+caracteres (a da IA tem ~700). O trecho da prévia (35–75 s) já deixou o nome de fora no Mureka. Versões em
+`MUSICA_SUNO_VERSAO` / `MUSICA_MUREKA_VERSAO`. Sem `MUSICA_GERADORES`, vale o `.env` de antes (`MUSICA_GERADOR=apiframe`
++ `MUSICA_APIFRAME_MODELO`, com o outro modelo de reserva). Trocar a ordem = mudar a variável e recriar
+app/workers/beat (+ `make reload-nginx`).
+
+**Recuperar músicas que não geraram** (queda do gerador; `ferramentas/recuperar_erros.py`): gera de novo (pelo principal, com a troca automática) as músicas
 em `erro` criadas desde uma hora (uma por pessoa; fora quem pediu para parar os lembretes e quem já refez outra
 música, está com uma em produção ou comprou) e, com a prévia pronta, manda o e-mail "ficou pronta, desculpe a espera"
 (`textos.json` → `recuperacao`, pt-BR e es-MX) + SMS com celular do Brasil, levando à **prévia** (paga se amar, como
@@ -500,7 +552,7 @@ pagos), `musica.lembretes` (a cada 5 min; ver "Lembretes"),
 As pagas crescem ~8 GB/semana e não são apagadas (as duas versões completas são o que a cliente compra): a
 solução de espaço para elas (Volume na Hetzner) está pendente.
 
-**Custo e abuso:** cada quiz custa uma letra na OpenAI e cada prévia uma geração (~11 créditos). Limites por e-mail
+**Custo e abuso:** cada quiz custa uma letra na OpenAI e cada prévia uma geração (6 créditos no Mureka, 11 no Suno). Limites por e-mail
 ou IP em 24 h: `MUSICA_LIMITE_LETRAS_DIA` (5 quizzes) e `MUSICA_LIMITE_PREVIAS_DIA` (3 músicas — conta só o que a
 cliente pediu, "criar a música" e "outra versão"; as novas tentativas automáticas depois de falha do gerador não
 contam). 1 "outra versão", 2 ajustes de letra. **Turnstile ligado em produção** (`TURNSTILE_*`; o app avisa no log

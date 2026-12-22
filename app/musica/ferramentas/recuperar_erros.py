@@ -1,5 +1,6 @@
 """Recupera as músicas que ficaram em erro numa queda do gerador (ex.: Suno na Apiframe, 08/12/2026 21h04): gera de
-novo (com o modelo do MUSICA_APIFRAME_MODELO) e, quando a prévia fica pronta, manda o e-mail "ficou pronta, desculpe
+novo (pelo gerador principal, com a troca automática para a reserva — docs/MUSICA.md "Troca automática de gerador")
+e, quando a prévia fica pronta, manda o e-mail "ficou pronta, desculpe
 a espera" (+ SMS com celular do Brasil), que leva à PRÉVIA — ela paga se amar, como todo mundo. O aviso conta como o
 1º lembrete da prévia; o 2º sai no tempo normal. Quem entra: musicas.para_recuperar (uma por pessoa, sem compra nem
 outra música pronta). docs/MUSICA.md "Recuperar músicas que não geraram".
@@ -71,7 +72,9 @@ def main(argv=None):
         return 0
     desde = datetime.strptime(a.desde, '%Y-%m-%d %H:%M')
     musicas = [m for m in s.repositorio.para_recuperar(desde) if m['id'] not in fora and (not so or m['id'] in so)]
-    print(f'{len(musicas)} música(s) para recuperar (gerador: {s.gerador.nome}):')
+    ordem = ' → '.join(casos_de_uso.chave_gerador(g) + (' (fora agora)' if s.saude and s.saude.estado(
+        casos_de_uso.chave_gerador(g))['aberto_desde'] else '') for g in (s.geradores or [s.gerador]))
+    print(f'{len(musicas)} música(s) para recuperar (geradores: {ordem}):')
     for m in musicas:
         print('  ' + _linha(m))
     if not a.executar or not musicas:

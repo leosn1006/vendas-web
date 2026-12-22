@@ -4,7 +4,7 @@ Arquitetura (portas e adaptadores) e operação: docs/MUSICA.md.
   dominio/        regras puras (status, estilo, prévia, legenda, recursos vendidos)
   portas.py       o que os casos de uso precisam de fora (GeradorMusica, EscritorLetra, Repositorio, ...)
   adaptadores/    quem atende cada porta (Apiframe, OpenAI, ffmpeg, MySQL, Gmail, Celery)
-  fabrica.py      escolhe os adaptadores pelo .env (MUSICA_GERADOR=apiframe|suno|simulado)
+  fabrica.py      escolhe os adaptadores pelo .env (MUSICA_GERADORES=apiframe:mureka,apiframe:suno | simulado)
   casos_de_uso.py o fluxo; rotas.py e tarefas.py só traduzem HTTP/Celery para ele
   integracao.py   o que o resto do sistema (checkout, e-mail, Estante) usa daqui
 """

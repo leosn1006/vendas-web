@@ -1,9 +1,10 @@
-"""GeradorMusica pela Apiframe → Suno (padrão) ou Mureka (config.APIFRAME_MODELO). Para trocar de provedor, ver
-gerador_suno.py.
+"""GeradorMusica pela Apiframe → Suno ou Mureka (um objeto por modelo; a fábrica monta os de config.GERADORES, em
+ordem, e os casos de uso trocam de um para o outro quando um falha — docs/MUSICA.md "Troca automática de gerador").
+Para um provedor fora da Apiframe, ver gerador_suno.py.
 
 Documentação: https://apiframe.ai/docs/music/suno, https://apiframe.ai/docs/music/mureka e
 https://apiframe.ai/docs/webhooks. Cada geração devolve 2 versões (faixas): Suno 11 créditos, Mureka 6. A consulta do
-job e o webhook são iguais nos dois.
+job e o webhook são iguais nos dois: o job de um modelo é consultado por qualquer objeto daqui.
 """
 import hashlib
 import hmac
@@ -22,34 +23,47 @@ STATUS_FALHA = {'FAILED', 'ERROR', 'CANCELED', 'CANCELLED', 'TIMEOUT'}
 
 
 class GeradorApiframe:
-    nome = 'apiframe'
+    nome = 'apiframe'   # o provedor (musicas.provedor; o webhook é /musica/webhook/apiframe nos dois modelos)
 
-    def __init__(self, chave: str, versao_suno: str, modelo: str = 'suno', versao_mureka: str = 'auto'):
+    def __init__(self, chave: str, versao_suno: str, modelo: str = 'suno', versao_mureka: str = 'auto',
+                 creditos: int = 0):
         if modelo not in ('suno', 'mureka'):
-            raise ValueError(f'MUSICA_APIFRAME_MODELO inválido: {modelo!r} (suno ou mureka)')
+            raise ValueError(f'modelo da Apiframe inválido: {modelo!r} (suno ou mureka)')
         self.chave, self.versao_suno, self.modelo, self.versao_mureka = chave, versao_suno, modelo, versao_mureka
+        self.creditos = creditos   # por geração (o par de músicas), gravado em musica_geracoes
 
     def criar(self, pedido: PedidoGeracao, webhook_url: str | None) -> str:
         if not self.chave:
-            raise ErroGerador('APIFRAME_API_KEY não configurada')
+            raise ErroGerador('APIFRAME_API_KEY não configurada', da_conta=True)
         corpo = self._corpo_mureka(pedido) if self.modelo == 'mureka' else self._corpo_suno(pedido)
         if webhook_url:
             corpo['webhookUrl'] = webhook_url
             corpo['webhookEvents'] = ['completed', 'failed']
         try:
+            # (conexão, resposta). A criação só enfileira o job (~1 s), mas numa Apiframe lenta damos tempo: 23 s cabem
+            # no request (gunicorn mata aos 30 s); a troca só tenta o 2º se o 1º falhou rápido (casos_de_uso).
             resposta = requests.post(f'{URL_API}/music/generate', headers={'X-API-Key': self.chave}, json=corpo,
-                                     timeout=30)
+                                     timeout=(5, 18))
         except requests.RequestException as erro:
-            raise ErroGerador('sem conexão com a Apiframe') from erro
+            if nao_chegou(erro):   # nem conectou: seguro tentar outro gerador
+                raise ErroGerador('sem conexão com a Apiframe', fora_do_ar=True) from erro
+            # o pedido foi enviado (timeout de resposta, conexão derrubada no meio): o job pode ter sido criado e cobrado
+            raise ErroGerador(f'a Apiframe não respondeu ({type(erro).__name__})', fora_do_ar=True,
+                              talvez_criado=True) from erro
         if resposta.status_code >= 400:
-            raise ErroGerador(f'Apiframe recusou o pedido ({resposta.status_code}): {resposta.text[:300]}')
+            codigo = resposta.status_code
+            # 402 = sem crédito (a conta é a mesma nos dois modelos); 401/403 = chave. 5xx/429 = a Apiframe com problema.
+            # 502/504/52x vêm do gateway na frente dela: o pedido pode ter chegado e virado um job pago.
+            raise ErroGerador(f'Apiframe recusou o pedido ({codigo}): {resposta.text[:300]}',
+                              fora_do_ar=codigo >= 500 or codigo == 429, da_conta=codigo in (401, 402, 403),
+                              talvez_criado=codigo in (502, 504) or 520 <= codigo <= 529)
         return resposta.json()['jobId']
 
     def _corpo_mureka(self, pedido: PedidoGeracao) -> dict:
         """Mureka: a letra vai em murekaParams.lyrics (até 3.000) e o estilo no prompt (até 1.024). Não há campo de
         voz, título nem negative_tags: a voz (dupla, coral...) e o idioma já estão no estilo (conteudo/<idioma>/
-        estilos.json). Letra maior que o limite: recusa, nunca canta cortada (a letra da IA tem ~700; a editada já é
-        limitada a 3.000)."""
+        estilos.json). Letra maior que o limite: recusa (e a troca automática tenta o Suno), nunca canta cortada (a
+        letra da IA tem ~700; a editada já é limitada a 3.000)."""
         if len(pedido.letra) > 3000:
             raise ErroGerador(f'letra com {len(pedido.letra)} caracteres (o Mureka aceita até 3.000)')
         return {'model': 'mureka', 'prompt': pedido.estilo[:1024],
@@ -97,6 +111,20 @@ class GeradorApiframe:
             return str(json.loads(corpo).get('jobId') or '') or None
         except (ValueError, AttributeError):
             return None
+
+
+_SINAIS_NAO_CONECTOU = ('NewConnectionError', 'NameResolutionError', 'Failed to resolve', 'Connection refused',
+                        'Name or service not known', 'nodename nor servname')
+
+
+def nao_chegou(erro: Exception) -> bool:
+    """O pedido nem saiu (timeout de conexão, conexão recusada, DNS)? Só aí é seguro mandar para outro gerador: depois do
+    envio (sem resposta, conexão derrubada, resposta cortada) a Apiframe pode ter aceitado o job."""
+    if isinstance(erro, requests.ConnectTimeout):
+        return True
+    if isinstance(erro, requests.ConnectionError) and not isinstance(erro, requests.ReadTimeout):
+        return any(sinal in repr(erro) for sinal in _SINAIS_NAO_CONECTOU)
+    return False
 
 
 def interpretar_job(dados: dict) -> ResultadoGeracao:

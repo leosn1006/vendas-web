@@ -20,13 +20,50 @@ def _int(nome, padrao):
 GERADOR = os.getenv('MUSICA_GERADOR', 'simulado').strip().lower()
 APIFRAME_API_KEY = os.getenv('APIFRAME_API_KEY', '')
 SUNO_VERSAO = os.getenv('MUSICA_SUNO_VERSAO', 'V5_5')
-# Modelo dentro do Apiframe (docs/MUSICA.md "Gerador"): 'suno' (padrão) ou 'mureka' — o plano B da queda do Suno de
-# 08/12/2026 (metade do preço; o Suno soou um pouco melhor lado a lado). Trocar = mudar a variável e recriar app/workers.
+# Modelo dentro do Apiframe: 'suno' (padrão) ou 'mureka' (metade do preço; o Suno soou um pouco melhor lado a lado).
+# Só vale sem MUSICA_GERADORES (abaixo), que dá a ordem principal → reserva com troca automática.
 APIFRAME_MODELO = os.getenv('MUSICA_APIFRAME_MODELO', 'suno').strip().lower() or 'suno'
 if APIFRAME_MODELO not in ('suno', 'mureka'):   # erro de digitação no .env: não derruba a Música inteira
     logging.getLogger(__name__).error(f'[MUSICA] MUSICA_APIFRAME_MODELO inválido ({APIFRAME_MODELO!r}): usando suno')
     APIFRAME_MODELO = 'suno'
 MUREKA_VERSAO = os.getenv('MUSICA_MUREKA_VERSAO', 'auto')
+MODELOS_APIFRAME = ('suno', 'mureka')
+
+
+def _geradores():
+    """Os geradores em ordem (docs/MUSICA.md "Troca automática de gerador"): o 1º é o principal, os outros a reserva,
+    tentados quando ele falha. MUSICA_GERADORES=apiframe:mureka,apiframe:suno (dez/2026: Mureka principal, mais
+    barato; Suno reserva). Sem a variável: o MUSICA_GERADOR (+ o MUSICA_APIFRAME_MODELO e o outro modelo de reserva,
+    no apiframe) — o .env de antes continua valendo. Item inválido sai com aviso no log (nunca derruba a Música)."""
+    log = logging.getLogger(__name__)
+    validos = {f'apiframe:{m}' for m in MODELOS_APIFRAME} | {'suno', 'simulado'}
+    lista = []
+    for item in os.getenv('MUSICA_GERADORES', '').split(','):
+        item = item.strip().lower()
+        if item and item not in validos:
+            log.error(f'[MUSICA] MUSICA_GERADORES: {item!r} não existe (use {", ".join(sorted(validos))}): ignorado')
+        elif item and item not in lista:
+            lista.append(item)
+    if not lista and GERADOR == 'apiframe':
+        lista = [f'apiframe:{APIFRAME_MODELO}'] + [f'apiframe:{m}' for m in MODELOS_APIFRAME if m != APIFRAME_MODELO]
+    elif not lista:
+        lista = [GERADOR if GERADOR in validos else 'simulado']
+    if (os.getenv('AMBIENTE') or 'producao').strip().lower() in ('producao', 'produção'):   # como app/config.py
+        # Produção nunca usa o simulado (a cliente ouviria um tom de teste como música dela): erro de digitação ou
+        # variável faltando = os dois modelos da Apiframe, com erro no log.
+        reais = [g for g in lista if g != 'simulado']
+        if reais != lista or not reais:
+            log.error(f'[MUSICA] Geradores {lista} em produção: o simulado não vale; usando '
+                      f'{reais or ["apiframe:mureka", "apiframe:suno"]}')
+        lista = reais or ['apiframe:mureka', 'apiframe:suno']
+    return lista
+
+
+GERADORES = _geradores()
+# Disjuntor por gerador (adaptadores/saude_gerador.py): N falhas seguidas, de músicas diferentes, sem nenhum sucesso no
+# meio, tiram o gerador da frente por M minutos; depois, uma música por vez testa se ele voltou.
+DISJUNTOR_FALHAS = _int('MUSICA_DISJUNTOR_FALHAS', 3)
+DISJUNTOR_MINUTOS = _int('MUSICA_DISJUNTOR_MINUTOS', 15)
 
 # Letra: a nossa integração com a OpenAI (OPENAI_API_KEY, a mesma dos agentes). Sem chave: letra simulada.
 MODELO_LETRA = os.getenv('MUSICA_MODELO_LETRA', 'gpt-6.1-sol')
@@ -108,9 +145,21 @@ WHATSAPP_ATIVO = os.getenv('MUSICA_WHATSAPP_ATIVO', '0') == '1'
 # também "leo+teste@gmail.com"). Vazio = nenhum sai, só vai para o log. Produção ignora.
 EMAIL_DEV_PERMITIDOS = {e.strip().lower() for e in os.getenv('MUSICA_EMAIL_DEV_PERMITIDOS', '').split(',') if e.strip()}
 
-# Créditos do gerador gastos por geração (o par de músicas): gravado em musica_geracoes, para o custo no ROI
-# (custos_variaveis.py converte créditos em US$/R$). ApiFrame em dez/2026: Suno 11, Mureka 6.
-APIFRAME_CREDITOS_GERACAO = _int('MUSICA_APIFRAME_CREDITOS_GERACAO', 6 if APIFRAME_MODELO == 'mureka' else 11)
+# Créditos do gerador gastos por geração (o par de músicas), POR MODELO: cada linha de musica_geracoes grava os do
+# modelo que aceitou aquela tentativa (custos_variaveis.py converte créditos em US$/R$). ApiFrame em dez/2026: Suno 11,
+# Mureka 6. O antigo MUSICA_APIFRAME_CREDITOS_GERACAO (um valor só) não vale mais: com a troca automática, um valor fixo
+# erraria o custo de metade das gerações.
+CREDITOS_APIFRAME = {'suno': _int('MUSICA_APIFRAME_CREDITOS_SUNO', 11),
+                     'mureka': _int('MUSICA_APIFRAME_CREDITOS_MUREKA', 6)}
+if os.getenv('MUSICA_APIFRAME_CREDITOS_GERACAO'):
+    logging.getLogger(__name__).warning('[MUSICA] MUSICA_APIFRAME_CREDITOS_GERACAO não é mais usado (créditos por '
+                                        'modelo: MUSICA_APIFRAME_CREDITOS_SUNO / _MUREKA): tire do .env')
+
+
+def creditos_do_gerador(chave: str | None) -> int:
+    """Créditos de uma geração no gerador `chave` ('apiframe:mureka'...); 0 nos que não gastam (simulado)."""
+    provedor, _, modelo = (chave or '').partition(':')
+    return CREDITOS_APIFRAME.get(modelo, 0) if provedor == 'apiframe' else 0
 
 # Arquivos (privados; o volume ./storage é compartilhado entre o app e os workers).
 PASTA_ARQUIVOS = Path(os.getenv('MUSICA_PASTA_ARQUIVOS', PASTA_MODULO.parent / 'storage' / 'musica'))

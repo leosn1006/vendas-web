@@ -10,6 +10,7 @@ import html
 import logging
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -158,22 +159,122 @@ def pedir_ajuste(s, token, ajuste):
     s.agenda.escrever_letra(musica['id'], ajuste)
 
 
-def _mandar_gerar(s, musica, motivo):
-    """Pede a geração ao gerador. `motivo` (primeira | nova_tentativa | outra_versao | ajuste) vai para
-    musica_geracoes, o custo no ROI: só depois que o gerador aceitou (recusa não gasta crédito)."""
+# ====================================================== troca automática de gerador
+# docs/MUSICA.md "Troca automática de gerador". Os geradores ficam em ordem (config.GERADORES: principal, reserva).
+# Toda geração começa pelo primeiro DISPONÍVEL (o disjuntor, s.saude, tira da frente o que está fora); a nova
+# tentativa depois de uma falha começa por OUTRO gerador; recusa na criação passa para o próximo na hora.
+# musicas.provedor = o gerador do job em andamento (quem consulta); musicas.gerador = o da prévia que ela ouve (gravado
+# só quando fica pronta: a "outra versão" que falhou devolve a prévia anterior com o gerador dela). Cada geração grava
+# os créditos do modelo dela (musica_geracoes).
+
+def chave_gerador(gerador) -> str:
+    """'apiframe:mureka', 'apiframe:suno', 'simulado'... (o provedor + o modelo, quando ele tem modelo)."""
+    modelo = getattr(gerador, 'modelo', None)
+    return f'{gerador.nome}:{modelo}' if modelo else gerador.nome
+
+
+def _geradores(s) -> list:
+    return list(s.geradores) or [s.gerador]
+
+
+def _chave_do_job(musica) -> str | None:
+    """O gerador do job desta música ('apiframe:mureka'). Job de antes da troca automática (só 'apiframe'): o modelo do
+    MUSICA_APIFRAME_MODELO, que o criou — assim a nova tentativa dele também troca de gerador."""
+    provedor = musica.get('provedor')
+    return f'apiframe:{config.APIFRAME_MODELO}' if provedor == 'apiframe' else provedor
+
+
+def _gerador_da_musica(s, musica):
+    """Quem consulta o job desta música: o gerador que o criou (job antigo, só com o provedor: o 1º dele)."""
+    lista, chave = _geradores(s), _chave_do_job(musica)
+    return (next((g for g in lista if chave_gerador(g) == chave), None)
+            or next((g for g in lista if g.nome == chave), None) or s.gerador)
+
+
+# "Criar a música" roda no request (gunicorn mata aos 30 s) e a chamada à Apiframe pode levar até 23 s: só tenta o
+# próximo gerador se a recusa veio rápido (5xx, conexão recusada: ~1 s). Pior caso: 3 s + 23 s.
+PRAZO_TROCA_NA_CRIACAO_S = 3
+
+
+def _criar_no_gerador(s, pedido, musica_id, evitar=None, no_request=True):
+    """Manda compor no primeiro gerador que aceitar: (gerador, job_id). Ordem: o principal (ou, na nova tentativa, o
+    principal sem `evitar`, o que acabou de falhar nesta música, que fica por último), pulando os que o disjuntor diz estarem fora — se todos
+    estiverem fora, tenta assim mesmo, na ordem (é melhor que não gerar). Recusa na criação passa para o próximo; sem
+    crédito (`da_conta`) pula os outros modelos do mesmo provedor. Todos recusaram: o último ErroGerador.
+    `no_request` (a cliente esperando na tela; gunicorn mata aos 30 s): só tenta o próximo se a recusa veio rápida e
+    para no "talvez criado" (sem resposta depois do envio: seria cobrança em dobro). No worker (nova tentativa,
+    recuperação) não há pressa e a cliente vem antes: tenta todos, mesmo arriscando um job em dobro (~6 créditos)."""
+    todos = _geradores(s)
+    # o que acabou de falhar vai para o fim; os outros mantêm a ordem (o principal antes da reserva)
+    lista = [g for g in todos if chave_gerador(g) != evitar] + [g for g in todos if chave_gerador(g) == evitar]
+    saude = s.saude
+    restantes, contas_sem_credito, ultimo_erro = list(lista), set(), None
+    inicio = time.monotonic()
+    while restantes:
+        if no_request and ultimo_erro and time.monotonic() - inicio > PRAZO_TROCA_NA_CRIACAO_S:
+            break   # a recusa demorou: outra chamada estouraria o request (PRAZO_TROCA_NA_CRIACAO_S)
+        restantes = [g for g in restantes if g.nome not in contas_sem_credito]
+        if not restantes:
+            break
+        gerador = next((g for g in restantes if saude is None or saude.disponivel(chave_gerador(g))), restantes[0])
+        restantes.remove(gerador)
+        try:
+            job_id = gerador.criar(pedido, links.webhook(gerador.nome))
+        except m_.ErroGerador as erro:
+            ultimo_erro = erro
+            logger.warning(f'[MUSICA-GERADOR] {chave_gerador(gerador)} recusou a música #{musica_id}: {erro}')
+            if saude and erro.fora_do_ar:   # queda: conta para o disjuntor
+                saude.falhou(chave_gerador(gerador), musica_id)
+            elif saude:   # outra recusa: só devolve a vez de testar, se era desta música
+                saude.liberar_sonda(chave_gerador(gerador))
+            if erro.talvez_criado and no_request:
+                break   # pode ter virado um job pago: outro gerador seria cobrança em dobro
+            if erro.da_conta:
+                contas_sem_credito.add(gerador.nome)
+            continue
+        if gerador is not todos[0]:
+            logger.info(f'[MUSICA-GERADOR] Música #{musica_id} foi para {chave_gerador(gerador)} (reserva)')
+        return gerador, job_id
+    raise ultimo_erro or m_.ErroGerador('nenhum gerador configurado')
+
+
+def _mandar_gerar(s, musica, motivo, evitar=None, no_request=True):
+    """Pede a geração (ao gerador da vez: _criar_no_gerador). `motivo` (primeira | nova_tentativa | outra_versao |
+    ajuste | recuperacao) vai para musica_geracoes, o custo no ROI, com os créditos do gerador que aceitou: só depois
+    do aceite (recusa não gasta crédito). `evitar`: o gerador que acabou de falhar nesta música. `no_request`: ver
+    _criar_no_gerador (False no worker e nas ferramentas)."""
     _, estilos = _instrucoes_e_estilos(s, musica)
     titulo = musica['titulo'] or idiomas.textos(_idioma(musica))['video']['titulo_padrao']   # Brasil: "Música de presente"
     pedido = regras.montar_geracao(musica['respostas'], titulo, musica['letra_suno'], estilos,
                                    _quiz.do_idioma(_idioma(musica)))
-    job_id = s.gerador.criar(pedido, links.webhook(s.gerador.nome))
+    gerador, job_id = _criar_no_gerador(s, pedido, musica['id'], evitar, no_request)
+    chave = chave_gerador(gerador)
     try:   # logo depois do aceite (o crédito já foi gasto); o custo nunca pode travar a música da cliente
         s.repositorio.registrar_geracao(musica['id'], musica['produto_id'], job_id, motivo,
-                                        config.APIFRAME_CREDITOS_GERACAO)
+                                        int(getattr(gerador, 'creditos', 0) or 0), chave)
     except Exception:
         logger.exception(f"[MUSICA] Não registrou o custo da geração da música #{musica['id']} ({motivo})")
-    s.repositorio.atualizar(musica['id'], status=m_.GERANDO, job_id=job_id, provedor=s.gerador.nome,
+    s.repositorio.atualizar(musica['id'], status=m_.GERANDO, job_id=job_id, provedor=chave,
                             geracoes=musica['geracoes'] + 1, gerando_desde=_agora(), erro=None)
     s.agenda.consultar(musica['id'], 20)
+
+
+def _anotar_resultado(s, musica, resultado):
+    """O resultado do job em musica_geracoes (pronta | falhou | travou: o ROI pode tirar as falhas que o provedor
+    reembolsa) e no disjuntor do gerador. Nunca trava a música."""
+    chave = _chave_do_job(musica)
+    falhou = resultado.status == m_.GERACAO_FALHOU
+    try:
+        if musica.get('job_id'):
+            s.repositorio.resultado_geracao(musica['job_id'],
+                                            'travou' if resultado.travou else 'falhou' if falhou else 'pronta')
+    except Exception:
+        logger.exception(f"[MUSICA] Não gravou o resultado da geração da música #{musica['id']}")
+    if s.saude and chave:
+        if falhou:
+            s.saude.falhou(chave, musica['id'])
+        else:
+            s.saude.deu_certo(chave)
 
 
 def gerar(s, token, ip):
@@ -204,8 +305,8 @@ def outra_versao(s, token):
     if not s.repositorio.trocar_status(musica['id'], m_.PREVIA_PRONTA, m_.GERANDO):
         raise Recusa('A outra versão já está sendo criada.')
     s.repositorio.atualizar(musica['id'], job_id=None)   # para não ler o resultado da versão anterior
-    try:
-        _mandar_gerar(s, musica, 'outra_versao')
+    try:   # contador zerado: a outra versão tem as próprias tentativas (com a troca), mesmo se a 1ª já precisou de 2
+        _mandar_gerar(s, {**musica, 'geracoes': 0}, 'outra_versao')
     except m_.ErroGerador as erro:
         s.repositorio.atualizar(musica['id'], status=m_.PREVIA_PRONTA, job_id=musica['job_id'])
         s.notificador.equipe(f"Gerador recusou outra versão da música #{musica['id']}: {erro}")
@@ -219,7 +320,7 @@ def consultar(s, musica_id) -> bool:
     if not musica or musica['status'] != m_.GERANDO or not musica['job_id']:
         return False
     try:
-        resultado = s.gerador.consultar(musica['job_id'])
+        resultado = _gerador_da_musica(s, musica).consultar(musica['job_id'])
     except Exception as erro:
         # Resposta fora do formato (ou outro erro do adaptador): conta como "ainda compondo", para a trava de
         # MINUTOS_PARA_TRAVA valer — senão a música ficaria em "gerando" para sempre, sem aviso.
@@ -228,7 +329,8 @@ def consultar(s, musica_id) -> bool:
     if resultado.status == m_.GERACAO_ANDAMENTO:
         if not regras.travou(musica['gerando_desde'], _agora(), config.MINUTOS_PARA_TRAVA):
             return True
-        resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=f'travou (mais de {config.MINUTOS_PARA_TRAVA} min)')
+        resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=f'travou (mais de {config.MINUTOS_PARA_TRAVA} min)',
+                                        travou=True)
     tratar_resultado(s, musica, resultado)
     atual = s.repositorio.por_id(musica_id)
     return bool(atual) and atual['status'] == m_.GERANDO and atual['job_id'] == musica['job_id']
@@ -237,12 +339,14 @@ def consultar(s, musica_id) -> bool:
 def tratar_resultado(s, musica, resultado):
     if not s.repositorio.trocar_status(musica['id'], m_.GERANDO, m_.PROCESSANDO):
         return   # outro processo já está cuidando desta música
+    _anotar_resultado(s, musica, resultado)
 
     if resultado.status == m_.GERACAO_FALHOU:
-        logger.warning(f"[MUSICA] Gerador falhou na música #{musica['id']}: {resultado.erro}")
+        logger.warning(f"[MUSICA] Gerador falhou na música #{musica['id']} ({_chave_do_job(musica)}): "
+                       f"{resultado.erro}")
         if musica['geracoes'] < config.MAX_TENTATIVAS_GERACAO:
-            try:
-                _mandar_gerar(s, musica, 'nova_tentativa')
+            try:   # a nova tentativa começa por outro gerador (troca automática)
+                _mandar_gerar(s, musica, 'nova_tentativa', evitar=_chave_do_job(musica), no_request=False)
                 return
             except m_.ErroGerador as erro:
                 resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=str(erro))
@@ -276,14 +380,17 @@ def tratar_resultado(s, musica, resultado):
         # (agendar aqui também duplicaria a cadeia de consultas a cada falha).
         s.repositorio.atualizar(musica['id'], status=m_.GERANDO, erro=str(erro)[:500])
         return
-    s.repositorio.atualizar(musica['id'], status=m_.PREVIA_PRONTA, faixas=faixas, erro=None)
+    s.repositorio.atualizar(musica['id'], status=m_.PREVIA_PRONTA, faixas=faixas, erro=None,
+                            gerador=_chave_do_job(musica))   # o gerador da prévia que ela vai ouvir
 
 
 def aviso_do_gerador(s, provedor, corpo, cabecalhos) -> bool:
-    """Webhook: o gerador avisa que terminou. Só dispara a consulta (que confere tudo de novo)."""
-    if provedor != s.gerador.nome:
+    """Webhook: o gerador avisa que terminou. Só dispara a consulta (que confere tudo de novo). O provedor da URL
+    (/musica/webhook/apiframe) vale para todos os modelos dele."""
+    gerador = next((g for g in _geradores(s) if g.nome == provedor), None)
+    if not gerador:
         return False
-    job_id = s.gerador.webhook_valido(corpo, cabecalhos)
+    job_id = gerador.webhook_valido(corpo, cabecalhos)
     if not job_id:
         return False
     musica = s.repositorio.por_job(job_id)
@@ -1130,7 +1237,7 @@ def regerar_recuperacao(s, musica_id) -> str:
         return 'fora'
     s.repositorio.atualizar(musica_id, job_id=None)
     try:
-        _mandar_gerar(s, {**musica, 'geracoes': 0}, 'recuperacao')
+        _mandar_gerar(s, {**musica, 'geracoes': 0}, 'recuperacao', no_request=False)
     except m_.ErroGerador as erro:
         s.repositorio.atualizar(musica_id, status=m_.ERRO, erro=str(erro)[:500])
         logger.warning(f"[MUSICA] Recuperação: o gerador recusou a música #{musica_id}: {erro}")
@@ -1328,6 +1435,42 @@ _GRUPOS_ORIGEM = (('site', 'Site (fluxo normal)', 'pagou antes de qualquer lembr
                    'a música nasceu de um convite nosso: área da compra, página do presente ou P.S. de um e-mail'),
                   ('cliente_antiga', 'Já tinha comprado (sem convite)',
                    'o mesmo e-mail já tinha pago outra música e voltou sem o link do convite'))
+
+
+NOMES_GERADOR = {'apiframe:mureka': 'Mureka', 'apiframe:suno': 'Suno', 'suno': 'Suno (conta própria)',
+                 'simulado': 'Simulado', 'apiframe': 'Apiframe', '': 'Não gravado'}
+
+
+def nome_gerador(chave: str | None) -> str:
+    """Nome para o admin: 'apiframe:mureka' → 'Mureka' (o desconhecido aparece como está)."""
+    return NOMES_GERADOR.get(chave or '', chave)
+
+
+def painel_geradores(s, produto_id, inicio, fim) -> dict:
+    """O quadro "Gerador da música" da Analytics Web (docs/MUSICA.md "Troca automática de gerador"), sem alarme: por
+    gerador, as gerações do período (créditos, prontas, falhas e a última falha), as músicas criadas no período que
+    ficaram com a prévia dele, quantas venderam e o R$, e o estado do disjuntor (fora desde, última troca, voltou em).
+    Os geradores do .env vêm primeiro, na ordem (principal, reserva); depois os que só aparecem no histórico."""
+    ordem = [chave_gerador(g) for g in _geradores(s)]
+    geracoes = {l['gerador']: l for l in s.repositorio.geracoes_por_gerador(produto_id, inicio, fim)}
+    vendas = {l['gerador']: l for l in s.repositorio.vendas_por_gerador(produto_id, inicio, fim)}
+    linhas = []
+    for chave in ordem + sorted(k for k in set(geracoes) | set(vendas) if k not in ordem):
+        g, v = geracoes.get(chave) or {}, vendas.get(chave) or {}
+        estado = s.saude.estado(chave) if s.saude and chave in ordem else {}
+        n_geracoes, falhas = int(g.get('geracoes') or 0), int(g.get('falhas') or 0)
+        com_previa, pagas = int(v.get('com_previa') or 0), int(v.get('pagas') or 0)
+        linhas.append({
+            'gerador': chave, 'nome': nome_gerador(chave), 'principal': bool(ordem) and chave == ordem[0],
+            'reserva': chave in ordem[1:], 'geracoes': n_geracoes, 'creditos': int(g.get('creditos') or 0),
+            'prontas': int(g.get('prontas') or 0), 'falhas': falhas, 'ultima_falha': g.get('ultima_falha'),
+            'pct_falha': 100.0 * falhas / n_geracoes if n_geracoes else None,
+            'com_previa': com_previa, 'pagas': pagas, 'valor': float(v.get('valor') or 0),
+            'conversao': 100.0 * pagas / com_previa if com_previa else None,
+            'fora_desde': estado.get('aberto_desde'), 'ultima_troca': estado.get('ultima_troca'),
+            'voltou_em': estado.get('voltou_em'),
+        })
+    return {'geradores': linhas}
 
 
 def origem_das_vendas(s, produto_id, inicio, fim, custo_sms: float) -> dict:
@@ -1648,7 +1791,8 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
         raise Recusa(f'Não deu para copiar os arquivos do rascunho ({erro}). A música dela não mudou.', 500)
     s.repositorio.atualizar(original['id'], titulo=rascunho['titulo'], letra_exibicao=rascunho['letra_exibicao'],
                             letra_suno=rascunho['letra_suno'], respostas=rascunho['respostas'],
-                            faixas=rascunho['faixas'], modelo_letra=rascunho['modelo_letra'], refeita_em=_agora())
+                            faixas=rascunho['faixas'], modelo_letra=rascunho['modelo_letra'], refeita_em=_agora(),
+                            gerador=rascunho.get('gerador') or original.get('gerador'))
     # Refaz só o vídeo que ela já pediu (pronto ou que falhou), com a versão e a legenda que ela escolheu.
     video = (original['video_status'] in ('pronto', 'erro') and s.arquivos.tem_fotos(original['token'])
              and VIDEOCLIPE in s.repositorio.recursos_do_pedido(original['pedido_id']))

@@ -164,18 +164,44 @@ def test_apiframe_modelo_desconhecido_nao_sobe():
 
 
 def test_creditos_por_geracao_seguem_o_modelo():
+    from musica import config
+    from musica.fabrica import criar_gerador
+    assert config.creditos_do_gerador('apiframe:mureka') == 6
+    assert config.creditos_do_gerador('apiframe:suno') == 11
+    assert config.creditos_do_gerador('simulado') == 0 and config.creditos_do_gerador(None) == 0
+    assert (criar_gerador('apiframe:mureka').modelo, criar_gerador('apiframe:mureka').creditos) == ('mureka', 6)
+    assert (criar_gerador('apiframe:suno').modelo, criar_gerador('apiframe:suno').creditos) == ('suno', 11)
+
+
+def test_ordem_dos_geradores_no_env():
+    """MUSICA_GERADORES dá a ordem (principal, reserva); sem ela, o MUSICA_GERADOR/MUSICA_APIFRAME_MODELO de antes, com
+    o outro modelo de reserva; item errado sai com aviso (nunca derruba a Música); o valor fixo antigo não vale mais."""
     import importlib
     from musica import config
     try:
         with pytest.MonkeyPatch.context() as mp:
-            mp.delenv('MUSICA_APIFRAME_CREDITOS_GERACAO', raising=False)
+            mp.setenv('AMBIENTE', 'desenvolvimento')
+            mp.setenv('MUSICA_GERADORES', 'apiframe:mureka, apiframe:suno')
+            assert importlib.reload(config).GERADORES == ['apiframe:mureka', 'apiframe:suno']
+            mp.setenv('MUSICA_GERADORES', 'apiframe:udio,apiframe:suno')   # erro de digitação: o item sai
+            assert importlib.reload(config).GERADORES == ['apiframe:suno']
+            mp.delenv('MUSICA_GERADORES')
+            mp.setenv('MUSICA_GERADOR', 'apiframe')
             mp.setenv('MUSICA_APIFRAME_MODELO', 'mureka')
-            assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 6
-            mp.setenv('MUSICA_APIFRAME_MODELO', 'suno')
-            assert importlib.reload(config).APIFRAME_CREDITOS_GERACAO == 11
+            assert importlib.reload(config).GERADORES == ['apiframe:mureka', 'apiframe:suno']
             mp.setenv('MUSICA_APIFRAME_MODELO', 'mureca')   # erro de digitação: volta ao Suno, não derruba a Música
-            recarregado = importlib.reload(config)
-            assert (recarregado.APIFRAME_MODELO, recarregado.APIFRAME_CREDITOS_GERACAO) == ('suno', 11)
+            assert importlib.reload(config).GERADORES == ['apiframe:suno', 'apiframe:mureka']
+            mp.setenv('MUSICA_GERADOR', 'simulado')
+            assert importlib.reload(config).GERADORES == ['simulado']
+            mp.setenv('MUSICA_APIFRAME_CREDITOS_GERACAO', '99')
+            assert importlib.reload(config).creditos_do_gerador('apiframe:suno') == 11
+            # produção nunca usa o simulado (a cliente ouviria um tom de teste): erro no .env = os dois da Apiframe
+            mp.setenv('AMBIENTE', 'producao')
+            assert importlib.reload(config).GERADORES == ['apiframe:mureka', 'apiframe:suno']
+            mp.setenv('MUSICA_GERADORES', 'apiframe-mureka,apiframe-suno')   # hífen no lugar de dois-pontos
+            assert importlib.reload(config).GERADORES == ['apiframe:mureka', 'apiframe:suno']
+            mp.setenv('MUSICA_GERADORES', 'simulado,apiframe:suno')
+            assert importlib.reload(config).GERADORES == ['apiframe:suno']
     finally:
         importlib.reload(config)   # depois de devolver o ambiente original, mesmo se um assert falhar
 

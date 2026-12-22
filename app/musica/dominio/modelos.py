@@ -40,6 +40,7 @@ class ResultadoGeracao:
     status: str                              # GERACAO_ANDAMENTO | GERACAO_PRONTA | GERACAO_FALHOU
     faixas: list[Faixa] = field(default_factory=list)
     erro: str = ''
+    travou: bool = False                     # FALHOU por passar de MINUTOS_PARA_TRAVA (o job pode terminar e cobrar)
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,18 @@ class Letra:
 
 
 class ErroGerador(Exception):
-    """O gerador recusou ou não respondeu ao pedido de geração."""
+    """O gerador recusou ou não respondeu ao pedido de geração. Na troca automática (docs/MUSICA.md "Troca
+    automática de gerador"), quem decide o que fazer depois:
+    - `fora_do_ar`: o gerador está com problema (sem conexão, 5xx, 429). Conta para o disjuntor dele.
+    - `da_conta`: o problema é da conta no provedor (sem crédito, 402). Não adianta tentar outro modelo do mesmo
+      provedor (a conta é a mesma), só um gerador de outro provedor.
+    - `talvez_criado`: a resposta não chegou a tempo, mas o pedido pode ter sido aceito (e cobrado). Não tenta outro
+      gerador: seriam dois jobs pagos, um sem registro no ROI.
+    Os três desligados (ex.: letra longa demais para o Mureka): tenta o próximo, sem contar falha."""
+
+    def __init__(self, mensagem='', *, fora_do_ar=False, da_conta=False, talvez_criado=False):
+        super().__init__(mensagem)
+        self.fora_do_ar, self.da_conta, self.talvez_criado = fora_do_ar, da_conta, talvez_criado
 
 
 class ErroLetra(Exception):

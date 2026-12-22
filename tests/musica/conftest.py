@@ -29,6 +29,7 @@ class RepositorioMemoria:
         self.vinculos_em = {}   # musica_pedidos.criado_em por pedido (limpeza: pedido recente segura os arquivos)
         self.geracoes_24h = 0
         self.geracoes_registradas = []   # musica_geracoes: (musica_id, produto_id, job_id, motivo, creditos)
+        self.geracoes_detalhe = []       # as mesmas, com gerador e resultado (troca automática de gerador)
         self.relatorio_vendas, self.relatorio_links = [], []   # "De onde veio a compra" (os testes preenchem)
         self.relatorio_primeiras, self.relatorio_links_recompra = {}, []   # recompra: {e-mail: 1ª compra}, links
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
@@ -43,6 +44,7 @@ class RepositorioMemoria:
             'pedido_origem_id': pedido_origem_id, 'dominio': dominio, 'status': 'escrevendo',
             'respostas': respostas, 'email': email, 'whatsapp': whatsapp, 'ip': ip, 'titulo': None,
             'letra_exibicao': None, 'letra_suno': None, 'modelo_letra': None, 'ajustes_letra': 0, 'provedor': None,
+            'gerador': None,
             'job_id': None, 'gerando_desde': None, 'geracoes': 0, 'outras_versoes': 0, 'faixas': None, 'erro': None,
             'liberada_em': None, 'video_status': None, 'video_versao': None, 'video_legenda': None, 'video_erro': None,
             'video_avisado_em': None, 'video_lembrete_em': None,
@@ -97,8 +99,37 @@ class RepositorioMemoria:
         return [copy.deepcopy(m) for m in sorted(self.musicas.values(), key=lambda m: m['id'])
                 if m['status'] == 'erro' and not m.get('liberada_em') and m.get('email') and m.get('letra_suno')]
 
-    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos):
+    def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos, gerador=None):
         self.geracoes_registradas.append((musica_id, produto_id, job_id, motivo, creditos))
+        self.geracoes_detalhe.append({'musica_id': musica_id, 'job_id': job_id, 'motivo': motivo,
+                                      'creditos': creditos, 'gerador': gerador, 'resultado': None})
+
+    def resultado_geracao(self, job_id, resultado):
+        for g in self.geracoes_detalhe:
+            if g['job_id'] == job_id and g['resultado'] is None:
+                g['resultado'] = resultado
+
+    def geracoes_por_gerador(self, produto_id, inicio, fim):
+        por = {}
+        for g in self.geracoes_detalhe:
+            linha = por.setdefault(g['gerador'] or '', {'gerador': g['gerador'] or '', 'geracoes': 0, 'creditos': 0,
+                                                        'prontas': 0, 'falhas': 0, 'ultima_falha': None})
+            linha['geracoes'] += 1
+            linha['creditos'] += g['creditos']
+            linha['prontas'] += g['resultado'] == 'pronta'
+            linha['falhas'] += g['resultado'] in ('falhou', 'travou')
+        return list(por.values())
+
+    def vendas_por_gerador(self, produto_id, inicio, fim):
+        por = {}
+        for m in self.musicas.values():
+            if m['rascunho_de'] or not m['provedor']:
+                continue
+            linha = por.setdefault(m.get('gerador') or '', {'gerador': m.get('gerador') or '', 'com_previa': 0,
+                                                            'pagas': 0, 'valor': 0.0})
+            linha['com_previa'] += m['status'] == 'previa_pronta' or bool(m['liberada_em'])
+            linha['pagas'] += bool(m['liberada_em'])
+        return list(por.values())
 
     def musicas_criadas_recentes(self, email, ip, horas=24):
         return sum(1 for m in self.musicas.values() if m['email'] == email or m['ip'] == ip)

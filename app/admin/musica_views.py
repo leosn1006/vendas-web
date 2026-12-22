@@ -31,7 +31,9 @@ def _recusa_para_flash(funcao, *args, **kwargs):
 @requer_admin
 def musicas_vendidas():
     busca = request.args.get('busca', '').strip()[:120]
-    return render_template('admin/musicas.html', vendas=_s().repositorio.musicas_vendidas(busca), busca=busca)
+    from musica.casos_de_uso import nome_gerador
+    return render_template('admin/musicas.html', vendas=_s().repositorio.musicas_vendidas(busca), busca=busca,
+                           nome_gerador=nome_gerador)
 
 
 @admin_bp.get('/musicas/<int:musica_id>')
@@ -40,6 +42,7 @@ def musica_detalhe(musica_id):
     from musica import links
     from musica.dominio import quiz as _quiz
     from musica.dominio import regras
+    from musica.casos_de_uso import nome_gerador
     from musica.dominio.recursos import RECURSOS
     s = _s()
     musica = s.repositorio.por_id(musica_id)
@@ -52,7 +55,7 @@ def musica_detalhe(musica_id):
     recursos = s.repositorio.recursos_do_pedido(venda['pedido_id'])
     quiz = _quiz.do_idioma(musica.get('idioma'))   # as opções do quiz do idioma dela (México: "Mamá", "Mariachi"...)
     return render_template(
-        'admin/musica_detalhe.html', musica=musica, venda=venda, recursos=recursos,
+        'admin/musica_detalhe.html', musica=musica, venda=venda, recursos=recursos, nome_gerador=nome_gerador,
         nomes_itens=[RECURSOS.get(r, {}).get('nome', r) for r in sorted(recursos)],
         rascunho=s.repositorio.rascunho_ativo(musica_id),
         para=regras.para_quem(musica['respostas']),

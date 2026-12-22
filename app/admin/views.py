@@ -2774,6 +2774,18 @@ def analytics_web_produto(produto_id):
         logger.error(f"[ADMIN] ❌ Erro em 'De onde veio a compra' do produto #{produto_id}: {e}")
         origem_compra = None
 
+    # Gerador da música (docs/MUSICA.md "Troca automática de gerador"): gerações, falhas e vendas por gerador e o
+    # estado do disjuntor. Separado: um erro aqui não apaga o resto da tela.
+    painel_gerador = None
+    try:
+        from musica.fabrica import servicos as servicos_musica
+        s_musica = servicos_musica()
+        if s_musica.repositorio.produto_vende_musica(produto_id):
+            from musica.casos_de_uso import painel_geradores
+            painel_gerador = painel_geradores(s_musica, produto_id, data_ini, data_fim)
+    except Exception as e:
+        logger.error(f"[ADMIN] ❌ Erro em 'Gerador da música' do produto #{produto_id}: {e}")
+
     # Novelas (docs/NOVELAS.md): clique em Assistir → retenção por capítulo → oferta → checkout → pago.
     try:
         from novelas.integracao import funil_analytics
@@ -2813,6 +2825,7 @@ def analytics_web_produto(produto_id):
         cliques_google_ads    = cliques_google_ads,
         conv_landing_checkout = conv_landing_checkout,
         origem_compra         = origem_compra,
+        painel_gerador        = painel_gerador,
         funil_novela          = funil_novela,
         custo_sms             = custo_sms,
         clique_minimo         = clique_minimo,
@@ -3276,9 +3289,9 @@ def _funil_previas(produto_id, data_ini, data_fim):
         f['pct_compra'] = 100.0 * f['compraram'] / f['clientes']
         f['custo_reais'] = f['creditos'] * reais_por_credito
         f['custo_por_venda'] = f['custo_reais'] / f['compraram'] if f['compraram'] else None
-    # créditos médios gravados no período (Suno 11, Mureka 6); sem geração no período, o do modelo atual
+    # créditos médios gravados no período (Suno 11, Mureka 6); sem geração no período, os do gerador principal
     geracoes, creditos = sum(f['geracoes'] for f in resultado), sum(f['creditos'] for f in resultado)
-    por_geracao = creditos / geracoes if geracoes else config_musica.APIFRAME_CREDITOS_GERACAO
+    por_geracao = creditos / geracoes if geracoes else config_musica.creditos_do_gerador(config_musica.GERADORES[0])
     return {'faixas': resultado, 'custo_geracao': por_geracao * reais_por_credito,
             'clientes': sum(f['clientes'] for f in resultado), 'compraram': sum(f['compraram'] for f in resultado)}
 
