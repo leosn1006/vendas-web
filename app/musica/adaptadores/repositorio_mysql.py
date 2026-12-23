@@ -94,11 +94,41 @@ class RepositorioMysql:
                                 (*campos.values(), musica_id), return_rowcount=True) == 1
 
     def clipes_parados(self, minutos):
-        """Clipes animados em 'fazendo' sem mudança há mais de `minutos` (o clipe leva ~5 min)."""
+        """Clipes animados em 'fazendo' sem batimento há mais de `minutos`: a tarefa que rodava parou
+        (clipe_rodando_em velho) ou nunca começou (sumiu da fila; conta desde o início, atualizado_em)."""
         linhas = db.execute_query("SELECT id, clipe_erro FROM musicas WHERE clipe_status = 'fazendo' "
-                                  "AND atualizado_em < NOW() - INTERVAL %s MINUTE LIMIT 50", (minutos,),
-                                  fetch_all=True) or []
+                                  "AND COALESCE(clipe_rodando_em, atualizado_em) < NOW() - INTERVAL %s MINUTE LIMIT 50",
+                                  (minutos,), fetch_all=True) or []
         return [dict(l) for l in linhas]
+
+    def reivindicar_clipe(self, musica_id, minutos):
+        """A tarefa pega o clipe para si (troca atômica): só se ele está em 'fazendo' e nenhuma outra tarefa deu
+        batimento nos últimos `minutos`. Duas tarefas do mesmo clipe (retomada de um que esperou na fila) nunca rodam
+        juntas — a segunda sai sem gastar nada."""
+        return db.execute_query("UPDATE musicas SET clipe_rodando_em = NOW() WHERE id = %s AND clipe_status = 'fazendo' "
+                                "AND (clipe_rodando_em IS NULL OR clipe_rodando_em < NOW() - INTERVAL %s MINUTE)",
+                                (musica_id, minutos), return_rowcount=True) == 1
+
+    def clipes_sem_aviso(self, dias):
+        """Clipes prontos nos últimos `dias` cujo e-mail "ficou pronto" ainda não saiu (cota do Gmail cheia na hora)."""
+        linhas = db.execute_query("SELECT * FROM musicas WHERE clipe_status = 'pronto' AND clipe_avisado_em IS NULL "
+                                  "AND clipe_pronto_em >= NOW() - INTERVAL %s DAY LIMIT 50", (dias,), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
+    def clipes_esperando_fotos(self, horas):
+        """Clipes animados pagos há mais de `horas` (e até 7 dias), com o e-mail da compra já enviado, que nunca
+        começaram e ainda não receberam o lembrete. Pelo pedido que tem o item do clipe (o da música ou o do botão
+        "transformar em clipe"), por musica_pedidos."""
+        linhas = db.execute_query(
+            """SELECT DISTINCT m.* FROM musicas m
+               JOIN musica_pedidos mp ON mp.musica_id = m.id
+               JOIN pedidos p ON p.id = mp.pedido_id AND p.estado_id = 1000 AND p.data_envio_ebook IS NOT NULL
+               JOIN pedido_itens i ON i.pedido_id = p.id AND i.recurso = 'animacao'
+               WHERE p.data_pagamento <= NOW() - INTERVAL %s HOUR AND p.data_pagamento >= NOW() - INTERVAL 7 DAY
+                 AND m.liberada_em IS NOT NULL AND m.clipe_status IS NULL AND m.clipe_lembrete_em IS NULL
+                 AND m.rascunho_de IS NULL
+               ORDER BY m.liberada_em LIMIT 50""", (horas,), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
 
     def clipes_para_limpar(self, dias):
         """Clipes prontos (ou com erro) há mais de `dias`, cujas fotos e retrato ainda não saíram."""

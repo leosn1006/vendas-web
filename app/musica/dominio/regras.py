@@ -417,6 +417,7 @@ ORIGENS_RECOMPRA = {
     'presente-fim': 'Página do presente',
     'email-entrega': 'E-mail de entrega',
     'email-video': 'E-mail do vídeo pronto',
+    'email-clipe': 'E-mail do clipe animado pronto',
     'email-presente-chegou': 'E-mail "o presente chegou"',
     'email-presente': 'E-mail do presente (quem recebeu)',
 }

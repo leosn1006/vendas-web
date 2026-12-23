@@ -21,7 +21,7 @@ from musica.dominio import clipe, legenda, regras
 from musica.dominio import modelos as m_
 from musica.dominio import quiz as _quiz
 from musica.dominio.quiz import MAX_LETRAS_LEMBRANCAS
-from musica.dominio.recursos import ENTREGA_EMAIL, MUSICA, QRCODE, VIDEOCLIPE
+from musica.dominio.recursos import ANIMACAO, ENTREGA_EMAIL, MUSICA, QRCODE, VIDEOCLIPE
 
 logger = logging.getLogger(__name__)
 
@@ -1045,9 +1045,10 @@ CLIPE_PARADO_MINUTOS = 30   # sem batimento há 30 min (o retrato sozinho pode e
 
 
 def _batimento(s, musica_id):
-    """A tarefa está viva: renova atualizado_em (a manutenção só retoma o clipe parado há CLIPE_PARADO_MINUTOS)."""
+    """A tarefa está viva: renova clipe_rodando_em (a manutenção só retoma o clipe parado há CLIPE_PARADO_MINUTOS, e
+    outra tarefa do mesmo clipe não o reivindica)."""
     try:
-        s.repositorio.atualizar(musica_id, atualizado_em=_agora())
+        s.repositorio.atualizar(musica_id, clipe_rodando_em=_agora())
     except Exception:
         logger.exception(f'[MUSICA] Batimento do clipe #{musica_id} falhou')
 
@@ -1075,7 +1076,18 @@ def _imagem_com_reserva(s, prompt, referencias, destino, retrato=False):
 
 
 def _clipe_falhou(s, musica, motivo, alertar_equipe=True):
-    s.repositorio.atualizar(musica['id'], clipe_status='erro', clipe_erro=motivo[:500])
+    """Clipe que não saiu. Se ela já tinha um clipe pronto (troca de fotos, música ajustada), ele continua no ar: volta
+    para 'pronto' com o clipe de antes (o mp4 só é trocado no fim de uma montagem que deu certo) e, se era a troca de
+    fotos (fotos novas na pasta), a troca grátis volta para ela."""
+    if musica.get('clipe_pronto_em') and s.arquivos.clipe(musica['token']).exists():
+        campos = {'clipe_status': 'pronto', 'clipe_erro': motivo[:500], 'clipe_rodando_em': None}
+        # As fotos saem assim que um clipe fica pronto: com clipe pronto antes, foto na pasta = troca em andamento
+        # (a música ajustada refaz pelo retrato, sem fotos, e não devolve troca nenhuma).
+        if any((s.arquivos.pasta_clipe(musica['token']) / 'fotos').glob('*.jpg')):
+            campos['clipe_fotos_trocadas'] = 0
+        s.repositorio.atualizar(musica['id'], **campos)
+    else:
+        s.repositorio.atualizar(musica['id'], clipe_status='erro', clipe_erro=motivo[:500], clipe_rodando_em=None)
     logger.warning(f"[MUSICA] Clipe animado da música #{musica['id']} falhou: {motivo}")
     if alertar_equipe:
         s.notificador.equipe(f"Clipe animado da música #{musica['id']} falhou: {motivo}")
@@ -1126,9 +1138,11 @@ def fazer_clipe(s, musica_id):
     if not s.imagens or not s.montador_clipe or not s.roteirista:
         _clipe_falhou(s, musica, 'clipe animado sem gerador configurado')
         return
-    # A espera na fila não conta como "parada" (manutenção: CLIPE_PARADO_MINUTOS sem mudança); cada etapa e cada
-    # cena renovam o batimento, para um clipe lento nunca ser retomado em dobro (cenas pagas duas vezes).
-    _batimento(s, musica_id)
+    # Reivindica o clipe: se outra tarefa dele está viva (a retomada de um que esperou na fila), esta sai sem gastar.
+    # Cada etapa e cada cena renovam o batimento (clipe_rodando_em).
+    if not s.repositorio.reivindicar_clipe(musica_id, CLIPE_PARADO_MINUTOS):
+        logger.info(f'[MUSICA] Clipe #{musica_id} já está sendo feito por outra tarefa')
+        return
     token, idioma, respostas = musica['token'], _idioma(musica), musica['respostas']
     motivo = 'clipe_refeito' if musica.get('clipe_pronto_em') else 'clipe'
     pasta = s.arquivos.pasta_clipe(token)
@@ -1207,10 +1221,15 @@ def fazer_clipe(s, musica_id):
         return
     gerador = max(usados, key=usados.get) if usados else musica.get('clipe_gerador')
     s.repositorio.atualizar(musica_id, clipe_status='pronto', clipe_erro=None, clipe_gerador=gerador,
-                            clipe_pronto_em=musica.get('clipe_pronto_em') or _agora())
+                            clipe_pronto_em=musica.get('clipe_pronto_em') or _agora(), clipe_rodando_em=None)
     # Só o mp4, a capa, o retrato e o roteiro ficam (o retrato sai aos DIAS_TROCAR_FOTOS_CLIPE: limpeza)
     shutil.rmtree(pasta / 'fotos', ignore_errors=True)
     shutil.rmtree(pasta_cenas, ignore_errors=True)
+    if not musica.get('clipe_avisado_em'):   # o clipe refeito (troca, música ajustada) não avisa de novo
+        try:
+            _avisar_clipe(s, musica, 'pronto')
+        except Exception:
+            logger.exception(f'[MUSICA] Aviso de clipe pronto da música #{musica_id} falhou')
 
 
 def refazer_clipe(s, musica_id, manter_retrato=True) -> bool:
@@ -1224,7 +1243,7 @@ def refazer_clipe(s, musica_id, manter_retrato=True) -> bool:
     if not tem_fotos and not (manter_retrato and (pasta / 'retrato.jpg').exists()):
         return False   # nada apagado: o clipe pronto continua refazível pelo retrato
     # Antes de apagar qualquer coisa: com outro clipe em andamento, o retrato dele não pode sumir no meio
-    if not s.repositorio.comecar_clipe(musica_id, clipe_erro=None, clipe_limpo_em=None):
+    if not s.repositorio.comecar_clipe(musica_id, clipe_erro=None, clipe_limpo_em=None, clipe_rodando_em=None):
         return False
     if not manter_retrato:
         (pasta / 'retrato.jpg').unlink(missing_ok=True)
@@ -1254,13 +1273,172 @@ def limpar_clipes(s) -> int:
     return limpos
 
 
+# ------------------------------------------------------------ clipe animado: a área da compra
+
+def _para_mim(musica) -> bool:
+    return musica['respostas'].get('para_quem') == _quiz.do_idioma(_idioma(musica)).PARA_MIM
+
+
+def papeis_do_clipe(musica) -> tuple:
+    """As fotos que a tela pede: "Para mim" só a dela; senão quem recebe + você/o casal + mais alguém."""
+    return clipe.PAPEIS_FOTO[:1] if _para_mim(musica) else clipe.PAPEIS_FOTO
+
+
+def prazo_troca_clipe(musica):
+    pronto = musica.get('clipe_pronto_em')
+    return pronto + timedelta(days=config.DIAS_TROCAR_FOTOS_CLIPE) if pronto else None
+
+
+def tem_clipe_pronto(s, musica) -> bool:
+    """Ela tem um clipe para ver: um já ficou pronto e o arquivo está lá. Vale também durante a troca de fotos ou a
+    música ajustada (o clipe novo só substitui o antigo no fim)."""
+    return bool(musica.get('clipe_pronto_em')) and s.arquivos.clipe(musica['token']).exists()
+
+
+def pode_trocar_fotos_clipe(musica) -> bool:
+    """Uma troca de fotos grátis, até DIAS_TROCAR_FOTOS_CLIPE dias depois de pronto (depois disso a limpeza já
+    apagou as fotos e o retrato: fica só o clipe)."""
+    prazo = prazo_troca_clipe(musica)
+    return (musica.get('clipe_status') == 'pronto' and not musica.get('clipe_fotos_trocadas')
+            and not musica.get('clipe_limpo_em') and prazo is not None and _agora() < prazo)
+
+
+def _compra_com_clipe(s, guid):
+    _, musica, recursos = compra(s, guid)
+    if ANIMACAO not in recursos:
+        raise Recusa('O clipe animado não faz parte desta compra.', 403)
+    if musica.get('clipe_status') == 'fazendo':
+        raise Recusa('O clipe já está sendo feito.', 409)
+    if musica.get('clipe_status') == 'pronto' and not pode_trocar_fotos_clipe(musica):
+        raise Recusa('Este clipe já está pronto.', 409)
+    return musica
+
+
+def fotos_guardadas_clipe(s, musica) -> int:
+    return sum(1 for _ in (s.arquivos.pasta_clipe(musica['token']) / 'fotos').glob('*.jpg'))
+
+
+def receber_foto_clipe(s, guid, papel, arquivo, primeira):
+    """Uma foto do clipe por requisição, no seu espaço (quem_recebe | voce | mais_alguem). `primeira` recomeça a
+    escolha (as fotos de uma tentativa anterior saem). Devolve quantas fotos estão guardadas."""
+    musica = _compra_com_clipe(s, guid)
+    if papel not in papeis_do_clipe(musica):
+        raise Recusa('Foto inválida.')
+    pasta = s.arquivos.pasta_clipe(musica['token']) / 'fotos'
+    if primeira:
+        shutil.rmtree(pasta, ignore_errors=True)
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / f'{papel}.jpg'
+    try:
+        s.montador_clipe.preparar_foto(arquivo, destino)
+    except Exception as erro:
+        destino.unlink(missing_ok=True)
+        if isinstance(erro, OSError) and erro.errno:
+            raise   # disco cheio, permissão: problema nosso (500)
+        logger.warning(f"[MUSICA] Foto {papel} do clipe da música #{musica['id']} não abriu")
+        raise Recusa('Não conseguimos abrir esta foto. Use uma foto em JPG ou PNG.', 422)
+    return fotos_guardadas_clipe(s, musica)
+
+
+def iniciar_clipe(s, guid, versao, consentimento):
+    """Depois das fotos: confere a autorização e a foto de quem recebe e agenda o clipe. Num clipe pronto, é a troca
+    de fotos (uma vez): o retrato é refeito com as fotos novas."""
+    musica = _compra_com_clipe(s, guid)
+    if not consentimento:
+        raise Recusa('Marque a autorização das fotos.')
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    if not (pasta / 'fotos' / 'quem_recebe.jpg').exists():
+        raise Recusa('Escolha a foto de quem recebe.')
+    troca = musica.get('clipe_status') == 'pronto'
+    campos = {'clipe_erro': None, 'clipe_limpo_em': None, 'clipe_consentimento_em': _agora(), 'clipe_rodando_em': None,
+              'clipe_versao': 2 if versao == 2 and len(musica.get('faixas') or []) > 1 else 1}
+    if troca:
+        campos['clipe_fotos_trocadas'] = 1
+    if not s.repositorio.comecar_clipe(musica['id'], **campos):
+        raise Recusa('O clipe já está sendo feito.', 409)
+    # Fotos novas = retrato novo (e roteiro e cenas novos). "Tentar de novo com as mesmas fotos" (fotos mais velhas
+    # que o retrato) reaproveita o que já foi pago. Só depois de garantir que nenhum outro está rodando.
+    if _fotos_mais_novas_que_o_retrato(pasta):
+        for nome in ('retrato.jpg', 'personagens.txt', 'roteiro.json'):
+            (pasta / nome).unlink(missing_ok=True)
+        shutil.rmtree(pasta / 'cenas', ignore_errors=True)
+    s.agenda.fazer_clipe(musica['id'])
+
+
+def _fotos_mais_novas_que_o_retrato(pasta) -> bool:
+    retrato = pasta / 'retrato.jpg'
+    if not retrato.exists():
+        return True
+    feito = retrato.stat().st_mtime
+    return any(f.stat().st_mtime >= feito for f in (pasta / 'fotos').glob('*.jpg'))
+
+
+def _avisar_clipe(s, musica, qual) -> bool:
+    """E-mail para quem comprou: 'pronto' (uma vez, clipe_avisado_em) ou 'fotos' (o clipe está esperando as fotos,
+    uma vez, clipe_lembrete_em). O link leva direto ao clipe na área da compra."""
+    marca = {'pronto': 'clipe_avisado_em', 'fotos': 'clipe_lembrete_em'}[qual]
+    if not s.notificador.cota_livre():
+        return False
+    pedido_id = musica.get('clipe_pedido_id') or musica.get('pedido_id')
+    pedido = s.repositorio.pedido_pago(pedido_id) if pedido_id else None
+    if not pedido:   # devolvido: marca e não manda
+        s.repositorio.atualizar(musica['id'], **{marca: _agora()})
+        return False
+    idioma, respostas = _idioma(musica), musica['respostas']
+    link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], idioma) + '#clipe'
+    nome = regras.primeiro_nome(pedido.get('contact_name'), respostas.get('de'))
+    para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
+    convite = None
+    if qual == 'pronto':
+        convite = link_outra_musica(s, musica, 'email-clipe', pedido.get('dns_origem'))
+        assunto, corpo = mensagens.clipe_pronto(nome, para, link, idioma, link_outra=convite['endereco'])
+    else:
+        assunto, corpo = mensagens.clipe_esperando_fotos(nome, para, link, idioma)
+    s.repositorio.atualizar(musica['id'], **{marca: _agora()})   # antes de enviar: nunca vira e-mail repetido
+    try:
+        s.notificador.email(musica['produto_id'], pedido.get('email') or musica['email'], assunto, corpo)
+        return True
+    except Exception:
+        logger.exception(f"[MUSICA] Aviso do clipe ({qual}) da música #{musica['id']} não saiu")
+        _apagar_link_se(s, convite)
+        s.repositorio.atualizar(musica['id'], **{marca: None})
+        return False
+
+
+def avisar_clipes_prontos(s) -> int:
+    """Manutenção: o "seu clipe ficou pronto" que não saiu na hora (cota do Gmail cheia, erro no envio) — até 2 dias."""
+    enviados = 0
+    for musica in s.repositorio.clipes_sem_aviso(2):
+        if not s.notificador.cota_livre():
+            break
+        try:
+            enviados += _avisar_clipe(s, musica, 'pronto')
+        except Exception:
+            logger.exception(f"[MUSICA] Aviso de clipe pronto da música #{musica['id']} falhou de novo")
+    return enviados
+
+
+def lembrar_fotos_do_clipe(s) -> int:
+    """Manutenção: quem comprou o clipe há mais de VIDEO_LEMBRETE_FOTOS_HORAS (e até 7 dias), com o e-mail da compra
+    já enviado, e ainda não mandou as fotos recebe "seu clipe está esperando as suas fotos", uma vez."""
+    if not s.notificador.cota_livre():
+        return 0
+    enviados = 0
+    for musica in s.repositorio.clipes_esperando_fotos(config.VIDEO_LEMBRETE_FOTOS_HORAS):
+        try:
+            enviados += _avisar_clipe(s, musica, 'fotos')
+        except Exception:
+            logger.exception(f"[MUSICA] Lembrete das fotos do clipe da música #{musica['id']} falhou")
+    return enviados
+
+
 def _retomar_clipes(s) -> int:
     """Manutenção: clipe em 'fazendo' parado (worker reiniciado no meio) — retoma uma vez, do ponto em que parou; se
     parar de novo, erro e aviso à equipe."""
     retomados = 0
     for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS):
         if musica.get('clipe_erro') != 'retomado':
-            s.repositorio.atualizar(musica['id'], clipe_erro='retomado')
+            s.repositorio.atualizar(musica['id'], clipe_erro='retomado', clipe_rodando_em=None)
             s.agenda.fazer_clipe(musica['id'])
         else:
             _clipe_falhou(s, s.repositorio.por_id(musica['id']) or musica, 'o clipe parou duas vezes')
@@ -1311,7 +1489,9 @@ def manutencao(s) -> dict:
         s.notificador.equipe(f'{liberadas} música(s) paga(s) só foram liberadas pela reconciliação')
     return {'letras_destravadas': letras, 'videos_destravados': videos, 'consultas': consultas, 'liberadas': liberadas,
             'presentes': enviar_presentes(s), 'lembretes_fotos': _sem_derrubar(lembrar_fotos_do_video, s),
-            'clipes_retomados': _sem_derrubar(_retomar_clipes, s)}
+            'clipes_retomados': _sem_derrubar(_retomar_clipes, s),
+            'lembretes_fotos_clipe': _sem_derrubar(lembrar_fotos_do_clipe, s),
+            'avisos_clipe_pronto': _sem_derrubar(avisar_clipes_prontos, s)}
 
 
 def _sem_derrubar(rotina, s, *args):

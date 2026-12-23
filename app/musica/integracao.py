@@ -63,12 +63,19 @@ def musica_do_pedido_pago(pedido: dict, exigir_liberada: bool = True) -> dict | 
 
 def bloco_video_da_entrega(pedido_id: int, link_compra: str, idioma: str | None = None) -> str:
     """Para o e-mail de entrega: o bloco "seu videoclipe: falta você escolher as fotos" (com o botão para o vídeo da
-    área da compra), se o pedido tem o videoclipe; '' se não tem. Falha aqui nunca derruba a entrega."""
+    área da compra), se o pedido tem o videoclipe — ou o do clipe animado, se tem o clipe; '' se nenhum. Falha aqui
+    nunca derruba a entrega."""
     try:
         from musica import mensagens
-        from musica.dominio.recursos import VIDEOCLIPE
+        from musica.dominio.recursos import ANIMACAO, VIDEOCLIPE
         s = servicos()
-        if VIDEOCLIPE not in s.repositorio.recursos_do_pedido(pedido_id):
+        recursos = s.repositorio.recursos_do_pedido(pedido_id)
+        if ANIMACAO in recursos:
+            musica = s.repositorio.do_pedido(pedido_id)
+            if musica and musica.get('clipe_status') in ('pronto', 'fazendo'):
+                return ''   # reenvio do e-mail depois de ela já ter feito o clipe
+            return mensagens.bloco_clipe_entrega(f'{link_compra}#clipe', idioma)
+        if VIDEOCLIPE not in recursos:
             return ''
         musica = s.repositorio.do_pedido(pedido_id)
         if musica and musica.get('video_status') in ('pronto', 'fazendo'):

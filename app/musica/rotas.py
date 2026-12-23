@@ -22,7 +22,7 @@ from musica import config, idiomas
 from musica.casos_de_uso import Recusa
 from musica.dominio import quiz as _quiz
 from musica.dominio import regras
-from musica.dominio.recursos import ENTREGA_EMAIL, QRCODE, VIDEOCLIPE
+from musica.dominio.recursos import ANIMACAO, ENTREGA_EMAIL, QRCODE, VIDEOCLIPE
 from musica.fabrica import servicos
 
 logger = logging.getLogger(__name__)
@@ -405,7 +405,8 @@ def pagina_presente(token):
         return _nao_encontrada()
     _usar_idioma_da_musica(musica)
     video = VIDEOCLIPE in recursos and musica['video_status'] == 'pronto'
-    return render_template('musica/musica.html', musica=musica, para=regras.para_quem(musica['respostas'], _texto('geral.sem_nome')),
+    clipe_pronto = ANIMACAO in recursos and uc.tem_clipe_pronto(servicos(), musica)
+    return render_template('musica/musica.html', musica=musica, clipe=clipe_pronto, para=regras.para_quem(musica['respostas'], _texto('geral.sem_nome')),
                            letra_texto=regras.para_leitura(musica['letra_exibicao'], _texto('geral.refrao')), video=video)
 
 
@@ -433,6 +434,31 @@ def videoclipe(token):
         return _nao_encontrada()
     return send_file(arquivo, mimetype='video/mp4', as_attachment=request.args.get('baixar') == '1',
                      download_name=f"{musica['titulo'] or 'videoclipe'}.mp4", conditional=True, max_age=0)
+
+
+@bp.get('/m/<token>/clipe.mp4')
+def clipe_animado(token):
+    try:
+        musica, recursos = uc.musica_liberada(servicos(), token)
+    except Recusa:
+        return _nao_encontrada()
+    arquivo = servicos().arquivos.clipe(token)
+    if ANIMACAO not in recursos or not uc.tem_clipe_pronto(servicos(), musica):
+        return _nao_encontrada()
+    return send_file(arquivo, mimetype='video/mp4', as_attachment=request.args.get('baixar') == '1',
+                     download_name=f"{musica['titulo'] or 'clipe'}.mp4", conditional=True, max_age=0)
+
+
+@bp.get('/m/<token>/clipe.jpg')
+def capa_clipe(token):
+    try:
+        _, recursos = uc.musica_liberada(servicos(), token)
+    except Recusa:
+        return _nao_encontrada()
+    arquivo = servicos().arquivos.capa_clipe(token)
+    if ANIMACAO not in recursos or not arquivo.exists():
+        return _nao_encontrada()
+    return send_file(arquivo, mimetype='image/jpeg', conditional=True, max_age=0)
 
 
 @bp.get('/m/<token>/videoclipe.jpg')
@@ -506,7 +532,16 @@ def pagina_compra(guid):
         return _nao_encontrada()
     _usar_idioma_da_musica(musica)
     tem_video = VIDEOCLIPE in recursos
+    tem_clipe = ANIMACAO in recursos
+    prazo_troca = uc.prazo_troca_clipe(musica) if tem_clipe else None
     return render_template('musica/compra.html', guid=guid, musica=musica, recursos=recursos,
+                           tem_clipe=tem_clipe, clipe_visivel=tem_clipe and uc.tem_clipe_pronto(servicos(), musica),
+                           papeis_clipe=uc.papeis_do_clipe(musica) if tem_clipe else (),
+                           clipe_trocar=tem_clipe and uc.pode_trocar_fotos_clipe(musica),
+                           clipe_prazo_troca=regras.para_fuso(prazo_troca, idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],
+                                                              idiomas.cfg(_idioma())['fuso']).strftime('%d/%m')
+                           if prazo_troca else '',
+                           clipe_fotos_guardadas=uc.fotos_guardadas_clipe(servicos(), musica) if tem_clipe else 0,
                            fotos_guardadas=uc.fotos_guardadas(servicos(), musica) if tem_video else 0,
                            para=regras.para_quem(musica['respostas'], _texto('geral.sem_nome')),
                            letra_texto=regras.para_leitura(musica['letra_exibicao'], _texto('geral.refrao')),
@@ -958,6 +993,48 @@ def api_status_video(guid):
     except Recusa as r:
         return _recusa(r)
     return jsonify(status=musica['video_status'])
+
+
+@bp.post('/api/compra/<guid>/clipe/foto')
+def api_foto_clipe(guid):
+    """Clipe animado: uma foto por requisição (campos "foto", "papel" = quem_recebe | voce | mais_alguem e
+    "primeira" = 1 na 1ª da escolha, que recomeça as fotos guardadas)."""
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    if (request.content_length or 0) > 2 * 1024 * 1024:
+        return jsonify(erro=_texto('erros.foto_grande')), 413
+    foto = request.files.get('foto')
+    if not foto or not foto.filename:
+        return jsonify(erro=_texto('erros.escolha_foto')), 400
+    try:
+        guardadas = uc.receber_foto_clipe(servicos(), guid, request.form.get('papel') or '', foto.stream,
+                                          request.form.get('primeira') == '1')
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(ok=True, fotos=guardadas)
+
+
+@bp.post('/api/compra/<guid>/clipe')
+def api_clipe(guid):
+    """Depois das fotos: {"versao": 1|2, "consentimento": true} começa o clipe animado (ou a troca de fotos)."""
+    if not _origem_confiavel():
+        return jsonify(erro=_texto('erros.recarregue')), 403
+    dados = request.get_json(silent=True)
+    dados = dados if isinstance(dados, dict) else {}
+    try:
+        uc.iniciar_clipe(servicos(), guid, 2 if str(dados.get('versao')) == '2' else 1, dados.get('consentimento') is True)
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(ok=True)
+
+
+@bp.get('/api/compra/<guid>/clipe')
+def api_status_clipe(guid):
+    try:
+        _, musica, _ = uc.compra(servicos(), guid)
+    except Recusa as r:
+        return _recusa(r)
+    return jsonify(status=musica.get('clipe_status'))
 
 
 # ================================================================ a cliente ajusta a música (docs/MUSICA.md)

@@ -12,6 +12,7 @@
 --      clipe_pronto_em, clipe_avisado_em (e-mail "ficou pronto"), clipe_lembrete_em (e-mail "esperando as fotos")
 --      clipe_gerador           o gerador de imagem das cenas (fal:muse-image-2 | fal:gpt-image-2 | simulado)
 --      clipe_versao            a versão da música (1 ou 2) que o clipe usa
+--      clipe_rodando_em        batimento da tarefa que faz o clipe (reivindicação: nunca duas ao mesmo tempo)
 --      clipe_limpo_em          fotos e retrato apagados (limpeza diária, DIAS_TROCAR_FOTOS_CLIPE depois de pronto)
 -- 2) musica_geracoes vira o custo de toda chamada paga da Música, não só do Apiframe:
 --      etapa       musica (Apiframe, como antes) | retrato | roteiro | cena | whisper
@@ -47,13 +48,29 @@ SET @sql = IF(@tem = 0, 'ALTER TABLE musicas
 PREPARE p FROM @sql; EXECUTE p; DEALLOCATE PREPARE p;
 
 -- Colunas que entraram depois do primeiro rascunho desta migration: cada uma com a sua checagem.
-SET @tem = (SELECT COUNT(*) FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_versao');
-SET @sql = IF(@tem = 0, 'ALTER TABLE musicas
-    ADD COLUMN clipe_versao TINYINT NULL COMMENT ''Versão da música (1 ou 2) usada no clipe'',
-    ADD COLUMN clipe_limpo_em DATETIME NULL COMMENT ''Fotos e retrato do clipe apagados (limpeza, LGPD)''',
-    'SELECT 1');
-PREPARE p FROM @sql; EXECUTE p; DEALLOCATE PREPARE p;
+DROP PROCEDURE IF EXISTS _musica_125_colunas;
+DELIMITER //
+CREATE PROCEDURE _musica_125_colunas()
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_versao') THEN
+    ALTER TABLE musicas ADD COLUMN clipe_versao TINYINT NULL COMMENT 'Versão da música (1 ou 2) usada no clipe';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_limpo_em') THEN
+    ALTER TABLE musicas ADD COLUMN clipe_limpo_em DATETIME NULL
+      COMMENT 'Fotos e retrato do clipe apagados (limpeza, LGPD)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_rodando_em') THEN
+    ALTER TABLE musicas ADD COLUMN clipe_rodando_em DATETIME NULL
+      COMMENT 'Batimento da tarefa que está fazendo o clipe (uma por vez)';
+  END IF;
+END //
+DELIMITER ;
+
+CALL _musica_125_colunas();
+DROP PROCEDURE _musica_125_colunas;
 
 -- ------------------------------------------------------------------ 2) musica_geracoes
 SET @tem = (SELECT COUNT(*) FROM information_schema.COLUMNS

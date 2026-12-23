@@ -330,6 +330,15 @@ def bloco_video_entrega(link_video, max_fotos, idioma=None):
             f'{_botao(botao, link_video)}</div>')
 
 
+def bloco_clipe_entrega(link, idioma=None):
+    """Bloco do e-mail de entrega quando a compra tem o clipe animado: ele é feito com as fotos dela."""
+    return ('<div style="background:#fff1f4; border-radius:14px; padding:18px 20px; margin:0 0 24px;">'
+            f'<p style="font-size:17px; font-weight:bold; color:#1e1e1c; margin:0 0 10px;">{_txt(idioma, "clipe_bloco_titulo")}</p>'
+            f'<p style="font-size:16px; line-height:1.5; color:#333; margin:0 0 10px;">{_txt(idioma, "clipe_bloco_texto")}</p>'
+            f'<p style="font-size:16px; line-height:1.6; color:#333; margin:0;">{_txt(idioma, "clipe_passos")}</p>'
+            f'{_botao(_txt(idioma, "clipe_botao_fazer", escapar=False), link)}</div>')
+
+
 def video_pronto(nome_quem_comprou, para, link_video, idioma=None, link_outra=None):
     """Para quem comprou: o videoclipe ficou pronto (sai uma vez, quando a montagem termina)."""
     e = html.escape
@@ -358,6 +367,22 @@ def video_esperando_fotos(nome_quem_comprou, para, link_video, max_fotos, idioma
                'as suas fotos. 📸')
     corpo += _p(_passos_video(max_fotos, idioma)) + _botao('🎬 Fazer o meu vídeo', link_video)
     return 'Seu videoclipe está esperando as suas fotos 📸', corpo
+
+
+def clipe_pronto(nome_quem_comprou, para, link, idioma=None, link_outra=None):
+    """Para quem comprou: o clipe animado ficou pronto (sai uma vez)."""
+    corpo = _p(_txt(idioma, 'clipe_pronto_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+               else _txt(idioma, 'clipe_pronto_texto_sem_nome', para=para))
+    corpo += _p(_txt(idioma, 'clipe_pronto_texto2')) + _botao(_txt(idioma, 'clipe_botao_ver', escapar=False), link)
+    return _txt(idioma, 'clipe_pronto_assunto', escapar=False), corpo + outra_musica(link_outra, idioma)
+
+
+def clipe_esperando_fotos(nome_quem_comprou, para, link, idioma=None):
+    """Para quem comprou o clipe animado e ainda não mandou as fotos (uma vez)."""
+    corpo = _p(_txt(idioma, 'clipe_esperando_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+               else _txt(idioma, 'clipe_esperando_texto_sem_nome', para=para))
+    corpo += _p(_txt(idioma, 'clipe_esperando_texto2')) + _botao(_txt(idioma, 'clipe_botao_fazer', escapar=False), link)
+    return _txt(idioma, 'clipe_esperando_assunto', escapar=False), corpo
 
 
 def video_recuperacao(nome_quem_comprou, para, link_video, max_fotos, idioma=None):

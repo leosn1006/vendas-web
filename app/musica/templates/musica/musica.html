@@ -61,6 +61,13 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <p>{{ t('compra.capa', para=para, de=musica.respostas.de) }}</p>
   </section>
 
+  {% if clipe %}
+  {# Clipe animado 3D: vem antes do vídeo de fotos (se um dia a música tiver os dois, o 3D é o destaque). #}
+  <section class="extra-bloco" id="clipe">
+    <video controls playsinline preload="metadata" poster="{{ rota('capa_clipe', token=musica.token) }}" src="{{ rota('clipe_animado', token=musica.token) }}"></video>
+    <a class="botao secundario" style="margin-top:12px" href="{{ rota('clipe_animado', token=musica.token, baixar=1) }}"><i class="ti ti-download" aria-hidden="true"></i> {{ t('compra.clipe_baixar') }}</a>
+  </section>
+  {% endif %}
   {% if video %}
   <section class="extra-bloco" id="video">
     <video controls playsinline preload="metadata" poster="{{ rota('capa_video', token=musica.token) }}" src="{{ rota('videoclipe', token=musica.token) }}"></video>

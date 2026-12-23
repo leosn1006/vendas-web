@@ -250,11 +250,11 @@ def test_batimento_renova_durante_o_clipe(s):
     musica = _pronta_para_clipe(s)
     renovacoes = []
     atualizar = s.repositorio.atualizar
-    s.repositorio.atualizar = lambda mid, **c: (renovacoes.append(1) if 'atualizado_em' in c else None,
+    s.repositorio.atualizar = lambda mid, **c: (renovacoes.append(1) if 'clipe_rodando_em' in c else None,
                                                 atualizar(mid, **c))
     uc.fazer_clipe(s, musica['id'])
     cenas = len(s.montador_clipe.montados[0]['cenas']) - 1
-    assert len(renovacoes) >= cenas + 3   # início, retrato, roteiro, cada cena e a montagem
+    assert len(renovacoes) >= cenas + 2   # retrato, roteiro, cada cena e a montagem
 
 
 def test_limpeza_apaga_fotos_e_retrato_depois_do_prazo(s):
@@ -269,3 +269,11 @@ def test_limpeza_apaga_fotos_e_retrato_depois_do_prazo(s):
     assert s.arquivos.clipe(musica['token']).exists()             # o clipe dela fica
     assert uc.limpar_clipes(s) == 0                              # uma vez só
     assert not uc.refazer_clipe(s, musica['id'])                 # sem retrato nem fotos: pede as fotos de novo
+
+
+def test_segunda_tarefa_do_mesmo_clipe_sai_sem_gastar(s):
+    musica = _pronta_para_clipe(s)
+    s.repositorio.musicas[musica['id']]['clipe_rodando_em'] = __import__('datetime').datetime.now()   # outra viva
+    uc.fazer_clipe(s, musica['id'])
+    assert not s.imagens[0].pedidos and not s.montador_clipe.montados
+    assert s.repositorio.por_id(musica['id'])['clipe_status'] == 'fazendo'

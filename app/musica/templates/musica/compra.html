@@ -69,6 +69,18 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .ajustar > i{font-size:1.6rem;color:var(--cor)}
 .ajustar span{flex:1;min-width:0}
 .ajustar small{display:block;color:var(--suave);font-size:.92rem}
+/* Clipe animado 3D: no topo, antes das músicas (o vídeo de fotos que ficava embaixo, ela não via) */
+.clipe-bloco{background:var(--cor-clara);border:2px solid var(--cor);border-radius:var(--raio);padding:18px;margin:16px 0 8px;color:var(--texto)}
+.clipe-bloco h2{font-size:1.25rem;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.clipe-bloco h2 i{color:var(--cor)}
+.clipe-foto{display:flex;gap:12px;align-items:center;background:var(--cartao);border:2px dashed var(--linha);border-radius:var(--raio);padding:12px;margin:10px 0;cursor:pointer}
+.clipe-foto.ok{border-style:solid;border-color:var(--cor)}
+.clipe-foto img{width:64px;height:64px;object-fit:cover;border-radius:12px;flex:none}
+.clipe-foto .clipe-vazia{width:64px;height:64px;border-radius:12px;background:var(--fundo-2);display:flex;align-items:center;justify-content:center;font-size:1.8rem;color:var(--cor);flex:none}
+.clipe-foto span.texto{flex:1;min-width:0}
+.clipe-foto small{display:block;color:var(--suave)}
+.clipe-autorizo{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-weight:600;cursor:pointer}
+.clipe-autorizo input{width:22px;height:22px;flex:none;accent-color:var(--cor);margin-top:2px}
 @media (max-width:560px){ .funil{padding:0 16px 56px} .baixar{grid-template-columns:minmax(0,1fr)} .grade-agenda{grid-template-columns:minmax(0,1fr)} }
 </style>
 {% endblock %}
@@ -84,6 +96,55 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     <p>{{ t('compra.capa', para=para, de=musica.respostas.de) }}</p>
   </section>
   {% if ajuste_ok %}<div class="ajuste-ok" role="status"><i class="ti ti-circle-check" aria-hidden="true"></i><span>{{ t('ajustar.ok_' ~ ajuste_ok) }}</span></div>{% endif %}
+  {# Clipe animado 3D (docs/MUSICA.md "Clipe animado"): em cima, antes das músicas. Até 3 fotos, cada uma no seu
+     espaço ("Para mim": só a dela); a autorização das fotos é obrigatória (LGPD). #}
+  {% if tem_clipe %}
+  {% set para_mim = papeis_clipe|length == 1 %}
+  <section class="clipe-bloco" id="clipe">
+    <h2><i class="ti ti-sparkles" aria-hidden="true"></i>{{ t('compra.clipe_titulo') }}</h2>
+    {% if clipe_visivel %}
+      {# durante a troca de fotos (ou depois de uma que falhou) o clipe de antes continua aqui #}
+      <video controls playsinline preload="metadata" poster="{{ rota('capa_clipe', token=musica.token) }}" src="{{ rota('clipe_animado', token=musica.token) }}"></video>
+      <a class="botao secundario" style="margin-top:12px" href="{{ rota('clipe_animado', token=musica.token, baixar=1) }}"><i class="ti ti-download" aria-hidden="true"></i> {{ t('compra.clipe_baixar') }}</a>
+      {% if clipe_trocar and musica.clipe_status == "pronto" %}
+      <p class="suave" style="margin-top:12px">{{ t('compra.clipe_trocar', data=clipe_prazo_troca) }}</p>
+      <button class="botao secundario" id="clipe-trocar" type="button"><i class="ti ti-photo-edit" aria-hidden="true"></i> {{ t('compra.clipe_trocar_botao') }}</button>
+      {% endif %}
+    {% endif %}
+    <div id="clipe-fazendo" style="display:{{ 'block' if musica.clipe_status == 'fazendo' else 'none' }}">
+      <div class="carregando"><i></i><i></i><i></i></div>
+      <p style="text-align:center">{{ t('compra.clipe_fazendo') }}</p>
+    </div>
+    {% if musica.clipe_status != "pronto" or clipe_trocar %}
+    <div id="clipe-form" style="display:{{ 'none' if musica.clipe_status in ('pronto', 'fazendo') else 'block' }}">
+      <p>{{ t('compra.clipe_texto_para_mim') if para_mim else t('compra.clipe_texto', para=para) }}</p>
+      {% if musica.clipe_status == "erro" %}
+      <p style="color:var(--cor-forte);font-weight:600">{{ t('compra.clipe_erro') }}</p>
+      {% if clipe_fotos_guardadas %}<button class="botao secundario" id="clipe-tentar" type="button"><i class="ti ti-refresh" aria-hidden="true"></i> {{ t('compra.clipe_tentar_de_novo') }}</button>{% endif %}
+      {% endif %}
+      {% for papel in papeis_clipe %}
+      <label class="clipe-foto" for="clipe-{{ papel }}" id="clipe-espaco-{{ papel }}">
+        <span class="clipe-vazia" id="clipe-vazia-{{ papel }}"><i class="ti ti-photo-plus" aria-hidden="true"></i></span>
+        <img id="clipe-mini-{{ papel }}" alt="" hidden>
+        <span class="texto"><b>{% if papel == 'quem_recebe' %}{{ t('compra.clipe_foto_quem_recebe_mim') if para_mim else t('compra.clipe_foto_quem_recebe', para=para) }}{% else %}{{ t('compra.clipe_foto_' ~ papel) }}{% endif %}</b>
+          <small>{{ t('compra.clipe_obrigatoria') if papel == 'quem_recebe' else t('compra.clipe_opcional') }} · {{ t('compra.clipe_escolher') }}</small></span>
+      </label>
+      <input id="clipe-{{ papel }}" data-papel="{{ papel }}" type="file" accept="image/*" hidden>
+      {% endfor %}
+      <p class="suave">{{ t('compra.clipe_dica') }}</p>
+      {% if musica.faixas|length > 1 %}
+      <div class="versao-escolha">
+        <label><input type="radio" name="clipe-versao" value="1" checked>{{ t('compra.versao') }} 1</label>
+        <label><input type="radio" name="clipe-versao" value="2">{{ t('compra.versao') }} 2</label>
+      </div>
+      {% endif %}
+      <label class="clipe-autorizo"><input type="checkbox" id="clipe-autorizo">{{ t('compra.clipe_consentimento') }}</label>
+      <div class="erro" id="clipe-erro" role="alert"></div>
+      <button class="botao" id="clipe-criar" type="button"><i class="ti ti-sparkles" aria-hidden="true"></i> {{ t('compra.clipe_criar') }}</button>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
   {# Videoclipe ainda não feito: em cima, antes das músicas (embaixo ela não via e saía sem fazer — dez/2026). O
      label abre a galeria direto (abrir por script falha no iPhone); escolhidas as fotos, a página desce até o vídeo. #}
   {% if tem_video and not musica.video_status %}
@@ -259,65 +320,139 @@ if (copiar) copiar.addEventListener("click", async () => {
   copiar.innerHTML = '<i class="ti ti-check" aria-hidden="true"></i> ' + T.copiado;
 });
 
-// Videoclipe: reduz as fotos no celular antes de enviar (fica leve para o 4G).
+// Fotos do videoclipe e do clipe animado. Reduz no celular antes de enviar: cada foto vai sozinha e precisa ficar abaixo de ~900 KB (o servidor
+// aceita até 1 MB por envio). Se ainda ficar grande, reduz mais.
+// Foto que o celular não abre (navegador de app, Chrome antigo — dez/2026: uma cliente perdeu as 10 fotos, JPEG
+// comuns): JPG/PNG pequeno vai como está (o servidor abre, gira pelo EXIF e recorta); grande tenta o jeito antigo.
+const vaiComoEsta = arquivo => arquivo.size < 900 * 1024
+  && (/^image\/(jpeg|png)$/.test(arquivo.type) || (!arquivo.type && /\.(jpe?g|png)$/i.test(arquivo.name || "")));
+function abrirComoImagem(arquivo){   // sem img.decode(): não existe nos navegadores mais antigos
+  return new Promise((ok, falhou) => {
+    const url = URL.createObjectURL(arquivo), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); falhou(new Error(T.nao_deu)); };
+    img.src = url;
+  });
+}
+async function encolher(fonte, largura, altura){
+  for (const [lado, qualidade] of [[1600, .86], [1280, .8], [1024, .72]]) {
+    const escala = Math.min(1, lado / Math.max(largura, altura));
+    const c = document.createElement("canvas"); c.width = Math.round(largura * escala); c.height = Math.round(altura * escala);
+    c.getContext("2d").drawImage(fonte, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", qualidade));
+    c.width = c.height = 0;   // devolve a memória já (10 fotos num celular simples)
+    if (blob && blob.size < 900 * 1024) return blob;
+  }
+  return null;
+}
+async function reduzir(arquivo){
+  let bmp;
+  try { bmp = await createImageBitmap(arquivo, {imageOrientation: "from-image"}); }
+  catch (x) {
+    if (vaiComoEsta(arquivo)) return arquivo;
+    // grande demais para ir como está: o jeito antigo (navegador antigo pode não girar pelo EXIF; melhor que perder)
+    const img = await abrirComoImagem(arquivo).catch(() => { throw x; });
+    const blob = await encolher(img, img.naturalWidth, img.naturalHeight);
+    if (blob) return blob;
+    throw new Error(T.foto_grande);
+  }
+  let blob = null;
+  try { blob = await encolher(bmp, bmp.width, bmp.height); }
+  catch (_) {}   // canvas falhou (pouca memória, navegador antigo): o original pequeno ainda serve
+  finally { if (bmp.close) bmp.close(); }
+  if (blob) return blob;
+  if (vaiComoEsta(arquivo)) return arquivo;
+  throw new Error(T.foto_grande);
+}
+async function postar(url, corpo){
+  let r;
+  try { r = await fetch(url, {method: "POST", body: corpo, headers: corpo instanceof FormData ? {} : {"Content-Type": "application/json"}}); }
+  catch (x) { x.rede = true; throw x; }   // sem resposta: a internet caiu (o resto é erro de verdade)
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const x = new Error(d.erro || T.nao_deu); x.status = r.status; throw x; }
+  return d;
+}
+
+// Clipe animado 3D: cada foto no seu espaço; envia uma por vez (a 1ª recomeça as guardadas) e começa o clipe.
+const clipeForm = document.getElementById("clipe-form");
+if (clipeForm) {
+  const URL_FOTO_CLIPE = "{{ rota('api_foto_clipe', guid=guid) }}";
+  const URL_CLIPE = "{{ rota('api_clipe', guid=guid) }}";
+  const PAPEIS = {{ papeis_clipe|list|tojson }};
+  const escolhidas = {};
+  const botao = document.getElementById("clipe-criar"), autorizo = document.getElementById("clipe-autorizo");
+  const erroClipe = texto => { const e = document.getElementById("clipe-erro"); e.textContent = texto; e.style.display = texto ? "block" : "none"; };
+  for (const papel of PAPEIS) {
+    const campo = document.getElementById("clipe-" + papel);
+    campo.addEventListener("change", () => {
+      const f = campo.files[0]; if (!f) return;
+      escolhidas[papel] = f;
+      const mini = document.getElementById("clipe-mini-" + papel);
+      mini.src = URL.createObjectURL(f); mini.hidden = false;
+      document.getElementById("clipe-vazia-" + papel).style.display = "none";
+      document.getElementById("clipe-espaco-" + papel).classList.add("ok");
+      erroClipe("");
+    });
+  }
+  async function comecarClipe(){
+    const v = document.querySelector('input[name="clipe-versao"]:checked');
+    await postar(URL_CLIPE, JSON.stringify({versao: v ? v.value : "1", consentimento: true}));
+    mostrarClipeFazendo();
+  }
+  botao.addEventListener("click", async () => {
+    erroClipe("");
+    if (!escolhidas.quem_recebe) { erroClipe(T.clipe_falta_foto); return; }
+    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); return; }
+    botao.disabled = true;
+    const papeis = PAPEIS.filter(p => escolhidas[p]);
+    try {
+      for (const [i, papel] of papeis.entries()) {
+        botao.textContent = fmt(T.clipe_enviando, {i: i + 1, n: papeis.length});
+        const dados = new FormData();
+        dados.append("foto", await reduzir(escolhidas[papel]), `${papel}.jpg`);
+        dados.append("papel", papel);
+        dados.append("primeira", i === 0 ? "1" : "0");
+        await postar(URL_FOTO_CLIPE, dados);
+      }
+      await comecarClipe();
+    } catch (x) {
+      if (x.status === 409) { mostrarClipeFazendo(); return; }
+      erroClipe(x.rede ? T.sem_internet : x.message);
+      botao.disabled = false; botao.textContent = T.clipe_criar;
+    }
+  });
+  const tentar = document.getElementById("clipe-tentar");
+  if (tentar) tentar.addEventListener("click", async () => {
+    erroClipe("");
+    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); autorizo.focus(); return; }
+    tentar.disabled = true;
+    try { await comecarClipe(); }
+    catch (x) { if (x.status === 409) { mostrarClipeFazendo(); return; } erroClipe(x.rede ? T.sem_internet : x.message); tentar.disabled = false; }
+  });
+  const trocar = document.getElementById("clipe-trocar");
+  if (trocar) trocar.addEventListener("click", () => { clipeForm.style.display = "block"; trocar.style.display = "none"; clipeForm.scrollIntoView({behavior: "smooth", block: "start"}); });
+}
+function mostrarClipeFazendo(){
+  const form = document.getElementById("clipe-form"); if (form) form.style.display = "none";
+  const fazendo = document.getElementById("clipe-fazendo"); fazendo.style.display = "block";
+  fazendo.scrollIntoView({behavior: "smooth", block: "center"});
+  setTimeout(esperarClipe, 15000);
+}
+async function esperarClipe(){
+  // o clipe leva uns 5 min: consulta a cada 15 s; sem resposta (internet), tenta de novo
+  const r = await fetch("{{ rota('api_status_clipe', guid=guid) }}").then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  if (r.status === "fazendo" || !("status" in r)) { setTimeout(esperarClipe, 15000); return; }
+  location.hash = "clipe"; location.reload();
+}
+{% if musica.clipe_status == "fazendo" %}setTimeout(esperarClipe, 15000);{% endif %}
+
+// Videoclipe: as fotos do vídeo.
 const campoFotos = document.getElementById("fotos");
 const MAX_FOTOS = {{ max_fotos }};
 if (campoFotos) {
   const URL_VIDEO = "{{ rota('api_video', guid=guid) }}";
   const URL_FOTO = "{{ rota('api_foto', guid=guid) }}";
   let escolhidas = [];
-  // Reduz no celular antes de enviar: cada foto vai sozinha e precisa ficar abaixo de ~900 KB (o servidor
-  // aceita até 1 MB por envio). Se ainda ficar grande, reduz mais.
-  // Foto que o celular não abre (navegador de app, Chrome antigo — dez/2026: uma cliente perdeu as 10 fotos, JPEG
-  // comuns): JPG/PNG pequeno vai como está (o servidor abre, gira pelo EXIF e recorta); grande tenta o jeito antigo.
-  const vaiComoEsta = arquivo => arquivo.size < 900 * 1024
-    && (/^image\/(jpeg|png)$/.test(arquivo.type) || (!arquivo.type && /\.(jpe?g|png)$/i.test(arquivo.name || "")));
-  function abrirComoImagem(arquivo){   // sem img.decode(): não existe nos navegadores mais antigos
-    return new Promise((ok, falhou) => {
-      const url = URL.createObjectURL(arquivo), img = new Image();
-      img.onload = () => { URL.revokeObjectURL(url); ok(img); };
-      img.onerror = () => { URL.revokeObjectURL(url); falhou(new Error(T.nao_deu)); };
-      img.src = url;
-    });
-  }
-  async function encolher(fonte, largura, altura){
-    for (const [lado, qualidade] of [[1600, .86], [1280, .8], [1024, .72]]) {
-      const escala = Math.min(1, lado / Math.max(largura, altura));
-      const c = document.createElement("canvas"); c.width = Math.round(largura * escala); c.height = Math.round(altura * escala);
-      c.getContext("2d").drawImage(fonte, 0, 0, c.width, c.height);
-      const blob = await new Promise(r => c.toBlob(r, "image/jpeg", qualidade));
-      c.width = c.height = 0;   // devolve a memória já (10 fotos num celular simples)
-      if (blob && blob.size < 900 * 1024) return blob;
-    }
-    return null;
-  }
-  async function reduzir(arquivo){
-    let bmp;
-    try { bmp = await createImageBitmap(arquivo, {imageOrientation: "from-image"}); }
-    catch (x) {
-      if (vaiComoEsta(arquivo)) return arquivo;
-      // grande demais para ir como está: o jeito antigo (navegador antigo pode não girar pelo EXIF; melhor que perder)
-      const img = await abrirComoImagem(arquivo).catch(() => { throw x; });
-      const blob = await encolher(img, img.naturalWidth, img.naturalHeight);
-      if (blob) return blob;
-      throw new Error(T.foto_grande);
-    }
-    let blob = null;
-    try { blob = await encolher(bmp, bmp.width, bmp.height); }
-    catch (_) {}   // canvas falhou (pouca memória, navegador antigo): o original pequeno ainda serve
-    finally { if (bmp.close) bmp.close(); }
-    if (blob) return blob;
-    if (vaiComoEsta(arquivo)) return arquivo;
-    throw new Error(T.foto_grande);
-  }
-  async function postar(url, corpo){
-    let r;
-    try { r = await fetch(url, {method: "POST", body: corpo, headers: corpo instanceof FormData ? {} : {"Content-Type": "application/json"}}); }
-    catch (x) { x.rede = true; throw x; }   // sem resposta: a internet caiu (o resto é erro de verdade)
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { const x = new Error(d.erro || T.nao_deu); x.status = r.status; throw x; }
-    return d;
-  }
   // Medição (o servidor não vê o que acontece no celular dela): sem await e sem nada na tela se falhar.
   const URL_EVENTO = "{{ rota('api_evento_video', guid=guid) }}";
   function evento(tipo, detalhe){

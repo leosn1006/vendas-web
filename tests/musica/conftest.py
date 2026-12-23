@@ -62,7 +62,7 @@ class RepositorioMemoria:
             'arquivos_apagados_em': None,
             'clipe_status': None, 'clipe_erro': None, 'clipe_pedido_id': None, 'clipe_consentimento_em': None,
             'clipe_fotos_trocadas': 0, 'clipe_pronto_em': None, 'clipe_avisado_em': None, 'clipe_lembrete_em': None,
-            'clipe_gerador': None, 'clipe_versao': None, 'clipe_limpo_em': None,
+            'clipe_gerador': None, 'clipe_versao': None, 'clipe_limpo_em': None, 'clipe_rodando_em': None,
         }
         return dict(self.musicas[mid])
 
@@ -181,10 +181,32 @@ class RepositorioMemoria:
         self.musicas[musica_id].update(campos, clipe_status='fazendo')
         return True
 
+    def clipes_esperando_fotos(self, horas):
+        """Simplificado: liberada, com item 'animacao' num pedido pago, sem clipe e sem lembrete; a hora e o e-mail da
+        compra ficam no SQL (os testes marcam `_lembrar_clipe`)."""
+        saida = []
+        for m in self.musicas.values():
+            pedidos = [p for p, mid in self.vinculos.items() if mid == m['id'] and self.pedido_pago(p)]
+            if (m.get('_lembrar_clipe') and m['liberada_em'] and not m.get('clipe_status')
+                    and not m.get('clipe_lembrete_em') and any('animacao' in self.itens.get(p, []) for p in pedidos)):
+                saida.append(copy.deepcopy(m))
+        return saida
+
     def clipes_para_limpar(self, dias):
         limite = (self.agora or datetime.now()) - timedelta(days=dias)
         return [{'id': m['id']} for m in self.musicas.values() if not m.get('clipe_limpo_em')
                 and m.get('clipe_status') in ('pronto', 'erro') and (m.get('clipe_pronto_em') or limite) < limite]
+
+    def reivindicar_clipe(self, musica_id, minutos):
+        m = self.musicas[musica_id]
+        if m.get('clipe_status') != 'fazendo' or (m.get('clipe_rodando_em') and not m.get('_rodando_velho')):
+            return False
+        m['clipe_rodando_em'], m['_rodando_velho'] = datetime.now(), False
+        return True
+
+    def clipes_sem_aviso(self, dias):
+        return [copy.deepcopy(m) for m in self.musicas.values()
+                if m.get('clipe_status') == 'pronto' and not m.get('clipe_avisado_em') and m.get('clipe_pronto_em')]
 
     def clipes_parados(self, minutos):
         return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro')} for m in self.musicas.values()
