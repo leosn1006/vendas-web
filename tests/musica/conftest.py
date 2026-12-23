@@ -210,9 +210,9 @@ class RepositorioMemoria:
         return [copy.deepcopy(m) for m in self.musicas.values()
                 if m.get('clipe_status') == 'pronto' and not m.get('clipe_avisado_em') and m.get('clipe_pronto_em')]
 
-    def clipes_parados(self, minutos, horas_na_fila):
-        return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro')} for m in self.musicas.values()
-                if m.get('clipe_status') == 'fazendo' and m.get('_parado')]
+    def clipes_parados(self, minutos, minutos_na_fila):
+        return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro'), 'comecou': bool(m.get('clipe_rodando_em'))}
+                for m in self.musicas.values() if m.get('clipe_status') == 'fazendo' and m.get('_parado')]
 
     def comecar_video(self, musica_id, nunca_comecou=False, **campos):
         status = self.musicas[musica_id]['video_status']

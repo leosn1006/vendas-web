@@ -13,6 +13,7 @@
 --      clipe_gerador           o gerador de imagem das cenas (fal:muse-image-2 | fal:gpt-image-2 | simulado)
 --      clipe_versao            a versão da música (1 ou 2) que o clipe usa
 --      clipe_rodando_em        batimento da tarefa que faz o clipe (reivindicação: nunca duas ao mesmo tempo)
+--      clipe_agendado_em       quando a tarefa foi para a fila (a que sumiu da fila é agendada de novo)
 --      clipe_limpo_em          fotos e retrato apagados (limpeza diária, DIAS_TROCAR_FOTOS_CLIPE depois de pronto)
 -- 2) musica_geracoes vira o custo de toda chamada paga da Música, não só do Apiframe:
 --      etapa       musica (Apiframe, como antes) | retrato | roteiro | cena | whisper
@@ -65,6 +66,11 @@ BEGIN
                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_rodando_em') THEN
     ALTER TABLE musicas ADD COLUMN clipe_rodando_em DATETIME NULL
       COMMENT 'Batimento da tarefa que está fazendo o clipe (uma por vez)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_agendado_em') THEN
+    ALTER TABLE musicas ADD COLUMN clipe_agendado_em DATETIME NULL
+      COMMENT 'Quando a tarefa do clipe foi para a fila (atualizado_em muda com qualquer escrita)';
   END IF;
 END //
 DELIMITER ;

@@ -155,13 +155,27 @@ def test_gerador_fora_do_ar_vira_erro_e_avisa_a_equipe(s):
 
 
 def test_manutencao_retoma_uma_vez_e_depois_desiste(s):
+    from datetime import datetime, timedelta
     musica = _pronta_para_clipe(s)
-    s.repositorio.musicas[musica['id']]['_parado'] = True
+    velho = datetime.now() - timedelta(hours=1)
+    s.repositorio.atualizar(musica['id'], _parado=True, clipe_rodando_em=velho)   # começou e parou de bater
     uc.manutencao(s)
     assert ('clipe', musica['id']) in s.agenda.chamadas
     assert s.repositorio.por_id(musica['id'])['clipe_erro'] == 'retomado'
+    s.repositorio.atualizar(musica['id'], clipe_rodando_em=velho)                 # a retomada começou e parou de novo
     uc.manutencao(s)
     assert s.repositorio.por_id(musica['id'])['clipe_status'] == 'erro'
+
+
+def test_clipe_que_nunca_comecou_volta_para_a_fila_sem_virar_erro(s):
+    musica = _pronta_para_clipe(s)
+    s.repositorio.atualizar(musica['id'], _parado=True)   # esperando na fila (ou perdido): nunca bateu
+    for _ in range(3):
+        uc.manutencao(s)
+    m = s.repositorio.por_id(musica['id'])
+    assert m['clipe_status'] == 'fazendo' and m['clipe_erro'] != 'retomado' and m['clipe_agendado_em']
+    assert s.agenda.chamadas.count(('clipe', musica['id'])) == 3
+    assert not any('Clipe animado' in a for a in s.notificador.alertas)
 
 
 def test_refazer_mantem_o_retrato_e_refaz_roteiro_e_cenas(s):
@@ -381,6 +395,23 @@ def test_mesma_versao_no_tentar_de_novo_reaproveita_o_roteiro(s):
     pedido = next(p for p in s.repositorio.pedidos.values() if s.repositorio.do_pedido(p['id']))
     uc.iniciar_clipe(s, pedido['guid'], 1, True)
     assert (pasta / 'roteiro.json').exists()
+
+
+def test_musica_refeita_com_o_clipe_na_fila_tira_o_roteiro_antigo(s, monkeypatch):
+    musica = _pronta_para_clipe(s)
+    uc.fazer_clipe(s, musica['id'])
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    assert (pasta / 'roteiro.json').exists()
+    rascunho = _rascunho_pronto(s, musica)
+
+    def tentar_de_novo_ao_mesmo_tempo(s_, musica_id, manter_retrato=True):
+        s_.repositorio.atualizar(musica_id, clipe_status='fazendo', clipe_rodando_em=None, clipe_versao=9)
+        return False
+    monkeypatch.setattr(uc, 'refazer_clipe', tentar_de_novo_ao_mesmo_tempo)
+    assert uc.usar_rascunho(s, rascunho['id'], avisar=False)['clipe'] == 'refeito'
+    m = s.repositorio.por_id(musica['id'])
+    assert not (pasta / 'roteiro.json').exists() and (pasta / 'retrato.jpg').exists()
+    assert m['clipe_versao'] in [f['numero'] for f in m['faixas']]
 
 
 def test_musica_refeita_no_instante_da_troca_de_fotos_nao_perde_o_clipe(s, monkeypatch):

@@ -1082,8 +1082,9 @@ def lembrar_fotos_do_video(s) -> int:
 # o que já existe.
 
 CLIPE_PARADO_MINUTOS = 30   # tarefa que começou e está sem batimento há 30 min (o retrato bate entre as tentativas)
-CLIPE_NA_FILA_HORAS = 6     # tarefa que nunca começou: a fila baixa (2 por vez, ~6–9 min cada) pode demorar; depois
-                            # disso ela sumiu da fila (worker reiniciado) e é agendada de novo
+CLIPE_NA_FILA_MINUTOS = 45  # tarefa que nunca começou: talvez sumiu da fila (deploy, worker reiniciado) — vai de novo
+                            # para a fila, sem contar como tentativa: se a de antes ainda estava lá, a 2ª que rodar
+                            # sai sem gastar (reivindicar_clipe)
 
 
 def _batimento(s, musica_id):
@@ -1486,12 +1487,18 @@ def _retomar_clipes(s) -> int:
     """Manutenção: clipe em 'fazendo' parado (worker reiniciado no meio) — retoma uma vez, do ponto em que parou; se
     parar de novo, erro e aviso à equipe."""
     retomados = 0
-    for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS, CLIPE_NA_FILA_HORAS):
-        if musica.get('clipe_erro') != 'retomado':
-            # Sem batimento = a tarefa nova ganha o prazo da fila (CLIPE_NA_FILA_HORAS), não 5 min. Uma tarefa antiga
-            # ainda viva (só lenta) é rara: toda etapa bate (o retrato entre as tentativas, cada cena) — e o batimento
-            # dela impede a nova de reivindicar o clipe enquanto bater.
-            s.repositorio.atualizar(musica['id'], clipe_erro='retomado', clipe_rodando_em=None)
+    for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS, CLIPE_NA_FILA_MINUTOS):
+        if not musica.get('comecou'):
+            logger.warning(f"[MUSICA] Clipe #{musica['id']} esperando há {CLIPE_NA_FILA_MINUTOS} min sem começar: "
+                           "agendado de novo (fila cheia ou tarefa perdida)")
+            s.repositorio.atualizar(musica['id'], clipe_agendado_em=_agora())
+            s.agenda.fazer_clipe(musica['id'])
+        elif musica.get('clipe_erro') != 'retomado':
+            # Sem batimento = a tarefa nova conta como "na fila" (CLIPE_NA_FILA_MINUTOS). Uma tarefa antiga ainda viva
+            # (só lenta) é rara: toda etapa bate (o retrato entre as tentativas, cada cena) — e o batimento dela impede
+            # a nova de reivindicar o clipe enquanto bater.
+            s.repositorio.atualizar(musica['id'], clipe_erro='retomado', clipe_rodando_em=None,
+                                    clipe_agendado_em=_agora())
             s.agenda.fazer_clipe(musica['id'])
         else:
             _clipe_falhou(s, s.repositorio.por_id(musica['id']) or musica, 'o clipe parou duas vezes')
@@ -2309,7 +2316,18 @@ def _clipe_com_a_musica_nova(s, original, numeros) -> str | None:
         return 'refeito'
     agora = s.repositorio.por_id(original['id'])
     if agora.get('clipe_status') == 'fazendo':
-        return 'refeito'   # ela trocou as fotos neste instante: esse clipe já sai com a música nova
+        # Ela tocou em "trocar as fotos"/"tentar de novo" neste instante. Tarefa ainda na fila: o roteiro e as cenas
+        # da música antiga saem (o retrato serve) e a versão volta a valer — o clipe sai com a música nova.
+        if not agora.get('clipe_rodando_em'):
+            pasta = s.arquivos.pasta_clipe(original['token'])
+            (pasta / 'roteiro.json').unlink(missing_ok=True)
+            shutil.rmtree(pasta / 'cenas', ignore_errors=True)
+            if agora.get('clipe_versao') not in numeros:
+                s.repositorio.atualizar(original['id'], clipe_versao=numeros[0])
+        else:   # já rodando (raríssimo): pode ter usado o roteiro da música antiga
+            s.notificador.equipe(f"Música #{original['id']} refeita com o clipe animado rodando: conferir o clipe "
+                                 "quando ficar pronto (pode ter saído com a letra antiga)")
+        return 'refeito'
     s.repositorio.atualizar(original['id'], clipe_status=None, clipe_erro=None)
     return 'fotos'
 

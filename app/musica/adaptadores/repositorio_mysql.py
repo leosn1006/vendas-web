@@ -89,18 +89,20 @@ class RepositorioMysql:
         """clipe_status = 'fazendo' (+ campos) só se o clipe não estiver sendo feito: duas tarefas ao mesmo tempo
         pagariam as cenas em dobro e estragariam o mesmo arquivo."""
         colunas = ''.join(f', {nome} = %s' for nome in campos)   # nomes vêm do código, nunca do usuário
-        return db.execute_query(f"UPDATE musicas SET clipe_status = 'fazendo'{colunas} WHERE id = %s "
+        return db.execute_query(f"UPDATE musicas SET clipe_status = 'fazendo', clipe_agendado_em = NOW(){colunas} WHERE id = %s "
                                 "AND (clipe_status IS NULL OR clipe_status <> 'fazendo')",
                                 (*campos.values(), musica_id), return_rowcount=True) == 1
 
-    def clipes_parados(self, minutos, horas_na_fila):
-        """Clipes animados em 'fazendo' parados: a tarefa começou e está sem batimento há mais de `minutos`, ou
-        nunca começou há mais de `horas_na_fila` (sumiu da fila; esperar na fila baixa não é estar parado)."""
-        linhas = db.execute_query("SELECT id, clipe_erro FROM musicas WHERE clipe_status = 'fazendo' "
-                                  "AND ((clipe_rodando_em IS NOT NULL AND clipe_rodando_em < NOW() - INTERVAL %s MINUTE) "
-                                  "  OR (clipe_rodando_em IS NULL AND atualizado_em < NOW() - INTERVAL %s HOUR)) LIMIT 50",
-                                  (minutos, horas_na_fila), fetch_all=True) or []
-        return [dict(l) for l in linhas]
+    def clipes_parados(self, minutos, minutos_na_fila):
+        """Clipes animados em 'fazendo' parados, com `comecou`: a tarefa começou e está sem batimento há mais de
+        `minutos` (comecou=1), ou nunca começou e foi para a fila há mais de `minutos_na_fila` (comecou=0; conta de
+        clipe_agendado_em — atualizado_em muda com qualquer escrita na música)."""
+        linhas = db.execute_query(
+            """SELECT id, clipe_erro, clipe_rodando_em IS NOT NULL AS comecou FROM musicas WHERE clipe_status = 'fazendo'
+               AND ((clipe_rodando_em IS NOT NULL AND clipe_rodando_em < NOW() - INTERVAL %s MINUTE)
+                 OR (clipe_rodando_em IS NULL AND COALESCE(clipe_agendado_em, atualizado_em) < NOW() - INTERVAL %s MINUTE))
+               LIMIT 50""", (minutos, minutos_na_fila), fetch_all=True) or []
+        return [{**l, 'comecou': bool(l['comecou'])} for l in linhas]
 
     def reivindicar_clipe(self, musica_id, minutos):
         """A tarefa pega o clipe para si (troca atômica): só se ele está em 'fazendo' e nenhuma outra tarefa deu
