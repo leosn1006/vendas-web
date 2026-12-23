@@ -272,3 +272,15 @@ def test_aviso_de_pronto_que_nao_saiu_sai_na_manutencao(s):
     s.notificador.cota = True
     assert uc.avisar_clipes_prontos(s) == 1
     assert uc.avisar_clipes_prontos(s) == 0
+
+
+def test_foto_que_nao_abre_tem_mensagem_no_idioma(cliente, s):
+    """HEIC no Chrome do computador (22/12): o erro cru do navegador ("The image could not be decoded") nunca vai
+    para a tela — as frases ficam no T da página, nos dois idiomas."""
+    _com_clipe(s)
+    html = cliente.get('/musica/compra/g-clipe').get_data(as_text=True)
+    assert '"foto_nao_abre"' in html and '"clipe_sem_internet"' in html and 'textoDoErro' in html
+    from musica import idiomas
+    for idioma in ('pt-BR', 'es-MX'):
+        js = idiomas.textos(idioma)['compra']['js']
+        assert js['foto_nao_abre'] and js['clipe_sem_internet']

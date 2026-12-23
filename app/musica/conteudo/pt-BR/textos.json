@@ -402,6 +402,8 @@
     "enviar_pelo_whatsapp": "Oi, {nome}! Fiz uma música só pra você 🎵 {link}",
     "js": {
       "clipe_falta_foto": "Escolha a foto de quem recebe.",
+      "clipe_sem_internet": "A internet caiu no meio do envio. Confira a conexão e toque em \"Criar meu clipe\" de novo.",
+      "foto_nao_abre": "Não conseguimos abrir esta foto neste aparelho (acontece com fotos do iPhone no computador). Escolha outra foto, ou abra a foto, tire um print da tela e envie o print.",
       "clipe_falta_consentimento": "Marque a autorização das fotos.",
       "clipe_enviando": "Enviando foto {i} de {n}…",
       "clipe_criar": "Criar meu clipe",

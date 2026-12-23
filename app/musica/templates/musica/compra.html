@@ -359,7 +359,8 @@ async function reduzir(arquivo){
   catch (x) {
     if (vaiComoEsta(arquivo)) return arquivo;
     // grande demais para ir como está: o jeito antigo (navegador antigo pode não girar pelo EXIF; melhor que perder)
-    const img = await abrirComoImagem(arquivo).catch(() => { throw x; });
+    // nem o jeito antigo abre (HEIC no Chrome do computador, arquivo estragado): a mensagem nossa, nunca a do navegador
+    const img = await abrirComoImagem(arquivo).catch(() => { throw new Error(T.foto_nao_abre); });
     const blob = await encolher(img, img.naturalWidth, img.naturalHeight);
     if (blob) return blob;
     throw new Error(T.foto_grande);
@@ -390,15 +391,28 @@ if (clipeForm) {
   const escolhidas = {};
   const botao = document.getElementById("clipe-criar"), autorizo = document.getElementById("clipe-autorizo");
   const erroClipe = texto => { const e = document.getElementById("clipe-erro"); e.textContent = texto; e.style.display = texto ? "block" : "none"; };
+  // Só mensagem nossa na tela: a do servidor (já no idioma) ou as do envio; erro cru do navegador (em inglês) vira "não deu"
+  const textoDoErro = x => x.rede ? T.clipe_sem_internet
+    : (x.status || x.message === T.foto_grande || x.message === T.foto_nao_abre) ? x.message : T.nao_deu;
   for (const papel of PAPEIS) {
     const campo = document.getElementById("clipe-" + papel);
-    campo.addEventListener("change", () => {
+    campo.addEventListener("change", async () => {
       const f = campo.files[0]; if (!f) return;
+      const mini = document.getElementById("clipe-mini-" + papel), espaco = document.getElementById("clipe-espaco-" + papel);
+      const vazia = document.getElementById("clipe-vazia-" + papel);
+      // Confere já na escolha se este aparelho abre a foto (HEIC no Chrome do computador não abre): avisa agora, em
+      // vez de no "Criar". JPG/PNG pequeno que não mostra a miniatura ainda serve (o servidor abre).
+      let img = null;
+      try { img = await abrirComoImagem(f); } catch (_) {}
+      if (!img && !vaiComoEsta(f)) {
+        delete escolhidas[papel]; campo.value = "";
+        mini.hidden = true; mini.removeAttribute("src"); vazia.style.display = ""; espaco.classList.remove("ok");
+        erroClipe(T.foto_nao_abre);
+        return;
+      }
       escolhidas[papel] = f;
-      const mini = document.getElementById("clipe-mini-" + papel);
-      mini.src = URL.createObjectURL(f); mini.hidden = false;
-      document.getElementById("clipe-vazia-" + papel).style.display = "none";
-      document.getElementById("clipe-espaco-" + papel).classList.add("ok");
+      if (img) { mini.src = URL.createObjectURL(f); mini.hidden = false; vazia.style.display = "none"; }
+      espaco.classList.add("ok");
       erroClipe("");
     });
   }
@@ -425,7 +439,7 @@ if (clipeForm) {
       await comecarClipe();
     } catch (x) {
       if (x.status === 409) { mostrarClipeFazendo(); return; }
-      erroClipe(x.rede ? T.sem_internet : x.message);
+      erroClipe(textoDoErro(x));
       botao.disabled = false; botao.textContent = T.clipe_criar;
     }
   });
@@ -435,7 +449,7 @@ if (clipeForm) {
     if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); autorizo.focus(); return; }
     tentar.disabled = true;
     try { await comecarClipe(); }
-    catch (x) { if (x.status === 409) { mostrarClipeFazendo(); return; } erroClipe(x.rede ? T.sem_internet : x.message); tentar.disabled = false; }
+    catch (x) { if (x.status === 409) { mostrarClipeFazendo(); return; } erroClipe(textoDoErro(x)); tentar.disabled = false; }
   });
   const trocar = document.getElementById("clipe-trocar");
   if (trocar) trocar.addEventListener("click", () => { clipeForm.style.display = "block"; trocar.style.display = "none"; clipeForm.scrollIntoView({behavior: "smooth", block: "start"}); });
