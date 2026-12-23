@@ -168,7 +168,7 @@
                     <td style="text-align:right; font-family:var(--mono); font-size:13px;">
                         {% if r.custo_var %}
                             R$ {{ '%.2f'|format(r.custo_var_reais) }}
-                            <div class="roi-muted" style="font-size:11px;">ApiFrame {{ '%.2f'|format(r.custo_var.apiframe_reais) }} · SMS {{ '%.2f'|format(r.custo_var.sms_reais) }}</div>
+                            <div class="roi-muted" style="font-size:11px;">ApiFrame {{ '%.2f'|format(r.custo_var.apiframe_reais) }}{% if r.custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(r.custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(r.custo_var.sms_reais) }}</div>
                         {% else %}
                             <span class="roi-muted">—</span>
                         {% endif %}

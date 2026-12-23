@@ -2,12 +2,16 @@
 do imposto e do WhatsApp da Meta (este tem coluna própria). Hoje só a Música tem:
 
 - ApiFrame (gerador da música): créditos de musica_geracoes × APIFRAME_USD_POR_CREDITO × PTAX × (1 + APIFRAME_IOF).
+- Clipe animado (fal + OpenAI): as outras linhas de musica_geracoes (etapa retrato | roteiro | cena | whisper), cada
+  uma com quantidade × unidade (imagem, token, minuto) × o preço do par gerador/unidade (PRECOS_IA_USD, que o env
+  CUSTOS_IA_USD pode trocar) × PTAX × (1 + IOF do cartão, o mesmo do ApiFrame).
 - SMS (Comtele): partes de sms_envios que saíram (enviado_em preenchido, a mesma regra de Admin → SMS enviados:
   inclui o que a operadora recusou depois) × SMS_CUSTO_UNITARIO.
 
 Nada é gravado em reais: a quantidade fica no banco e o preço vem da configuração, convertido na hora, como o Custo
 WPP. Um custo novo (OpenAI, comissão da Hotmart, taxa do cartão) entra aqui, sem coluna nova na tela.
 """
+import json
 import logging
 import os
 
@@ -32,6 +36,36 @@ def iof_apiframe() -> float:
     return _float_env('APIFRAME_IOF', 0.0)
 
 
+# US$ por unidade de cada par (gerador, unidade) do clipe animado (dez/2026, conferidos no painel do fal e na tabela da
+# OpenAI). GPT Image 2 é cobrado por token no fal: 0,017 é a média medida por cena (low, com a referência).
+PRECOS_IA_USD = {
+    ('fal:muse-image-2', 'imagem'): 0.01,
+    ('fal:gpt-image-2', 'imagem'): 0.017,
+    ('openai:whisper-1', 'minuto'): 0.006,
+    ('openai:gpt-5.4-mini', 'token_entrada'): 0.75 / 1_000_000,
+    ('openai:gpt-5.4-mini', 'token_saida'): 4.50 / 1_000_000,
+    ('simulado', 'imagem'): 0.0,
+    ('simulado', 'minuto'): 0.0,
+    ('simulado', 'token_entrada'): 0.0,
+    ('simulado', 'token_saida'): 0.0,
+}
+
+
+def precos_ia() -> dict:
+    """PRECOS_IA_USD + o env CUSTOS_IA_USD (JSON {"gerador|unidade": preço}, ex.: {"fal:muse-image-2|imagem": 0.012})
+    para corrigir um preço sem deploy. Um JSON inválido fica de fora (log)."""
+    precos = dict(PRECOS_IA_USD)
+    bruto = os.getenv('CUSTOS_IA_USD', '').strip()
+    if bruto:
+        try:
+            for chave, valor in json.loads(bruto).items():
+                gerador, unidade = chave.split('|', 1)
+                precos[(gerador, unidade)] = float(valor)
+        except Exception as e:
+            logger.error(f"[CUSTOS] ❌ CUSTOS_IA_USD inválido ({e}): usando os preços do código")
+    return precos
+
+
 def cotacao_apiframe() -> dict:
     """R$ por US$ do ApiFrame: PTAX do dia × (1 + IOF do ApiFrame). Mesmo formato de cotacao.custo_wpp_para_tela."""
     from cotacao import obter_ptax_usd
@@ -43,7 +77,7 @@ def cotacao_apiframe() -> dict:
 
 def _vazio() -> dict:
     return {'geracoes': 0, 'creditos': 0, 'apiframe_usd': 0.0, 'apiframe_reais': 0.0,
-            'sms_qtd': 0, 'sms_reais': 0.0, 'total_reais': 0.0}
+            'clipe_usd': 0.0, 'clipe_reais': 0.0, 'sms_qtd': 0, 'sms_reais': 0.0, 'total_reais': 0.0}
 
 
 def _filtro_produto(produto_id):
@@ -51,21 +85,26 @@ def _filtro_produto(produto_id):
 
 
 def custos_variaveis_periodo(data_ini_date: str, data_fim_date: str, produto_id=None) -> dict:
-    """{produto_id: {geracoes, creditos, apiframe_usd, apiframe_reais, sms_qtd, sms_reais, total_reais}} das datas
+    """{produto_id: {geracoes, creditos, apiframe_usd, apiframe_reais, clipe_usd, clipe_reais, sms_qtd, sms_reais,
+    total_reais}} das datas
     (inclusive, AAAA-MM-DD). Só produtos com algum custo. Cada fonte com erro fica de fora (log) — o ROI continua."""
     from sms import config as config_sms
     filtro, params = _filtro_produto(produto_id)
     periodo = (data_ini_date, data_fim_date)
 
-    def somar(sql, nome):
+    def somar(sql, nome, agrupar="produto_id"):
         try:
-            return db.execute_query(sql + filtro + " GROUP BY produto_id", periodo + params, fetch_all=True) or []
+            return db.execute_query(sql + filtro + f" GROUP BY {agrupar}", periodo + params, fetch_all=True) or []
         except Exception as e:
             logger.error(f"[CUSTOS] ❌ Erro ao somar o custo de {nome}: {e}")
             return []
 
     geracoes = somar("SELECT produto_id, COUNT(*) AS geracoes, SUM(creditos) AS creditos FROM musica_geracoes "
-                     "WHERE criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)", 'ApiFrame')
+                     "WHERE etapa = 'musica' AND criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)",
+                     'ApiFrame')
+    clipe = somar("SELECT produto_id, gerador, unidade, SUM(quantidade) AS quantidade FROM musica_geracoes "
+                  "WHERE etapa <> 'musica' AND criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)",
+                  'clipe animado', agrupar="produto_id, gerador, unidade")
     sms = somar("SELECT produto_id, SUM(partes) AS partes FROM sms_envios "
                 "WHERE enviado_em IS NOT NULL AND produto_id IS NOT NULL "
                 "AND criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)", 'SMS')
@@ -78,10 +117,21 @@ def custos_variaveis_periodo(data_ini_date: str, data_fim_date: str, produto_id=
             c['geracoes'], c['creditos'] = int(g['geracoes'] or 0), int(g['creditos'] or 0)
             c['apiframe_usd'] = c['creditos'] * usd_credito
             c['apiframe_reais'] = c['apiframe_usd'] * fator
+    if clipe:
+        fator, precos = cotacao_apiframe()['fator'], precos_ia()
+        for g in clipe:
+            chave = (g['gerador'] or '', g['unidade'] or '')
+            if chave not in precos:   # gerador novo sem preço: aparece no log em vez de sumir calado do ROI
+                logger.error(f"[CUSTOS] ❌ Sem preço para {chave}: fora do custo do clipe")
+                continue
+            c = custos.setdefault(g['produto_id'], _vazio())
+            usd = float(g['quantidade'] or 0) * precos[chave]
+            c['clipe_usd'] += usd
+            c['clipe_reais'] += usd * fator
     for s in sms:
         c = custos.setdefault(s['produto_id'], _vazio())
         c['sms_qtd'] = int(s['partes'] or 0)
         c['sms_reais'] = c['sms_qtd'] * config_sms.CUSTO_UNITARIO
     for c in custos.values():
-        c['total_reais'] = c['apiframe_reais'] + c['sms_reais']
+        c['total_reais'] = c['apiframe_reais'] + c['clipe_reais'] + c['sms_reais']
     return custos

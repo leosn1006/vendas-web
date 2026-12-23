@@ -88,8 +88,17 @@ class RepositorioMysql:
     def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos, gerador=None):
         """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica), com o
         gerador que aceitou ('apiframe:mureka'...) e os créditos dele."""
-        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, creditos, gerador) "
-                         "VALUES (%s, %s, %s, %s, %s, %s)", (musica_id, produto_id, job_id, motivo, creditos, gerador))
+        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, job_id, motivo, etapa, creditos, "
+                         "quantidade, unidade, gerador) VALUES (%s, %s, %s, %s, 'musica', %s, %s, 'credito', %s)",
+                         (musica_id, produto_id, job_id, motivo, creditos, creditos, gerador))
+
+    def registrar_custo(self, musica_id, produto_id, motivo, etapa, gerador, quantidade, unidade):
+        """Uma chamada paga do clipe animado (etapa retrato | roteiro | cena | whisper): quantidade × unidade (imagem,
+        token_entrada, token_saida, minuto) do gerador ('fal:muse-image-2', 'openai:whisper-1'...). O preço fica na
+        configuração (custos_variaveis.PRECOS_IA_USD): nada gravado em dinheiro."""
+        db.execute_query("INSERT INTO musica_geracoes (musica_id, produto_id, motivo, etapa, creditos, quantidade, "
+                         "unidade, gerador) VALUES (%s, %s, %s, %s, 0, %s, %s, %s)",
+                         (musica_id, produto_id, motivo, etapa, quantidade, unidade, gerador))
 
     def resultado_geracao(self, job_id, resultado):
         """pronta | falhou | travou, uma vez por job (a consulta repetida depois de um download que falhou não muda)."""
@@ -102,7 +111,7 @@ class RepositorioMysql:
             """SELECT COALESCE(gerador, '') AS gerador, COUNT(*) AS geracoes, SUM(creditos) AS creditos,
                       SUM(resultado = 'pronta') AS prontas, SUM(resultado IN ('falhou', 'travou')) AS falhas,
                       MAX(IF(resultado IN ('falhou', 'travou'), criado_em, NULL)) AS ultima_falha
-               FROM musica_geracoes WHERE produto_id = %s AND criado_em BETWEEN %s AND %s
+               FROM musica_geracoes WHERE etapa = 'musica' AND produto_id = %s AND criado_em BETWEEN %s AND %s
                GROUP BY COALESCE(gerador, '') ORDER BY geracoes DESC""", (produto_id, inicio, fim),
             fetch_all=True) or []
 

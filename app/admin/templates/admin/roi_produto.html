@@ -145,7 +145,7 @@
             <div class="roi-summary-item">
                 <div class="roi-summary-label">Custos variáveis</div>
                 <div class="roi-summary-value">R$ {{ '%.2f'|format(var_reais) }}</div>
-                <div class="roi-summary-nota" style="margin-top:4px;">ApiFrame {{ '%.2f'|format(custo_var.apiframe_reais) }} · SMS {{ '%.2f'|format(custo_var.sms_reais) }}</div>
+                <div class="roi-summary-nota" style="margin-top:4px;">ApiFrame {{ '%.2f'|format(custo_var.apiframe_reais) }}{% if custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(custo_var.sms_reais) }}</div>
             </div>
             {% endif %}
             <div class="roi-summary-item">

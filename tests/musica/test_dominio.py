@@ -73,7 +73,8 @@ def test_validar_presente(nome, email, quando, erro):
 
 
 @pytest.mark.parametrize('recurso,papel,ok', [
-    ('musica', 'principal', True), ('videoclipe', 'principal', True), ('qrcode', 'bump', True),
+    ('musica', 'principal', True), ('videoclipe', 'principal', True), ('animacao', 'principal', True),
+    ('animacao', 'bump', False), ('qrcode', 'bump', True),
     ('entrega_email', 'bump', True), ('musica', 'bump', False), ('qrcode', 'principal', False),
     ('qrcode', 'bonus', False), ('inexistente', 'principal', False),
 ])

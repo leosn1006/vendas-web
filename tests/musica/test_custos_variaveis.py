@@ -10,12 +10,14 @@ import custos_variaveis as cv
 @pytest.fixture
 def banco(monkeypatch):
     respostas = {'musica_geracoes': [{'produto_id': 17, 'geracoes': 10, 'creditos': 110}],
+                 'clipe': [],
                  'sms_envios': [{'produto_id': 17, 'partes': 100}, {'produto_id': 12, 'partes': 3}]}
     chamadas = []
 
     def execute_query(sql, params, fetch_all=False):
         chamadas.append((sql, params))
-        tabela = 'musica_geracoes' if 'musica_geracoes' in sql else 'sms_envios'
+        tabela = ('clipe' if "etapa <> 'musica'" in sql else 'musica_geracoes') if 'musica_geracoes' in sql \
+            else 'sms_envios'
         if isinstance(respostas[tabela], Exception):
             raise respostas[tabela]
         return respostas[tabela]
@@ -26,6 +28,7 @@ def banco(monkeypatch):
     monkeypatch.setattr(config_sms, 'CUSTO_UNITARIO', 0.09)
     monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
     monkeypatch.delenv('APIFRAME_IOF', raising=False)
+    monkeypatch.delenv('CUSTOS_IA_USD', raising=False)
     return types.SimpleNamespace(respostas=respostas, chamadas=chamadas)
 
 
@@ -59,3 +62,32 @@ def test_erro_numa_fonte_mantem_a_outra(banco):
     banco.respostas['musica_geracoes'] = RuntimeError("Table 'musica_geracoes' doesn't exist")
     c = cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')
     assert c[17]['apiframe_reais'] == 0 and c[17]['sms_reais'] == pytest.approx(9.0)
+
+
+def test_clipe_animado_soma_cada_gerador_pelo_seu_preco(banco):
+    banco.respostas['clipe'] = [
+        {'produto_id': 17, 'gerador': 'fal:muse-image-2', 'unidade': 'imagem', 'quantidade': 40},
+        {'produto_id': 17, 'gerador': 'fal:gpt-image-2', 'unidade': 'imagem', 'quantidade': 2},
+        {'produto_id': 17, 'gerador': 'openai:whisper-1', 'unidade': 'minuto', 'quantidade': 2.5},
+        {'produto_id': 17, 'gerador': 'openai:gpt-5.4-mini', 'unidade': 'token_saida', 'quantidade': 4000},
+    ]
+    c = cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')[17]
+    usd = 40 * 0.01 + 2 * 0.017 + 2.5 * 0.006 + 4000 * 4.5 / 1_000_000
+    assert c['clipe_usd'] == pytest.approx(usd)
+    assert c['clipe_reais'] == pytest.approx(usd * 5.0)
+    assert c['geracoes'] == 10   # o clipe não conta como geração de música (funil de prévias, custo por geração)
+    assert c['total_reais'] == pytest.approx(110 * 0.0099 * 5.0 + usd * 5.0 + 9.0)
+
+
+def test_clipe_sem_preco_fica_fora_e_preco_vem_do_env(banco, monkeypatch):
+    banco.respostas['clipe'] = [{'produto_id': 17, 'gerador': 'fal:novo', 'unidade': 'imagem', 'quantidade': 10},
+                                {'produto_id': 17, 'gerador': 'fal:muse-image-2', 'unidade': 'imagem', 'quantidade': 10}]
+    monkeypatch.setenv('CUSTOS_IA_USD', '{"fal:muse-image-2|imagem": 0.02}')
+    c = cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')[17]
+    assert c['clipe_usd'] == pytest.approx(10 * 0.02)
+
+
+def test_geracoes_da_musica_e_do_clipe_em_consultas_separadas(banco):
+    cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')
+    sqls = [sql for sql, _ in banco.chamadas if 'musica_geracoes' in sql]
+    assert any("etapa = 'musica'" in sql for sql in sqls) and any("etapa <> 'musica'" in sql for sql in sqls)

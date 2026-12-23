@@ -5,7 +5,8 @@ resto do módulo da Música não pode derrubar a venda dos e-books.
 """
 
 MUSICA = 'musica'                      # a música (2 versões): ouvir, baixar, letra
-VIDEOCLIPE = 'videoclipe'              # videoclipe com as fotos da cliente
+VIDEOCLIPE = 'videoclipe'              # videoclipe com as fotos da cliente (legado: fora da vitrine desde o clipe 3D)
+ANIMACAO = 'animacao'                  # clipe animado em 3D (retrato das fotos + uma imagem por frase, por IA)
 QRCODE = 'qrcode'                      # cartão com QR code para imprimir
 ENTREGA_EMAIL = 'entrega_email'        # e-mail para quem recebe o presente (cópia para quem comprou)
 ENTREGA_WHATSAPP = 'entrega_whatsapp'  # preparado; sem número de WhatsApp, não é vendido
@@ -14,6 +15,7 @@ ENTREGA_WHATSAPP = 'entrega_whatsapp'  # preparado; sem número de WhatsApp, nã
 RECURSOS = {
     MUSICA: {'nome': 'Música (2 versões, ouvir e baixar)', 'papel': 'principal'},
     VIDEOCLIPE: {'nome': 'Videoclipe com as fotos', 'papel': 'principal'},
+    ANIMACAO: {'nome': 'Clipe animado em 3D', 'papel': 'principal'},
     QRCODE: {'nome': 'Cartão com QR code', 'papel': 'bump'},
     ENTREGA_EMAIL: {'nome': 'Entrega por e-mail para quem recebe', 'papel': 'bump'},
     ENTREGA_WHATSAPP: {'nome': 'Entrega no WhatsApp de quem recebe (não vendido ainda)', 'papel': 'bump'},

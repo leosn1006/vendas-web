@@ -104,6 +104,12 @@ class RepositorioMemoria:
         self.geracoes_detalhe.append({'musica_id': musica_id, 'job_id': job_id, 'motivo': motivo,
                                       'creditos': creditos, 'gerador': gerador, 'resultado': None})
 
+    def registrar_custo(self, musica_id, produto_id, motivo, etapa, gerador, quantidade, unidade):
+        if not hasattr(self, 'custos'):
+            self.custos = []
+        self.custos.append({'musica_id': musica_id, 'motivo': motivo, 'etapa': etapa, 'gerador': gerador,
+                            'quantidade': quantidade, 'unidade': unidade})
+
     def resultado_geracao(self, job_id, resultado):
         for g in self.geracoes_detalhe:
             if g['job_id'] == job_id and g['resultado'] is None:

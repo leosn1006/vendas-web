@@ -3265,7 +3265,7 @@ def _funil_previas(produto_id, data_ini, data_fim):
                       COALESCE(SUM(g.n), 0) AS geracoes, COALESCE(SUM(g.creditos), 0) AS creditos
                FROM musicas m
                LEFT JOIN (SELECT musica_id, COUNT(*) AS n, SUM(creditos) AS creditos FROM musica_geracoes
-                          WHERE produto_id = %s AND criado_em >= %s GROUP BY musica_id) g ON g.musica_id = m.id
+                          WHERE etapa = 'musica' AND produto_id = %s AND criado_em >= %s GROUP BY musica_id) g ON g.musica_id = m.id
                WHERE m.produto_id = %s AND m.criado_em BETWEEN %s AND %s AND m.geracoes > 0
                  AND m.rascunho_de IS NULL
                GROUP BY CASE WHEN COALESCE(m.email, m.whatsapp) IS NULL THEN CONCAT('sem-id-', m.id)
