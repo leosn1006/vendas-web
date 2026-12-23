@@ -2232,6 +2232,8 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
     original = _original_paga(s, rascunho['rascunho_de'])
     if original['video_status'] == 'fazendo':   # o vídeo em andamento sairia com o áudio novo e a letra antiga
         raise Recusa('O videoclipe dela está sendo feito agora. Espere uns minutos e tente de novo.')
+    if original.get('clipe_status') == 'fazendo':   # idem o clipe animado
+        raise Recusa('O clipe animado dela está sendo feito agora. Espere uns minutos e tente de novo.')
     if not s.repositorio.marcar_rascunho_usado(rascunho['id']):   # clique duplo / dois admins
         raise Recusa('Este rascunho não existe ou já foi usado.', 404)
     numeros = [f['numero'] for f in rascunho['faixas']]
@@ -2257,6 +2259,7 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
         s.repositorio.atualizar(original['id'], video_status='fazendo', video_versao=versao, video_erro=None,
                                 video_avisado_em=original.get('video_avisado_em') or _agora())   # sem "ficou pronto"
         s.agenda.fazer_video(original['id'])
+    clipe = _clipe_com_a_musica_nova(s, original, numeros)
     avisada = False
     pedido = s.repositorio.pedido_pago(original['pedido_id']) if avisar else None
     if avisar and not pedido:   # pedido fora de "pago" (ex.: devolvido): sem link da compra para mandar
@@ -2267,7 +2270,8 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
         assunto, corpo = mensagens.musica_atualizada(
             regras.primeiro_nome(pedido.get('contact_name'), respostas.get('de')),
             regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome')),
-            links.compra(pedido.get('guid'), pedido.get('dns_origem') or original['dominio'], idioma), video, idioma)
+            links.compra(pedido.get('guid'), pedido.get('dns_origem') or original['dominio'], idioma), video, idioma,
+            clipe=clipe)
         try:
             s.notificador.email(original['produto_id'], pedido.get('email') or original['email'], assunto, corpo)
             avisada = True
@@ -2275,8 +2279,24 @@ def usar_rascunho(s, rascunho_id, avisar=True) -> dict:
             logger.exception(f"[MUSICA] Aviso da música refeita #{original['id']} não saiu")
             s.notificador.equipe(f"Música #{original['id']} refeita, mas o e-mail para a cliente não saiu")
     logger.info(f"[MUSICA] Música #{original['id']} refeita com o rascunho #{rascunho['id']} "
-                f"(vídeo refeito: {video}, cliente avisada: {avisada})")
-    return {'video': video, 'avisada': avisada}
+                f"(vídeo refeito: {video}, clipe: {clipe}, cliente avisada: {avisada})")
+    return {'video': video, 'clipe': clipe, 'avisada': avisada}
+
+
+def _clipe_com_a_musica_nova(s, original, numeros) -> str | None:
+    """A música mudou (refeita pelo admin ou ajustada pela cliente): o clipe animado que ela já tinha (pronto ou com
+    erro) é refeito sem cobrar, com a letra e o áudio novos — 'refeito' com o retrato guardado (até
+    DIAS_TROCAR_FOTOS_CLIPE) ou as fotos; sem eles (a limpeza apagou), 'fotos': a área da compra volta a pedir as
+    fotos (sem gastar a troca grátis) e o clipe antigo continua lá até o novo ficar pronto. None = não tinha clipe."""
+    if original.get('clipe_status') not in ('pronto', 'erro') or ANIMACAO not in s.repositorio.recursos_da_musica(original):
+        return None
+    if original.get('clipe_versao') not in numeros:
+        s.repositorio.atualizar(original['id'], clipe_versao=numeros[0])
+    if refazer_clipe(s, original['id'], manter_retrato=True):
+        return 'refeito'
+    s.repositorio.atualizar(original['id'], clipe_status=None, clipe_erro=None)
+    return 'fotos'
+
 
 
 def descartar_rascunho(s, rascunho_id) -> int:
@@ -2498,6 +2518,8 @@ def cliente_usar(s, guid) -> dict:
         raise Recusa('Espere a música nova ficar pronta.', 409)
     if original['video_status'] == 'fazendo':
         raise Recusa('O seu videoclipe está sendo feito agora. Espere uns minutos e tente de novo.', 409)
+    if original.get('clipe_status') == 'fazendo':
+        raise Recusa('O seu clipe animado está sendo feito agora. Espere uns minutos e tente de novo.', 409)
     try:
         resultado = usar_rascunho(s, rascunho['id'], avisar=False)
     except Recusa as recusa:

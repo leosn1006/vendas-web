@@ -92,7 +92,7 @@ def test_gerar_e_usar_troca_o_conteudo_da_original_pelo_mesmo_link(s):
     assert (nova['titulo'], nova['letra_suno'], nova['respostas']['voz']) == ('Título novo', '[Verse]\nLetra nova', 'masculina')
     assert nova['refeita_em'] and s.repositorio.por_id(rascunho['id'])['rascunho_usado_em']
     assert s.arquivos.completa(original['token'], 1).read_bytes() == s.arquivos.completa(rascunho['token'], 1).read_bytes()
-    assert resultado == {'video': False, 'avisada': True}
+    assert resultado == {'video': False, 'clipe': None, 'avisada': True}
     assert 'foi atualizada' in s.notificador.emails[-1]['assunto']
     assert s.repositorio.rascunho_ativo(original['id']) is None
     with pytest.raises(Recusa):

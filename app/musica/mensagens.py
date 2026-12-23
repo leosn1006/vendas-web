@@ -271,14 +271,17 @@ def link_do_presente(nome_quem_recebe, de, link, idioma=None):
 
 
 
-def musica_atualizada(de, para, link, video_refeito, idioma=None):
-    """Para quem comprou: o admin refez a música (a pedido dela). O link da área da compra é o mesmo de sempre."""
+def musica_atualizada(de, para, link, video_refeito, idioma=None, clipe=None):
+    """Para quem comprou: o admin refez a música (a pedido dela). O link da área da compra é o mesmo de sempre.
+    `clipe`: 'refeito' (o clipe animado está sendo refeito) | 'fotos' (ela escolhe as fotos de novo) | None."""
     e = html.escape
     if not _brasil(idioma):
         corpo = _p(_txt(idioma, 'atualizada_oi', de=de) if de else _txt(idioma, 'atualizada_oi_sem_nome'))
         corpo += _p(_txt(idioma, 'atualizada_texto', para=para))
         if video_refeito:
             corpo += _p(_txt(idioma, 'atualizada_video'))
+        if clipe:
+            corpo += _p(_txt(idioma, 'atualizada_clipe' if clipe == 'refeito' else 'atualizada_clipe_fotos'))
         corpo += _p(_txt(idioma, 'atualizada_links'))
         corpo += _botao(_txt(idioma, 'atualizada_botao'), link)
         return _txt(idioma, 'atualizada_assunto', escapar=False, para=para), corpo
@@ -287,6 +290,11 @@ def musica_atualizada(de, para, link, video_refeito, idioma=None):
                 'sempre, pronta para ouvir e baixar 🎶')
     if video_refeito:
         corpo += _p('O videoclipe está sendo refeito com as mesmas fotos e fica pronto em alguns minutos.')
+    if clipe == 'refeito':
+        corpo += _p('O clipe animado está sendo refeito com a música nova e fica pronto em alguns minutos.')
+    elif clipe == 'fotos':
+        corpo += _p('Para o clipe animado acompanhar a música nova, escolha as fotos de novo na página da sua compra '
+                    '(sem nenhum custo).')
     corpo += _p('O link da página do presente e o QR code continuam os mesmos.')
     corpo += _botao('Ouvir a música atualizada', link)
     return f'A música de {para} foi atualizada 🎶', corpo

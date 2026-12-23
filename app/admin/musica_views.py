@@ -166,6 +166,10 @@ def musica_rascunho_usar(rascunho_id):
         partes = ['Pronto: a música nova já está na compra da cliente.']
         if resultado['video']:
             partes.append('O videoclipe está sendo refeito com as fotos dela.')
+        if resultado.get('clipe') == 'refeito':
+            partes.append('O clipe animado está sendo refeito com a música nova.')
+        elif resultado.get('clipe') == 'fotos':
+            partes.append('O clipe animado precisa das fotos de novo (já tinham sido apagadas): ela escolhe na área da compra.')
         partes.append('Ela foi avisada por e-mail.' if resultado['avisada'] else 'Ela não foi avisada por e-mail.')
         flash(' '.join(partes), 'success')
     return redirect(url_for('admin.musica_detalhe', musica_id=musica_id))

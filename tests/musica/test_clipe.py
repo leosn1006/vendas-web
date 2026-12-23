@@ -277,3 +277,51 @@ def test_segunda_tarefa_do_mesmo_clipe_sai_sem_gastar(s):
     uc.fazer_clipe(s, musica['id'])
     assert not s.imagens[0].pedidos and not s.montador_clipe.montados
     assert s.repositorio.por_id(musica['id'])['clipe_status'] == 'fazendo'
+
+
+# ------------------------------------------------------------------ música refeita ou ajustada
+
+def _rascunho_pronto(s, musica):
+    rascunho = uc.criar_rascunho(s, musica['id'], {})
+    uc.gerar_rascunho(s, rascunho['id'])
+    uc.consultar(s, rascunho['id'])
+    return rascunho
+
+
+def test_musica_refeita_refaz_o_clipe_sem_cobrar_com_o_retrato(s):
+    musica = _pronta_para_clipe(s)
+    uc.fazer_clipe(s, musica['id'])
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    resultado = uc.usar_rascunho(s, _rascunho_pronto(s, musica)['id'], avisar=True)
+    m = s.repositorio.por_id(musica['id'])
+    assert resultado['clipe'] == 'refeito' and m['clipe_status'] == 'fazendo'
+    assert s.agenda.chamadas[-1] == ('clipe', musica['id'])
+    assert (pasta / 'retrato.jpg').exists() and not (pasta / 'roteiro.json').exists()   # roteiro novo, letra nova
+    assert not m['clipe_fotos_trocadas']                                                # a troca grátis continua dela
+    assert 'clipe animado está sendo refeito' in s.notificador.emails[-1]['html']
+
+
+def test_musica_refeita_depois_da_limpeza_pede_as_fotos_de_novo(s):
+    from datetime import datetime, timedelta
+    musica = _pronta_para_clipe(s)
+    uc.fazer_clipe(s, musica['id'])
+    s.repositorio.atualizar(musica['id'], clipe_pronto_em=datetime.now() - timedelta(days=8))
+    uc.limpar_clipes(s)
+    resultado = uc.usar_rascunho(s, _rascunho_pronto(s, musica)['id'], avisar=True)
+    m = s.repositorio.por_id(musica['id'])
+    assert resultado['clipe'] == 'fotos' and m['clipe_status'] is None
+    assert uc.tem_clipe_pronto(s, m)                  # o clipe antigo continua até ela mandar as fotos
+    assert 'escolha as fotos de novo' in s.notificador.emails[-1]['html']
+
+
+def test_musica_nao_muda_com_o_clipe_sendo_feito(s):
+    musica = _pronta_para_clipe(s)   # 'fazendo'
+    with pytest.raises(uc.Recusa, match='clipe animado'):
+        uc.usar_rascunho(s, _rascunho_pronto(s, musica)['id'])
+
+
+def test_musica_refeita_sem_clipe_nao_mexe_no_clipe(s):
+    musica = _com_previa(s)
+    _pagar(s, musica, recursos=('musica',))
+    assert uc.usar_rascunho(s, _rascunho_pronto(s, musica)['id'], avisar=False)['clipe'] is None
+    assert s.repositorio.por_id(musica['id'])['clipe_status'] is None
