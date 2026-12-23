@@ -76,6 +76,7 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .clipe-foto{display:flex;gap:12px;align-items:center;background:var(--cartao);border:2px dashed var(--linha);border-radius:var(--raio);padding:12px;margin:10px 0;cursor:pointer}
 .clipe-foto.ok{border-style:solid;border-color:var(--cor)}
 .clipe-foto img{width:64px;height:64px;object-fit:cover;border-radius:12px;flex:none}
+.clipe-foto img[hidden]{display:none}   /* o img{display:block} do musica_base passaria por cima do hidden */
 .clipe-foto .clipe-vazia{width:64px;height:64px;border-radius:12px;background:var(--fundo-2);display:flex;align-items:center;justify-content:center;font-size:1.8rem;color:var(--cor);flex:none}
 .clipe-foto span.texto{flex:1;min-width:0}
 .clipe-foto small{display:block;color:var(--suave)}
