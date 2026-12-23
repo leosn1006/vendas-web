@@ -394,26 +394,36 @@ if (clipeForm) {
   // Só mensagem nossa na tela: a do servidor (já no idioma) ou as do envio; erro cru do navegador (em inglês) vira "não deu"
   const textoDoErro = x => x.rede ? T.clipe_sem_internet
     : (x.status || x.message === T.foto_grande || x.message === T.foto_nao_abre) ? x.message : T.nao_deu;
+  // Confere já na escolha se este aparelho abre a foto (HEIC no Chrome do computador não abre): avisa agora, em vez de
+  // no "Criar". Na mesma ordem do reduzir (createImageBitmap, depois <img>); JPG/PNG pequeno que não abre ainda serve
+  // (o servidor abre). `vez`: só a última escolha do espaço vale (uma foto lenta não desfaz a que veio depois).
+  const vezes = {}, pendentes = {};
+  async function abre(f){
+    try { const bmp = await createImageBitmap(f); if (bmp.close) bmp.close(); return true; } catch (_) {}
+    try { await abrirComoImagem(f); return true; } catch (_) { return false; }
+  }
+  async function conferirFoto(papel, campo, f, vez){
+    const mini = document.getElementById("clipe-mini-" + papel), espaco = document.getElementById("clipe-espaco-" + papel);
+    const vazia = document.getElementById("clipe-vazia-" + papel);
+    const abriu = await abre(f);
+    if (vezes[papel] !== vez) return;   // ela já escolheu outra para este espaço
+    mini.hidden = true; mini.removeAttribute("src"); vazia.style.display = "";   // nunca fica a miniatura da anterior
+    if (!abriu && !vaiComoEsta(f)) {
+      delete escolhidas[papel]; campo.value = ""; espaco.classList.remove("ok");
+      erroClipe(T.foto_nao_abre);
+      return;
+    }
+    escolhidas[papel] = f;
+    if (abriu) { mini.src = URL.createObjectURL(f); mini.hidden = false; vazia.style.display = "none"; }
+    espaco.classList.add("ok");
+    erroClipe("");
+  }
   for (const papel of PAPEIS) {
     const campo = document.getElementById("clipe-" + papel);
-    campo.addEventListener("change", async () => {
+    campo.addEventListener("change", () => {
       const f = campo.files[0]; if (!f) return;
-      const mini = document.getElementById("clipe-mini-" + papel), espaco = document.getElementById("clipe-espaco-" + papel);
-      const vazia = document.getElementById("clipe-vazia-" + papel);
-      // Confere já na escolha se este aparelho abre a foto (HEIC no Chrome do computador não abre): avisa agora, em
-      // vez de no "Criar". JPG/PNG pequeno que não mostra a miniatura ainda serve (o servidor abre).
-      let img = null;
-      try { img = await abrirComoImagem(f); } catch (_) {}
-      if (!img && !vaiComoEsta(f)) {
-        delete escolhidas[papel]; campo.value = "";
-        mini.hidden = true; mini.removeAttribute("src"); vazia.style.display = ""; espaco.classList.remove("ok");
-        erroClipe(T.foto_nao_abre);
-        return;
-      }
-      escolhidas[papel] = f;
-      if (img) { mini.src = URL.createObjectURL(f); mini.hidden = false; vazia.style.display = "none"; }
-      espaco.classList.add("ok");
-      erroClipe("");
+      const vez = (vezes[papel] || 0) + 1; vezes[papel] = vez;
+      pendentes[papel] = conferirFoto(papel, campo, f, vez).finally(() => { if (vezes[papel] === vez) delete pendentes[papel]; });
     });
   }
   async function comecarClipe(){
@@ -423,6 +433,12 @@ if (clipeForm) {
   }
   botao.addEventListener("click", async () => {
     erroClipe("");
+    if (Object.keys(pendentes).length) {   // tocou em Criar logo depois de escolher: espera a conferência da foto
+      botao.disabled = true;
+      await Promise.all(Object.values(pendentes));
+      botao.disabled = false;
+      if (document.getElementById("clipe-erro").textContent) return;   // a foto não abriu: o aviso já está na tela
+    }
     if (!escolhidas.quem_recebe) { erroClipe(T.clipe_falta_foto); return; }
     if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); return; }
     botao.disabled = true;
