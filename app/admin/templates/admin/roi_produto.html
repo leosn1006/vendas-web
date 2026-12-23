@@ -145,7 +145,7 @@
             <div class="roi-summary-item">
                 <div class="roi-summary-label">Custos variáveis</div>
                 <div class="roi-summary-value">R$ {{ '%.2f'|format(var_reais) }}</div>
-                <div class="roi-summary-nota" style="margin-top:4px;">ApiFrame {{ '%.2f'|format(custo_var.apiframe_reais) }}{% if custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(custo_var.sms_reais) }}</div>
+                <div class="roi-summary-nota" style="margin-top:4px;">Gerador {{ '%.2f'|format(custo_var.apiframe_reais) }}{% if custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(custo_var.sms_reais) }}</div>
             </div>
             {% endif %}
             <div class="roi-summary-item">
@@ -256,9 +256,9 @@
     </div>
     <div class="roi-summary-grid">
         <div class="roi-summary-item">
-            <div class="roi-summary-label">Gerações (ApiFrame)</div>
+            <div class="roi-summary-label">Gerações da música</div>
             <div class="roi-summary-value">{{ custo_var.geracoes }}</div>
-            <div class="roi-summary-nota" style="margin-top:4px;">{% if custo_var.geracoes_cobradas != custo_var.geracoes %}{{ custo_var.geracoes_cobradas }} cobradas (falha da Apiframe é devolvida) · {% endif %}{{ custo_var.creditos }} créditos · US$ {{ '%.2f'|format(custo_var.apiframe_usd) }}</div>
+            <div class="roi-summary-nota" style="margin-top:4px;">{% if custo_var.geracoes_cobradas != custo_var.geracoes %}{{ custo_var.geracoes_cobradas }} cobradas (falha da Apiframe é devolvida) · {% endif %}{% if custo_var.creditos_kie %}kie {{ custo_var.creditos_kie }} créd. · Apiframe {{ custo_var.creditos - custo_var.creditos_kie }} créd.{% else %}{{ custo_var.creditos }} créditos{% endif %} · US$ {{ '%.2f'|format(custo_var.apiframe_usd) }}</div>
         </div>
         <div class="roi-summary-item">
             <div class="roi-summary-label">Custo por geração</div>
@@ -288,8 +288,8 @@
                 <th style="text-align:right;">Compraram</th>
                 <th style="text-align:right;">% compra</th>
                 <th style="text-align:right;">Gerações</th>
-                <th style="text-align:right;">ApiFrame (R$)</th>
-                <th style="text-align:right;">ApiFrame por venda</th>
+                <th style="text-align:right;">Gerador (R$)</th>
+                <th style="text-align:right;">Gerador por venda</th>
             </tr>
         </thead>
         <tbody>
@@ -310,9 +310,9 @@
     <div class="roi-summary-nota">
         Funil: músicas criadas no período (sem os ajustes pós-venda), por cliente (e-mail ou WhatsApp), a R$ {{ '%.2f'|format(funil_previas.custo_geracao if funil_previas else 0) }} por geração.
         Só cobre os últimos 90 dias: as músicas não pagas são apagadas depois disso (o custo continua acima).
-        {% if cotacao_apiframe %}ApiFrame: créditos × US$ por crédito × {{ '%.4f'|format(cotacao_apiframe.fator) }}
+        {% if cotacao_apiframe %}Gerador: créditos × US$ do crédito de cada provedor (Apiframe, kie) × {{ '%.4f'|format(cotacao_apiframe.fator) }}
         (PTAX {% if cotacao_apiframe.ptax_fallback %}padrão{% else %}de {{ cotacao_apiframe.ptax_data.strftime('%d/%m') }}{% endif %} + IOF {{ '%.1f'|format(cotacao_apiframe.iof) }}%).{% endif %}
-        Antes do registro de cada geração (dez/2026), o ApiFrame é estimado (desde 20/11).
+        Antes do registro de cada geração (dez/2026), o gerador é estimado (desde 20/11).
     </div>
 </div>
 {% endif %}

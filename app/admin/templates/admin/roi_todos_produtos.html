@@ -102,7 +102,7 @@
                     <th style="text-align:right;">Recebido (Hotmart)</th>
                     <th style="text-align:right;">Custo WPP (US$){% if cotacao_wpp %}<div style="font-size:11px; font-weight:400; color:var(--muted); text-transform:none; letter-spacing:0;">× {{ '%.4f'|format(cotacao_wpp.fator) }} em R$ (PTAX + IOF)</div>{% endif %}</th>
                     <th style="text-align:right;">Custo WPP (R$)</th>
-                    <th style="text-align:right;">Custos variáveis<div style="font-size:11px; font-weight:400; color:var(--muted); text-transform:none; letter-spacing:0;">ApiFrame + SMS (R$)</div></th>
+                    <th style="text-align:right;">Custos variáveis<div style="font-size:11px; font-weight:400; color:var(--muted); text-transform:none; letter-spacing:0;">Gerador + SMS (R$)</div></th>
                     <th style="text-align:right;">Imposto ({{ '%.1f'|format(taxa_imposto) }}%)</th>
                     <th style="text-align:right;">ROI</th>
                     <th style="text-align:right;">Lucro Líquido</th>
@@ -168,7 +168,7 @@
                     <td style="text-align:right; font-family:var(--mono); font-size:13px;">
                         {% if r.custo_var %}
                             R$ {{ '%.2f'|format(r.custo_var_reais) }}
-                            <div class="roi-muted" style="font-size:11px;">ApiFrame {{ '%.2f'|format(r.custo_var.apiframe_reais) }}{% if r.custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(r.custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(r.custo_var.sms_reais) }}</div>
+                            <div class="roi-muted" style="font-size:11px;">Gerador {{ '%.2f'|format(r.custo_var.apiframe_reais) }}{% if r.custo_var.clipe_reais %} · Clipe {{ '%.2f'|format(r.custo_var.clipe_reais) }}{% endif %} · SMS {{ '%.2f'|format(r.custo_var.sms_reais) }}</div>
                         {% else %}
                             <span class="roi-muted">—</span>
                         {% endif %}
@@ -294,9 +294,9 @@
     {% if tot_custo_var > 0.005 %}
     <div class="imposto-label" style="padding:6px 4px 0; white-space:normal;">
         ROI e Lucro Líquido também descontam os custos variáveis: SMS a R$ {{ '%.2f'|format(custo_sms_unitario) }}
-        {% if cotacao_apiframe %}e ApiFrame (créditos × US$ por crédito × {{ '%.4f'|format(cotacao_apiframe.fator) }} = PTAX
+        {% if cotacao_apiframe %}e gerador da música (créditos × US$ do crédito de cada provedor × {{ '%.4f'|format(cotacao_apiframe.fator) }} = PTAX
         {% if cotacao_apiframe.ptax_fallback %}padrão{% else %}de {{ cotacao_apiframe.ptax_data.strftime('%d/%m') }}{% endif %}
-        + IOF {{ '%.1f'|format(cotacao_apiframe.iof) }}%){% endif %}. Antes do registro de cada geração (dez/2026), o ApiFrame é estimado (desde 20/11).
+        + IOF {{ '%.1f'|format(cotacao_apiframe.iof) }}%){% endif %}. Antes do registro de cada geração (dez/2026), o gerador é estimado (desde 20/11).
     </div>
     {% endif %}
 </div>

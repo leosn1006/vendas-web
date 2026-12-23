@@ -46,7 +46,7 @@ def cliente(monkeypatch):
 
 def test_custos_variaveis_saem_do_lucro_e_o_total_e_a_soma(cliente):
     html = cliente.get('/admin/roi-produtos?imposto=0').get_data(as_text=True)
-    assert 'Custos variáveis' in html and 'ApiFrame 32.00 · SMS 9.00' in html
+    assert 'Custos variáveis' in html and 'Gerador 32.00 · SMS 9.00' in html
     assert '+R$ 59.00' in html     # Música: 200 − 100 − 41
     assert '+R$ 20.00' in html     # Fatia: 30 − 10, sem custo variável
     assert '+R$ 79.00' in html     # Total = 59 + 20
@@ -92,3 +92,32 @@ def test_funil_custo_por_geracao_divide_so_pelas_cobradas(monkeypatch):
     funil = views._funil_previas(17, 'ini', 'fim')
     assert funil['faixas'][0]['geracoes'] == 4                          # o volume conta todas
     assert funil['custo_geracao'] == pytest.approx(11 * 0.0099 * 5.0)   # 22 créditos / 2 cobradas (não / 4)
+
+
+def test_funil_custo_da_kie_no_preco_dela(monkeypatch):
+    """Crédito da kie (US$ 0,005) e da Apiframe (US$ 0,0099) não se somam no mesmo preço."""
+    from admin import views
+    linhas = [{'cliente': 'a@x', 'previas': 1, 'comprou': 1, 'geracoes': 1, 'cobradas': 1, 'creditos': 12,
+               'creditos_kie': 12},
+              {'cliente': 'b@x', 'previas': 1, 'comprou': 0, 'geracoes': 2, 'cobradas': 2, 'creditos': 23,
+               'creditos_kie': 12}]   # kie travou (12) + Suno da Apiframe (11)
+    chamadas = []
+    monkeypatch.setattr(views, 'db', types.SimpleNamespace(
+        execute_query=lambda sql, params, **k: chamadas.append(sql) or linhas))
+    monkeypatch.setattr(views, 'cotacao_apiframe', lambda: {'fator': 5.0})
+    monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
+    monkeypatch.delenv('KIE_USD_POR_CREDITO', raising=False)
+    funil = views._funil_previas(17, 'ini', 'fim')
+    total = (24 * 0.005 + 11 * 0.0099) * 5.0
+    assert funil['faixas'][0]['custo_reais'] == pytest.approx(total)
+    assert funil['custo_geracao'] == pytest.approx(total / 3)
+    assert "LEFT(gerador, 4) <=> 'kie:'" in chamadas[0]
+
+
+def test_funil_sem_geracao_usa_o_preco_do_principal(monkeypatch):
+    from admin import views
+    monkeypatch.setattr(views, 'db', types.SimpleNamespace(execute_query=lambda sql, params, **k: []))
+    monkeypatch.setattr(views, 'cotacao_apiframe', lambda: {'fator': 5.0})
+    monkeypatch.setattr('musica.config.GERADORES', ['kie:suno', 'apiframe:suno'])
+    monkeypatch.delenv('KIE_USD_POR_CREDITO', raising=False)
+    assert views._funil_previas(17, 'ini', 'fim')['custo_geracao'] == pytest.approx(12 * 0.005 * 5.0)

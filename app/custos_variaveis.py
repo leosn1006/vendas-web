@@ -1,8 +1,9 @@
 """Custos variáveis do produto para as telas de ROI (docs/MUSICA.md "Custos"): o que cada venda gasta além do anúncio,
 do imposto e do WhatsApp da Meta (este tem coluna própria). Hoje só a Música tem:
 
-- ApiFrame (gerador da música): créditos de musica_geracoes (sem os devolvidos: GERACAO_DEVOLVIDA) ×
-  APIFRAME_USD_POR_CREDITO × PTAX × (1 + APIFRAME_IOF).
+- Gerador da música (ApiFrame e kie.ai; as chaves ainda se chamam apiframe_*): créditos de musica_geracoes (sem os
+  devolvidos: GERACAO_DEVOLVIDA) × o US$ do crédito DO PROVEDOR (APIFRAME_USD_POR_CREDITO ou KIE_USD_POR_CREDITO: o
+  crédito da kie vale ~metade) × PTAX × (1 + APIFRAME_IOF).
 - Clipe animado (fal + OpenAI): as outras linhas de musica_geracoes (etapa retrato | roteiro | cena | whisper), cada
   uma com quantidade × unidade (imagem, token, minuto) × o preço do par gerador/unidade (PRECOS_IA_USD, que o env
   CUSTOS_IA_USD pode trocar) × PTAX × (1 + IOF do cartão, o mesmo do ApiFrame).
@@ -30,6 +31,21 @@ def _float_env(nome: str, padrao: float) -> float:
 
 def usd_por_credito() -> float:
     return _float_env('APIFRAME_USD_POR_CREDITO', 0.0099)
+
+
+def usd_por_credito_kie() -> float:
+    """US$ de um crédito da kie.ai (dez/2026: ~US$ 0,005; Suno V5_5 = 12 créditos ≈ US$ 0,06 por geração)."""
+    return _float_env('KIE_USD_POR_CREDITO', 0.005)
+
+
+def usd_por_credito_do_gerador(chave: str | None) -> float:
+    """US$ de um crédito do gerador `chave` ('kie:suno', 'apiframe:mureka'...)."""
+    return usd_por_credito_kie() if (chave or '').startswith('kie:') else usd_por_credito()
+
+
+def usd_dos_creditos(creditos: int, creditos_kie: int) -> float:
+    """US$ de `creditos` (todos os provedores somados), dos quais `creditos_kie` são da kie e o resto da Apiframe."""
+    return (creditos - creditos_kie) * usd_por_credito() + creditos_kie * usd_por_credito_kie()
 
 
 def iof_apiframe() -> float:
@@ -82,10 +98,13 @@ def cotacao_apiframe() -> dict:
 # falha de outro provedor (gerador_suno.py, quando existir: a regra de devolução dele é outra). Com <=> nunca dá NULL.
 # Usada no ROI (aqui), no funil das prévias (admin/views.py) e no painel do gerador (repositorio_mysql.py).
 GERACAO_DEVOLVIDA = "(resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:')"
+# Créditos da kie.ai (preço próprio, usd_por_credito_kie): a falha dela fica no custo até conferirmos no painel que o
+# crédito volta (a kie diz que sim). Mesma regra nas três telas, como GERACAO_DEVOLVIDA.
+CREDITOS_KIE_SQL = f"SUM(IF(NOT {GERACAO_DEVOLVIDA} AND LEFT(gerador, 4) <=> 'kie:', creditos, 0))"
 
 
 def _vazio() -> dict:
-    return {'geracoes': 0, 'geracoes_cobradas': 0, 'creditos': 0, 'apiframe_usd': 0.0, 'apiframe_reais': 0.0,
+    return {'geracoes': 0, 'geracoes_cobradas': 0, 'creditos': 0, 'creditos_kie': 0, 'apiframe_usd': 0.0, 'apiframe_reais': 0.0,
             'clipe_usd': 0.0, 'clipe_reais': 0.0, 'sms_qtd': 0, 'sms_reais': 0.0, 'total_reais': 0.0}
 
 
@@ -94,8 +113,8 @@ def _filtro_produto(produto_id):
 
 
 def custos_variaveis_periodo(data_ini_date: str, data_fim_date: str, produto_id=None) -> dict:
-    """{produto_id: {geracoes, geracoes_cobradas, creditos, apiframe_usd, apiframe_reais, clipe_usd, clipe_reais, sms_qtd, sms_reais,
-    total_reais}} das datas
+    """{produto_id: {geracoes, geracoes_cobradas, creditos (todos os provedores), creditos_kie, apiframe_usd e
+    apiframe_reais (o gerador da música, Apiframe + kie), clipe_usd, clipe_reais, sms_qtd, sms_reais, total_reais}} das datas
     (inclusive, AAAA-MM-DD). Só produtos com algum custo. Cada fonte com erro fica de fora (log) — o ROI continua."""
     from sms import config as config_sms
     filtro, params = _filtro_produto(produto_id)
@@ -110,9 +129,10 @@ def custos_variaveis_periodo(data_ini_date: str, data_fim_date: str, produto_id=
 
     # Gerações = todas (o volume, como no painel do gerador); cobradas e créditos = sem as devolvidas (GERACAO_DEVOLVIDA).
     geracoes = somar(f"SELECT produto_id, COUNT(*) AS geracoes, SUM(NOT {GERACAO_DEVOLVIDA}) AS cobradas, "
-                     f"SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos FROM musica_geracoes "
+                     f"SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos, {CREDITOS_KIE_SQL} AS creditos_kie "
+                     "FROM musica_geracoes "
                      "WHERE etapa = 'musica' AND criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)",
-                     'ApiFrame')
+                     'gerador da música')
     clipe = somar("SELECT produto_id, gerador, unidade, SUM(quantidade) AS quantidade FROM musica_geracoes "
                   "WHERE etapa <> 'musica' AND criado_em >= %s AND criado_em < DATE_ADD(%s, INTERVAL 1 DAY)",
                   'clipe animado', agrupar="produto_id, gerador, unidade")
@@ -122,12 +142,13 @@ def custos_variaveis_periodo(data_ini_date: str, data_fim_date: str, produto_id=
 
     custos: dict = {}
     if geracoes:
-        fator, usd_credito = cotacao_apiframe()['fator'], usd_por_credito()
+        fator = cotacao_apiframe()['fator']
         for g in geracoes:
             c = custos.setdefault(g['produto_id'], _vazio())
             c['geracoes'], c['creditos'] = int(g['geracoes'] or 0), int(g['creditos'] or 0)
             c['geracoes_cobradas'] = int(g.get('cobradas') or 0)
-            c['apiframe_usd'] = c['creditos'] * usd_credito
+            c['creditos_kie'] = int(g.get('creditos_kie') or 0)
+            c['apiframe_usd'] = usd_dos_creditos(c['creditos'], c['creditos_kie'])
             c['apiframe_reais'] = c['apiframe_usd'] * fator
     if clipe:
         fator, precos = cotacao_apiframe()['fator'], precos_ia()

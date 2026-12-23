@@ -3256,17 +3256,18 @@ def _funil_previas(produto_id, data_ini, data_fim):
     compraram e o ApiFrame delas (créditos de musica_geracoes, sem os devolvidos: custos_variaveis.GERACAO_DEVOLVIDA). A cliente = e-mail (ou WhatsApp); música sem os dois
     fica à parte. Só cobre 90 dias: as linhas das não pagas são apagadas depois disso (limpar_antigas; os arquivos
     saem aos 7 dias, a linha fica). None em erro."""
-    from custos_variaveis import usd_por_credito
+    from custos_variaveis import CREDITOS_KIE_SQL, usd_dos_creditos, usd_por_credito_do_gerador
     from musica import config as config_musica
     try:
         linhas = db.execute_query(
             f"""SELECT MAX(COALESCE(m.email, m.whatsapp)) AS cliente, SUM(1 + m.outras_versoes) AS previas,
                       MAX(m.pedido_id IS NOT NULL) AS comprou,
                       COALESCE(SUM(g.n), 0) AS geracoes, COALESCE(SUM(g.cobradas), 0) AS cobradas,
-                      COALESCE(SUM(g.creditos), 0) AS creditos
+                      COALESCE(SUM(g.creditos), 0) AS creditos, COALESCE(SUM(g.creditos_kie), 0) AS creditos_kie
                FROM musicas m
                LEFT JOIN (SELECT musica_id, COUNT(*) AS n, SUM(NOT {GERACAO_DEVOLVIDA}) AS cobradas,
-                                 SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos
+                                 SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos,
+                                 {CREDITOS_KIE_SQL} AS creditos_kie
                           FROM musica_geracoes WHERE etapa = 'musica' AND produto_id = %s AND criado_em >= %s
                           GROUP BY musica_id) g ON g.musica_id = m.id
                WHERE m.produto_id = %s AND m.criado_em BETWEEN %s AND %s AND m.geracoes > 0
@@ -3277,10 +3278,11 @@ def _funil_previas(produto_id, data_ini, data_fim):
     except Exception as e:
         logger.error(f"[ADMIN] ❌ Erro no funil de prévias do produto #{produto_id}: {e}")
         return None
-    reais_por_credito = usd_por_credito() * cotacao_apiframe()['fator']
+    fator = cotacao_apiframe()['fator']
     faixas = {n: {'faixa': f'{n}+' if n == 4 else str(n), 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'cobradas': 0,
-                  'creditos': 0} for n in (1, 2, 3, 4)}
-    sem_id = {'faixa': 'sem identificação', 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'cobradas': 0, 'creditos': 0}
+                  'creditos': 0, 'creditos_kie': 0} for n in (1, 2, 3, 4)}
+    sem_id = {'faixa': 'sem identificação', 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'cobradas': 0, 'creditos': 0,
+              'creditos_kie': 0}
     for l in linhas:
         alvo = sem_id if l['cliente'] is None else faixas[max(1, min(int(l['previas'] or 1), 4))]
         alvo['clientes'] += 1
@@ -3288,16 +3290,21 @@ def _funil_previas(produto_id, data_ini, data_fim):
         alvo['geracoes'] += int(l['geracoes'] or 0)
         alvo['cobradas'] += int(l.get('cobradas') or 0)
         alvo['creditos'] += int(l['creditos'] or 0)
+        alvo['creditos_kie'] += int(l.get('creditos_kie') or 0)
     resultado = [f for f in faixas.values() if f['clientes']] + ([sem_id] if sem_id['clientes'] else [])
     for f in resultado:
         f['pct_compra'] = 100.0 * f['compraram'] / f['clientes']
-        f['custo_reais'] = f['creditos'] * reais_por_credito
+        f['custo_reais'] = usd_dos_creditos(f['creditos'], f['creditos_kie']) * fator   # cada provedor no seu preço
         f['custo_por_venda'] = f['custo_reais'] / f['compraram'] if f['compraram'] else None
-    # créditos médios por geração COBRADA no período (Suno 11, Mureka 6; a devolvida não entra em nenhum dos dois lados);
-    # sem geração cobrada no período, os do gerador principal
-    cobradas, creditos = sum(f['cobradas'] for f in resultado), sum(f['creditos'] for f in resultado)
-    por_geracao = creditos / cobradas if cobradas else config_musica.creditos_do_gerador(config_musica.GERADORES[0])
-    return {'faixas': resultado, 'custo_geracao': por_geracao * reais_por_credito,
+    # custo médio por geração COBRADA no período (a devolvida não entra em nenhum dos dois lados; cada provedor no seu
+    # preço); sem geração cobrada no período, o do gerador principal
+    cobradas = sum(f['cobradas'] for f in resultado)
+    if cobradas:
+        custo_geracao = sum(f['custo_reais'] for f in resultado) / cobradas
+    else:
+        principal = config_musica.GERADORES[0]
+        custo_geracao = config_musica.creditos_do_gerador(principal) * usd_por_credito_do_gerador(principal) * fator
+    return {'faixas': resultado, 'custo_geracao': custo_geracao,
             'clientes': sum(f['clientes'] for f in resultado), 'compraram': sum(f['compraram'] for f in resultado)}
 
 

@@ -28,15 +28,18 @@ if APIFRAME_MODELO not in ('suno', 'mureka'):   # erro de digitação no .env: n
     APIFRAME_MODELO = 'suno'
 MUREKA_VERSAO = os.getenv('MUSICA_MUREKA_VERSAO', 'auto')
 MODELOS_APIFRAME = ('suno', 'mureka')
+# kie.ai (dez/2026, principal; docs/MUSICA.md "kie.ai"): o mesmo Suno por ~metade do preço, chave 'kie:suno'.
+KIE_API_KEY = os.getenv('KIE_API_KEY', '')
+KIE_SUNO_VERSAO = os.getenv('MUSICA_KIE_SUNO_VERSAO', 'V5_5').strip() or 'V5_5'
 
 
 def _geradores():
     """Os geradores em ordem (docs/MUSICA.md "Troca automática de gerador"): o 1º é o principal, os outros a reserva,
     tentados quando ele falha. MUSICA_GERADORES=apiframe:mureka,apiframe:suno (dez/2026: Mureka principal, mais
-    barato; Suno reserva). Sem a variável: o MUSICA_GERADOR (+ o MUSICA_APIFRAME_MODELO e o outro modelo de reserva,
+    barato; Suno reserva; desde 23/12 kie:suno,apiframe:suno,apiframe:mureka). Sem a variável: o MUSICA_GERADOR (+ o MUSICA_APIFRAME_MODELO e o outro modelo de reserva,
     no apiframe) — o .env de antes continua valendo. Item inválido sai com aviso no log (nunca derruba a Música)."""
     log = logging.getLogger(__name__)
-    validos = {f'apiframe:{m}' for m in MODELOS_APIFRAME} | {'suno', 'simulado'}
+    validos = {f'apiframe:{m}' for m in MODELOS_APIFRAME} | {'kie:suno', 'suno', 'simulado'}
     lista = []
     for item in os.getenv('MUSICA_GERADORES', '').split(','):
         item = item.strip().lower()
@@ -191,10 +194,19 @@ if os.getenv('MUSICA_APIFRAME_CREDITOS_GERACAO'):
                                         'modelo: MUSICA_APIFRAME_CREDITOS_SUNO / _MUREKA): tire do .env')
 
 
+# kie.ai: Suno V5_5 = 12 créditos (o crédito dela vale outro preço: custos_variaveis.usd_por_credito_kie).
+CREDITOS_KIE = {'suno': _int('MUSICA_KIE_CREDITOS_SUNO', 12)}
+
+
 def creditos_do_gerador(chave: str | None) -> int:
-    """Créditos de uma geração no gerador `chave` ('apiframe:mureka'...); 0 nos que não gastam (simulado)."""
+    """Créditos de uma geração no gerador `chave` ('apiframe:mureka', 'kie:suno'...); 0 nos que não gastam
+    (simulado). Créditos de provedores diferentes têm preços diferentes: nunca somar sem separar por provedor."""
     provedor, _, modelo = (chave or '').partition(':')
-    return CREDITOS_APIFRAME.get(modelo, 0) if provedor == 'apiframe' else 0
+    if provedor == 'apiframe':
+        return CREDITOS_APIFRAME.get(modelo, 0)
+    if provedor == 'kie':
+        return CREDITOS_KIE.get(modelo, 0)
+    return 0
 
 # Arquivos (privados; o volume ./storage é compartilhado entre o app e os workers).
 PASTA_ARQUIVOS = Path(os.getenv('MUSICA_PASTA_ARQUIVOS', PASTA_MODULO.parent / 'storage' / 'musica'))

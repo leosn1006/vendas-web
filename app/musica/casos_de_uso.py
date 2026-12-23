@@ -186,8 +186,9 @@ def _chave_do_job(musica) -> str | None:
 
 
 def _gerador_da_musica(s, musica):
-    """Quem consulta o job desta música: o gerador que o criou (job antigo, só com o provedor: o 1º dele)."""
-    lista, chave = _geradores(s), _chave_do_job(musica)
+    """Quem consulta o job desta música: o gerador que o criou (job antigo, só com o provedor: o 1º dele) — mesmo que
+    ele tenha saído do MUSICA_GERADORES depois (s.geradores_fora), senão o job dele iria para outro provedor."""
+    lista, chave = _geradores(s) + list(getattr(s, 'geradores_fora', None) or []), _chave_do_job(musica)
     return (next((g for g in lista if chave_gerador(g) == chave), None)
             or next((g for g in lista if g.nome == chave), None) or s.gerador)
 
@@ -322,18 +323,21 @@ def consultar(s, musica_id) -> bool:
     musica = s.repositorio.por_id(musica_id)
     if not musica or musica['status'] != m_.GERANDO or not musica['job_id']:
         return False
+    gerador = _gerador_da_musica(s, musica)
+    # Prazo do gerador que criou o job (a kie: 3 min, para a reserva entrar logo); os outros, o MINUTOS_PARA_TRAVA.
+    trava = getattr(gerador, 'minutos_para_trava', None)
+    trava = trava if isinstance(trava, int) and trava > 0 else config.MINUTOS_PARA_TRAVA
     try:
-        resultado = _gerador_da_musica(s, musica).consultar(musica['job_id'])
+        resultado = gerador.consultar(musica['job_id'])
     except Exception as erro:
         # Resposta fora do formato (ou outro erro do adaptador): conta como "ainda compondo", para a trava de
         # MINUTOS_PARA_TRAVA valer — senão a música ficaria em "gerando" para sempre, sem aviso.
         logger.exception(f"[MUSICA] Consulta ao gerador da música #{musica_id} falhou: {erro}")
         resultado = m_.ResultadoGeracao(m_.GERACAO_ANDAMENTO)
     if resultado.status == m_.GERACAO_ANDAMENTO:
-        if not regras.travou(musica['gerando_desde'], _agora(), config.MINUTOS_PARA_TRAVA):
+        if not regras.travou(musica['gerando_desde'], _agora(), trava):
             return True
-        resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=f'travou (mais de {config.MINUTOS_PARA_TRAVA} min)',
-                                        travou=True)
+        resultado = m_.ResultadoGeracao(m_.GERACAO_FALHOU, erro=f'travou (mais de {trava} min)', travou=True)
     tratar_resultado(s, musica, resultado)
     atual = s.repositorio.por_id(musica_id)
     return bool(atual) and atual['status'] == m_.GERANDO and atual['job_id'] == musica['job_id']
@@ -390,7 +394,8 @@ def tratar_resultado(s, musica, resultado):
 def aviso_do_gerador(s, provedor, corpo, cabecalhos) -> bool:
     """Webhook: o gerador avisa que terminou. Só dispara a consulta (que confere tudo de novo). O provedor da URL
     (/musica/webhook/apiframe) vale para todos os modelos dele."""
-    gerador = next((g for g in _geradores(s) if g.nome == provedor), None)
+    todos = _geradores(s) + list(getattr(s, 'geradores_fora', None) or [])
+    gerador = next((g for g in todos if g.nome == provedor), None)
     if not gerador:
         return False
     job_id = gerador.webhook_valido(corpo, cabecalhos)
@@ -1914,7 +1919,8 @@ _GRUPOS_ORIGEM = (('site', 'Site (fluxo normal)', 'pagou antes de qualquer lembr
                    'o mesmo e-mail já tinha pago outra música e voltou sem o link do convite'))
 
 
-NOMES_GERADOR = {'apiframe:mureka': 'Mureka', 'apiframe:suno': 'Suno', 'suno': 'Suno (conta própria)',
+NOMES_GERADOR = {'kie:suno': 'Suno (kie)', 'apiframe:mureka': 'Mureka', 'apiframe:suno': 'Suno',
+                 'suno': 'Suno (conta própria)',
                  'simulado': 'Simulado', 'apiframe': 'Apiframe', '': 'Não gravado'}
 
 

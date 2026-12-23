@@ -107,3 +107,25 @@ def test_custo_por_geracao_usa_as_cobradas(banco):
     assert (musica['geracoes'], musica['geracoes_cobradas'], musica['creditos']) == (4, 2, 22)
     sql = next(sql for sql, _ in banco.chamadas if "etapa = 'musica'" in sql)
     assert f"SUM(NOT {cv.GERACAO_DEVOLVIDA}) AS cobradas" in sql
+
+
+def test_creditos_da_kie_no_preco_dela(banco, monkeypatch):
+    """Gerações da kie (US$ 0,005 o crédito) e da Apiframe (US$ 0,0099) somadas cada uma no seu preço."""
+    monkeypatch.delenv('KIE_USD_POR_CREDITO', raising=False)
+    banco.respostas['musica_geracoes'] = [{'produto_id': 17, 'geracoes': 3, 'cobradas': 3, 'creditos': 35,
+                                           'creditos_kie': 24}]
+    musica = cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')[17]
+    assert musica['creditos_kie'] == 24
+    assert musica['apiframe_usd'] == pytest.approx(24 * 0.005 + 11 * 0.0099)
+    assert musica['apiframe_reais'] == pytest.approx((24 * 0.005 + 11 * 0.0099) * 5.0)
+    sql = next(sql for sql, _ in banco.chamadas if "etapa = 'musica'" in sql)
+    assert f"{cv.CREDITOS_KIE_SQL} AS creditos_kie" in sql
+    # a falha da kie conta custo (até conferirmos que o crédito volta): GERACAO_DEVOLVIDA continua só da Apiframe
+    assert "LEFT(gerador, 9) <=> 'apiframe:'" in cv.GERACAO_DEVOLVIDA
+
+
+def test_preco_do_credito_da_kie_vem_do_env(monkeypatch):
+    monkeypatch.setenv('KIE_USD_POR_CREDITO', '0.006')
+    assert cv.usd_por_credito_do_gerador('kie:suno') == 0.006
+    monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
+    assert cv.usd_por_credito_do_gerador('apiframe:mureka') == 0.0099

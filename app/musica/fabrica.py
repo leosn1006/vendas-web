@@ -1,6 +1,6 @@
 """Monta os serviços (adaptadores das portas) a partir do .env. É o único lugar que conhece os provedores.
 
-Geradores (config.GERADORES, em ordem: principal e reserva): apiframe:mureka | apiframe:suno | suno (conta própria,
+Geradores (config.GERADORES, em ordem: principal e reserva): kie:suno | apiframe:mureka | apiframe:suno | suno (conta própria,
 quando existir) | simulado (dev e testes). Sem MUSICA_GERADORES, vale o MUSICA_GERADOR de antes.
 """
 from dataclasses import dataclass, field
@@ -26,12 +26,18 @@ class Servicos:
     # A troca automática (casos_de_uso): os geradores em ordem e o disjuntor. Vazios (testes antigos): só `gerador`.
     geradores: list = field(default_factory=list)
     saude: portas.SaudeGerador | None = None
+    # Geradores reais fora da ordem: só para consultar o job (e receber o aviso) de música criada por um gerador que
+    # acabou de sair do MUSICA_GERADORES (ex.: tiraram a kie com músicas gerando nela). Nunca criam música.
+    geradores_fora: list = field(default_factory=list)
     # Clipe animado: geradores de imagem em ordem (principal, reserva), roteirista, montagem e a transcrição (None
     # quando o clipe é simulado: o Mac de dev não chama IA). Vazios nos testes antigos.
     imagens: list = field(default_factory=list)
     roteirista: portas.Roteirista | None = None
     montador_clipe: portas.MontadorClipe | None = None
     transcritor_clipe: portas.Transcritor | None = None
+
+
+GERADORES_REAIS = ('kie:suno', 'apiframe:suno', 'apiframe:mureka')
 
 
 def criar_gerador(nome: str) -> portas.GeradorMusica:
@@ -41,6 +47,9 @@ def criar_gerador(nome: str) -> portas.GeradorMusica:
         modelo = nome.partition(':')[2] or config.APIFRAME_MODELO
         return GeradorApiframe(config.APIFRAME_API_KEY, config.SUNO_VERSAO, modelo, config.MUREKA_VERSAO,
                                config.creditos_do_gerador(f'apiframe:{modelo}'))
+    if nome == 'kie:suno':
+        from musica.adaptadores.gerador_kie import GeradorKie
+        return GeradorKie(config.KIE_API_KEY, config.KIE_SUNO_VERSAO, config.creditos_do_gerador(nome))
     if nome == 'suno':
         from musica.adaptadores.gerador_suno import GeradorSuno
         return GeradorSuno()
@@ -117,6 +126,7 @@ def servicos() -> Servicos:
         instrucoes_letra=idiomas.instrucoes_letra(idiomas.IDIOMA_PADRAO),
         estilos=idiomas.estilos(idiomas.IDIOMA_PADRAO),
         geradores=geradores,
+        geradores_fora=[criar_gerador(nome) for nome in GERADORES_REAIS if nome not in config.GERADORES],
         saude=SaudeGerador(config.DISJUNTOR_FALHAS, config.DISJUNTOR_MINUTOS),
         imagens=[criar_gerador_imagem(nome) for nome in config.CLIPE_GERADORES],
         roteirista=criar_roteirista(),

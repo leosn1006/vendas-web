@@ -210,7 +210,7 @@ música entra **no fim do que já sai depois da compra** — nenhuma mensagem no
 **Fase 2 (não feita):** desconto na segunda música — o link já nasce com o plano de desconto (plano fora da vitrine,
 como a Renovação), sem campo de cupom para digitar; o quiz sem a etapa de contato para quem já comprou.
 
-## Custos no ROI: ApiFrame e SMS (desde dez/2026)
+## Custos no ROI: gerador da música (Apiframe e kie) e SMS (desde dez/2026)
 
 O ROI de Produtos tem a coluna **"Custos variáveis"** (ApiFrame + SMS), descontada do ROI e do Lucro Líquido; no ROI do
 produto ela entra nos cards Web e Total (nunca no PIX, para não descontar 2x) e o quadro **"Custo da prévia"** mostra
@@ -231,7 +231,12 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
   real). FAILED, ERROR, CANCELED e TIMEOUT da Apiframe viram 'falhou'; só o FAILED foi visto devolvido — se a fatura
   não bater na conferência mensal, olhar esses.
   Recusa do gerador não grava (não gasta crédito); erro ao gravar só vai para o log (nunca trava a música).
-  Custo = créditos × `APIFRAME_USD_POR_CREDITO` × PTAX × (1 + `APIFRAME_IOF`/100).
+  Custo = créditos × o US$ do crédito **do provedor** × PTAX × (1 + `APIFRAME_IOF`/100): `APIFRAME_USD_POR_CREDITO`
+  para os `apiframe:*`, `KIE_USD_POR_CREDITO` para os `kie:*` (o crédito da kie vale ~metade: 12 créditos ≈ US$ 0,06 no
+  Suno). Créditos de provedores diferentes nunca se somam no mesmo preço (`custos_variaveis.CREDITOS_KIE_SQL` separa os
+  da kie nas três telas). **A falha da kie conta custo** até alguém conferir no painel dela que o crédito volta (ela
+  diz que sim); se voltar, incluir `kie:` em `GERACAO_DEVOLVIDA`. As chaves `apiframe_usd`/`apiframe_reais` do código
+  são o gerador inteiro (Apiframe + kie); na tela, "Gerador".
 - **SMS:** `sms_envios` que saíram (`enviado_em` preenchido, a mesma regra de Admin → SMS enviados, inclusive o que a
   operadora recusou depois) × `SMS_CUSTO_UNITARIO` (resposta recebida custa R$ 0,12 na Comtele e fica de fora: é pouco).
 - **Sem FK para `musicas`:** as linhas das não pagas são apagadas depois de 90 dias (`limpar_antigas`) e o custo delas tem
@@ -245,6 +250,8 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
 |---|---|---|
 | `MUSICA_APIFRAME_CREDITOS_MUREKA` / `_SUNO` | 6 / 11 | créditos por geração (o par de músicas) de cada modelo, gravados em cada linha com o gerador que aceitou (o antigo `MUSICA_APIFRAME_CREDITOS_GERACAO`, valor único, não vale mais) |
 | `APIFRAME_USD_POR_CREDITO` | 0.0099 | plano Pro US$ 99/10.000 e recarga US$ 100 ≈ 10.000 (dez/2026) |
+| `MUSICA_KIE_CREDITOS_SUNO` | 12 | créditos da kie por geração do Suno V5_5 (o par); a kie informa o real em `creditsConsumed` |
+| `KIE_USD_POR_CREDITO` | 0.005 | crédito da kie.ai (dez/2026: 12 créditos ≈ US$ 0,06) |
 | `APIFRAME_IOF` | 0 | IOF (%) do cartão que paga o ApiFrame (o do Leo não cobra); separado do IOF da Meta |
 | `SMS_CUSTO_UNITARIO` | 0.09 | tarifa da Comtele desde nov/2026 |
 
@@ -554,7 +561,7 @@ Mureka 22/12 06h) e em todas alguém precisou perceber e trocar à mão — em 2
 numa manhã. Agora os geradores ficam em ordem no `.env`:
 
 ```
-MUSICA_GERADORES=apiframe:mureka,apiframe:suno    # principal (mais barato), reserva
+MUSICA_GERADORES=kie:suno,apiframe:suno,apiframe:mureka    # desde 23/12/2026: kie principal, Apiframe de reserva
 ```
 
 - **Por música, na 1ª falha:** a nova tentativa (até `MAX_TENTATIVAS_GERACAO` = 3) começa por outro gerador
@@ -584,6 +591,28 @@ MUSICA_GERADORES=apiframe:mureka,apiframe:suno    # principal (mais barato), res
   recuperação) não há limite de tempo e a cliente vem antes: tenta todos os geradores, mesmo arriscando um job em dobro
   (~6 créditos), em vez de deixar a música em erro com tentativas sobrando. A outra versão tem as próprias 3 tentativas (o contador zera,
   como no refazer e na recuperação).
+- **kie.ai (`kie:suno`, principal desde 23/12/2026; `adaptadores/gerador_kie.py`).** O mesmo Suno V5_5 da Apiframe
+  por ~metade do preço (12 créditos ≈ US$ 0,06 por geração) e mais rápido (~40 s no teste). Revendedor pequeno, não
+  oficial (o Suno não tem API pública): por isso fica na frente com a Apiframe de reserva automática.
+  - **Prazo de 3 min** (`GeradorKie.minutos_para_trava`; a Apiframe continua com os 6 do `MINUTOS_PARA_TRAVA`): passou
+    disso sem ficar pronta, "travou" e a nova tentativa vai para o Suno da Apiframe — a cliente espera no máximo 3 min
+    a mais. Três músicas travando ou falhando abrem o disjuntor e todas vão direto para a Apiframe.
+  - **Erros:** a kie responde HTTP 200 mesmo no erro; quem diz é o `code` do JSON. 401 (chave) e 402 (sem crédito) =
+    problema da conta: pula a kie, a Apiframe é outra conta e gera na hora. 429, 455 (manutenção) e 5xx = queda (conta
+    no disjuntor). 422 e outros = recusa simples (tenta o próximo). Sem resposta depois do envio = talvez criado (não
+    troca no request, como na Apiframe).
+  - **Aviso (webhook) `/musica/webhook/kie` não é assinado:** só traz o id da tarefa e dispara a consulta, que pergunta
+    à própria kie — um aviso falso só gasta uma consulta. O aviso intermediário (letra pronta, 1ª faixa) é recusado
+    (401), para não abrir outra cadeia de consultas; só o do fim dispara. Sem `URL_PUBLICA` (dev) o `callBackUrl` não vai e a consulta
+    periódica resolve.
+  - O resultado (`resultJson`) vem como texto com JSON dentro; os arquivos ficam na kie só **14 dias** (baixamos na hora,
+    como sempre).
+  - **Saldo** (sem alarme; recarregar aos poucos, US$ 20–50, para não deixar muito parado num fornecedor pequeno):
+    `curl -s -H "Authorization: Bearer $KIE_API_KEY" https://api.kie.ai/api/v1/chat/credit` → `{"code":200,"data":<créditos>}`
+    (abaixo de ~2.000 = recarregar). Sem crédito a música sai pela Apiframe, só mais cara.
+  - Versão em `MUSICA_KIE_SUNO_VERSAO` (V5_5; a V6 funcionou no teste, só trocar com o ok do Bruno). Nunca `max_mode`
+    (custa o dobro). **Voltar atrás:** tirar `kie:suno` do `MUSICA_GERADORES` e recriar app/workers (sem migration);
+    as músicas que estavam gerando na kie continuam consultadas nela (`Servicos.geradores_fora`).
 - **Produção nunca usa o simulado:** `MUSICA_GERADORES` com erro de digitação, ou sem nenhuma variável, cai em
   `apiframe:mureka,apiframe:suno` com erro no log (nunca no tom de teste).
 - **Onde ver (sem alarme):** Analytics Web do produto → **"Gerador da música"** (por gerador: prévias e vendas das
@@ -593,7 +622,7 @@ MUSICA_GERADORES=apiframe:mureka,apiframe:suno    # principal (mais barato), res
 
 ```sql
 SELECT gerador, DATE_FORMAT(criado_em, '%d/%m %Hh') hora, COUNT(*) geracoes,
-       SUM(resultado = 'pronta') prontas, SUM(resultado IN ('falhou', 'travou')) falhas
+       SUM(resultado = 'pronta') prontas, SUM(resultado IN ('falhou', 'travou', 'sem_audio')) falhas
 FROM musica_geracoes WHERE criado_em >= NOW() - INTERVAL 24 HOUR GROUP BY gerador, hora ORDER BY hora, gerador;
 ```
 
