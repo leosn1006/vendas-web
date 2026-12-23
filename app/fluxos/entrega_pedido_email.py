@@ -93,7 +93,8 @@ def executar(pedido_id: int, reenvio: bool = False) -> None:
         logger.error(f'[EMAIL] Erro ao buscar a música do pedido #{pedido_id}: {e}')
     if musica:
         link_estante = f"{base_url}{musica['caminho']}"
-        subject = f"Pedido {pedido_num} ✅ A música de {musica['para']} está pronta 🎵"
+        subject = (f"Pedido {pedido_num} ✅ O clipe animado de {musica['para']}: falta escolher as fotos 📸"
+                   if musica.get('so_clipe') else f"Pedido {pedido_num} ✅ A música de {musica['para']} está pronta 🎵")
         if musica.get('idioma', 'pt-BR') == 'pt-BR':
             # Compra com videoclipe: o vídeo é montado com as fotos DELA — o bloco diz isso e leva ao vídeo.
             from musica.integracao import bloco_outra_musica_da_entrega, bloco_video_da_entrega
@@ -222,7 +223,13 @@ def _corpo_html(nome: str, nome_produto: str,
               Resumindo: {', '.join(resumo_partes)}.
             </p>'''
 
-    if musica:
+    if musica and musica.get('so_clipe'):
+        texto_acesso = (f'O clipe animado da música <strong>“{_html.escape(musica["titulo"])}”</strong> para '
+                        f'{_html.escape(musica["para"])} está liberado! Falta só você escolher as fotos: toque no '
+                        'botão abaixo. Em uns 5 minutos ele fica pronto.')
+        rotulo_botao = '✨ Fazer o meu clipe'
+        texto_link = 'Esse link é pessoal — é por ele que você faz e assiste o seu clipe, de qualquer celular ou computador.'
+    elif musica:
         texto_acesso = (f'A música <strong>“{_html.escape(musica["titulo"])}”</strong> para '
                         f'{_html.escape(musica["para"])} ficou pronta! '
                         'Clique no botão abaixo para ouvir as duas versões, baixar e enviar para quem você ama.')

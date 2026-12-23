@@ -28,6 +28,15 @@ def papel_permitido(recurso: str, papel: str) -> bool:
     return bool(info) and info['papel'] == papel
 
 
+def plano_vende_complemento(plano: dict | None) -> bool:
+    """Plano que vende um complemento de uma música JÁ COMPRADA (o "Clipe animado" do botão da área da compra): o
+    principal é o clipe, sem a música. O checkout dele confere a música liberada, em vez da prévia."""
+    principais = (plano or {}).get('principais') or []
+    recursos = {p.get('recurso') for p in principais if p.get('tipo') == 'musica'}
+    return ANIMACAO in recursos and MUSICA not in recursos
+
+
 def plano_vende_musica(plano: dict | None) -> bool:
-    """Plano com item de música como principal (get_plano_venda): só se compra a partir de uma prévia."""
+    """Plano com item do tipo música como principal (get_plano_venda): só se compra com o token de uma música no link
+    (?musica=) — a prévia, ou a música já comprada no plano complemento (plano_vende_complemento)."""
     return bool(plano) and any(p.get('tipo') == 'musica' for p in plano.get('principais') or [])

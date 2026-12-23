@@ -229,6 +229,18 @@ class RepositorioMemoria:
                 and (self.pedidos.get(m['pedido_id']) or {}).get('data_envio_ebook', 'enviado')
                 and not m.get('rascunho_de') and 'videoclipe' in self.itens.get(m['pedido_id'], ())]
 
+    def recursos_da_musica(self, musica):
+        pedidos = {musica.get('pedido_id')} | {pid for pid, mid in self.vinculos.items()
+                                               if mid == musica['id'] and self.pedido_pago(pid)}
+        return {r for pid in pedidos if pid for r in self.itens.get(pid, ())}
+
+    def marcar_clipe_pago(self, musica_id, pedido_id):
+        m = self.musicas[musica_id]
+        if m.get('clipe_pedido_id'):
+            return False
+        m['clipe_pedido_id'] = pedido_id
+        return True
+
     def marcar_liberada(self, musica_id, pedido_id):
         m = self.musicas[musica_id]
         if m['liberada_em']:

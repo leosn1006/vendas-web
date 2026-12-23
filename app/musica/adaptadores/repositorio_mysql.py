@@ -295,6 +295,22 @@ class RepositorioMysql:
                                   (pedido_id,), fetch_all=True) or []
         return {l['recurso'] for l in linhas}
 
+    def recursos_da_musica(self, musica):
+        """O que a música tem: os itens do pedido que a liberou (como sempre) + os dos outros pedidos PAGOS dela (o
+        clipe comprado depois, pelo botão da área da compra)."""
+        linhas = db.execute_query(
+            """SELECT DISTINCT i.recurso FROM pedido_itens i
+               WHERE i.recurso IS NOT NULL AND (i.pedido_id = %s OR i.pedido_id IN (
+                   SELECT mp.pedido_id FROM musica_pedidos mp JOIN pedidos p ON p.id = mp.pedido_id
+                   WHERE mp.musica_id = %s AND p.estado_id = %s))""",
+            (musica.get('pedido_id') or 0, musica['id'], _ESTADO_PAGO), fetch_all=True) or []
+        return {l['recurso'] for l in linhas}
+
+    def marcar_clipe_pago(self, musica_id, pedido_id):
+        """O clipe animado desta música foi pago por este pedido — uma vez (o segundo pedido pago não troca)."""
+        return db.execute_query("UPDATE musicas SET clipe_pedido_id = %s WHERE id = %s AND clipe_pedido_id IS NULL",
+                                (pedido_id, musica_id), return_rowcount=True) == 1
+
     def marcar_liberada(self, musica_id, pedido_id):
         return db.execute_query("UPDATE musicas SET liberada_em = NOW(), pedido_id = %s WHERE id = %s AND liberada_em IS NULL",
                                 (pedido_id, musica_id), return_rowcount=True) == 1

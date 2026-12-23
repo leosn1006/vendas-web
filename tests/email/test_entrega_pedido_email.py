@@ -80,9 +80,9 @@ def test_entrega_cita_todos_os_principais_do_plano(monkeypatch):
     assert 'você comprou <strong>App Fatias e Fatias que Vendem</strong>' in enviados[0]['html']
 
 
-def _entrega_musica(monkeypatch, recursos, video_status=None, links_criados=None):
+def _entrega_musica(monkeypatch, recursos, video_status=None, links_criados=None, so_clipe=False, enviados=None):
     """E-mail de entrega de uma música do Brasil, com os itens comprados dados."""
-    enviados = []
+    enviados = [] if enviados is None else enviados
     links_criados = [] if links_criados is None else links_criados
     monkeypatch.setenv('APP_BASE_URL', 'https://lsnlivros.com.br/')
     monkeypatch.setattr(database, 'get_pedido', lambda i: {
@@ -120,7 +120,8 @@ def _entrega_musica(monkeypatch, recursos, video_status=None, links_criados=None
     class S:
         repositorio, video, notificador = Repo(), Video(), Notificador()
     monkeypatch.setattr(integracao, 'musica_do_pedido_pago', lambda p, exigir_liberada=True: {
-        'titulo': 'Rose, Meu Amor', 'para': 'Rose', 'caminho': '/musica/compra/g123', 'idioma': 'pt-BR'})
+        'titulo': 'Rose, Meu Amor', 'para': 'Rose', 'caminho': '/musica/compra/g123', 'idioma': 'pt-BR',
+        'so_clipe': so_clipe})
     monkeypatch.setattr(integracao, 'servicos', lambda: S())
     entrega_pedido_email.executar(9)
     return enviados[0]['html']
@@ -130,6 +131,14 @@ def test_entrega_da_musica_com_video_explica_que_ela_faz_o_video(monkeypatch):
     html = _entrega_musica(monkeypatch, ('musica', 'videoclipe'))
     assert 'Ouvir minha música' in html and 'Fazer o meu vídeo' in html
     assert 'https://lsnlivros.com.br/musica/compra/g123#video' in html and 'SUAS</b> fotos' in html
+
+
+def test_entrega_do_clipe_comprado_depois_fala_do_clipe(monkeypatch):
+    enviados = []
+    html = _entrega_musica(monkeypatch, ('animacao',), so_clipe=True, enviados=enviados)
+    assert 'clipe animado de Rose' in enviados[0]['subject'] and 'está pronta' not in enviados[0]['subject']
+    assert 'Fazer o meu clipe' in html and 'Ouvir minha música' not in html
+    assert 'https://lsnlivros.com.br/musica/compra/g123#clipe' in html
 
 
 def test_entrega_da_musica_sem_video_nao_fala_de_video(monkeypatch):

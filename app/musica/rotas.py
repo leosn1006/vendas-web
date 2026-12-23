@@ -194,6 +194,31 @@ def _planos_a_venda():
     return sorted(planos, key=lambda x: x['preco'])
 
 
+def _oferta_clipe(musica, recursos):
+    """O botão "transformar em clipe" da área da compra: {preco, link} do plano complemento ativo do produto
+    (fora da vitrine, docs/MUSICA.md "Clipe animado"), só para música do Brasil (o checkout em reais) que ainda não
+    tem clipe nenhum (nem o animado, nem o de fotos) — um por música. None = sem botão; um erro aqui nunca derruba a
+    área da compra."""
+    if (ANIMACAO in recursos or VIDEOCLIPE in recursos or musica.get('clipe_pedido_id')
+            or idiomas.valido(musica.get('idioma')) != idiomas.IDIOMA_PADRAO):
+        return None
+    try:
+        from database import get_plano_venda, listar_planos_produto, preco_cobrado_plano
+        from musica.dominio.recursos import plano_vende_complemento
+        from web.links import link_checkout
+        produto_id = musica['produto_id']
+        for p in listar_planos_produto(produto_id):
+            if not p['ativo']:
+                continue
+            plano = get_plano_venda(produto_id, p['slug'])
+            if plano_vende_complemento(plano):
+                return {'preco': reais(preco_cobrado_plano(produto_id, plano)),
+                        'link': link_checkout(produto_id, plano, musica=musica['token'])}
+    except Exception:
+        logger.exception('[MUSICA] Falha ao montar o botão do clipe da área da compra')
+    return None
+
+
 def _oferta_ultima_chance(planos, token):
     """O popup "última chance" da prévia: quando ela escolhe o plano padrão (só a música), oferece uma vez o
     plano mais caro que tenha desconto de oferta (admin → plano → "Desconto de oferta"), desde que o preço com
@@ -535,7 +560,7 @@ def pagina_compra(guid):
     tem_clipe = ANIMACAO in recursos
     prazo_troca = uc.prazo_troca_clipe(musica) if tem_clipe else None
     return render_template('musica/compra.html', guid=guid, musica=musica, recursos=recursos,
-                           tem_clipe=tem_clipe, clipe_visivel=tem_clipe and uc.tem_clipe_pronto(servicos(), musica),
+                           tem_clipe=tem_clipe, oferta_clipe=_oferta_clipe(musica, recursos), clipe_visivel=tem_clipe and uc.tem_clipe_pronto(servicos(), musica),
                            papeis_clipe=uc.papeis_do_clipe(musica) if tem_clipe else (),
                            clipe_trocar=tem_clipe and uc.pode_trocar_fotos_clipe(musica),
                            clipe_prazo_troca=regras.para_fuso(prazo_troca, idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],

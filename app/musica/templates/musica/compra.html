@@ -145,6 +145,14 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     {% endif %}
   </section>
   {% endif %}
+  {% if oferta_clipe %}
+  {# Comprou só a música: o clipe animado a qualquer momento, uma vez por música (o plano complemento, fora da vitrine) #}
+  <section class="clipe-bloco" id="clipe-oferta">
+    <h2><i class="ti ti-sparkles" aria-hidden="true"></i>{{ t('compra.clipe_oferta_titulo') }}</h2>
+    <p>{{ t('compra.clipe_oferta_texto', para=para) }}</p>
+    <a class="botao" href="{{ oferta_clipe.link }}"><i class="ti ti-movie" aria-hidden="true"></i> {{ t('compra.clipe_oferta_botao', preco=oferta_clipe.preco) }}</a>
+  </section>
+  {% endif %}
   {# Videoclipe ainda não feito: em cima, antes das músicas (embaixo ela não via e saía sem fazer — dez/2026). O
      label abre a galeria direto (abrir por script falha no iPhone); escolhidas as fotos, a página desce até o vídeo. #}
   {% if tem_video and not musica.video_status %}

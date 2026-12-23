@@ -415,6 +415,25 @@ def musica_para_checkout(s, token, produto_id):
     return musica
 
 
+def musica_para_complemento(s, token, produto_id):
+    """A música do botão "transformar em clipe" (plano complemento): já comprada, deste produto e ainda sem clipe
+    nenhum (nem o animado, nem o de fotos) — um clipe por música."""
+    musica = s.repositorio.por_token(token) if token else None
+    if not musica or musica['produto_id'] != produto_id or not musica['liberada_em']:
+        raise Recusa('Não encontramos a sua música. Volte para a página da sua compra.')
+    recursos = s.repositorio.recursos_da_musica(musica)
+    if musica.get('clipe_pedido_id') or ANIMACAO in recursos or VIDEOCLIPE in recursos:
+        raise Recusa('Esta música já tem o clipe. Veja a página da sua compra.')
+    return musica
+
+
+def vincular_complemento(s, token, pedido_id, produto_id):
+    """Liga o pedido do clipe à música já comprada (musica_pedidos: uma música pode ter vários pedidos)."""
+    musica = musica_para_complemento(s, token, produto_id)
+    s.repositorio.vincular_pedido(musica['id'], pedido_id)
+    return musica
+
+
 def vincular_ao_pedido(s, token, pedido_id, produto_id, whatsapp=None, ddi='55'):
     """Grava qual música o pedido compra e o WhatsApp do checkout (é para ele que vai o "música pronta"):
     - número válido: é o que vale;
@@ -435,6 +454,22 @@ def vincular_ao_pedido(s, token, pedido_id, produto_id, whatsapp=None, ddi='55')
 
 # ============================================================ depois de pagar
 
+def _liberar_clipe_avulso(s, musica, pedido_id) -> bool:
+    """Pedido do botão "transformar em clipe" (só o clipe, de uma música já comprada): marca o clipe como pago por
+    ele. Não mexe na liberação da música (marcar_liberada: seria o falso "paga de novo"). A área da compra mostra o
+    clipe pelos itens dos pedidos pagos da música (recursos_da_musica), com ou sem esta marca."""
+    if not musica['liberada_em']:
+        s.notificador.equipe(f"Pedido #{pedido_id} pagou o clipe da música #{musica['id']}, que não está paga: conferir")
+        return False
+    if s.repositorio.marcar_clipe_pago(musica['id'], pedido_id):
+        logger.info(f"[MUSICA] Clipe animado da música #{musica['id']} liberado pelo pedido #{pedido_id}")
+        return True
+    if musica.get('clipe_pedido_id') and musica['clipe_pedido_id'] != pedido_id:
+        s.notificador.equipe(f"Clipe da música #{musica['id']} pago de novo pelo pedido #{pedido_id} "
+                             f"(já pago pelo #{musica['clipe_pedido_id']}): avaliar devolução")
+    return False
+
+
 def liberar_do_pedido(s, pedido_id) -> bool:
     """Ponto único (tasks.enviar_email_entrega + reconciliação): pedido pago com item de música libera a música.
     Idempotente. Devolve True se liberou agora."""
@@ -448,6 +483,8 @@ def liberar_do_pedido(s, pedido_id) -> bool:
     if not musica:
         s.notificador.equipe(f'Pedido #{pedido_id} pago com música, mas sem música ligada a ele')
         return False
+    if ANIMACAO in recursos and MUSICA not in recursos:
+        return _liberar_clipe_avulso(s, musica, pedido_id)
     if musica.get('arquivos_apagados_em') and not musica['liberada_em']:
         # Pagou depois que a limpeza apagou os arquivos (PIX estático pago tarde, raro): liberar mandaria uma área da
         # compra sem áudio. Fica sem liberar (fora da reconciliação: pagas_sem_liberar) para o atendimento refazer
@@ -461,6 +498,8 @@ def liberar_do_pedido(s, pedido_id) -> bool:
                                  f"(já liberada pelo #{musica['pedido_id']}): avaliar devolução")
         return False
     logger.info(f"[MUSICA] Música #{musica['id']} liberada pelo pedido #{pedido_id} ({sorted(recursos)})")
+    if ANIMACAO in recursos:
+        s.repositorio.marcar_clipe_pago(musica['id'], pedido_id)   # um clipe por música (o botão some)
     if MUSICA not in recursos:
         # O checkout gravou a música do pedido (musica_pedidos), mas não os itens (falha no criar_itens_pedido_web):
         # a música sai mesmo assim; videoclipe/QR/presente dependem dos itens — o atendimento confere.
@@ -522,7 +561,8 @@ def compra(s, guid):
         musica = s.repositorio.do_pedido(pedido['id'])
         if not musica['liberada_em']:
             raise Recusa('A sua música está sendo liberada. Tente de novo em alguns minutos.', 409)
-    return pedido, musica, s.repositorio.recursos_do_pedido(pedido['id'])
+    # Os itens da música, não só os deste pedido: o clipe comprado depois (outro pedido) aparece pelos dois links
+    return pedido, musica, s.repositorio.recursos_da_musica(musica)
 
 
 def musica_liberada(s, token):
@@ -530,7 +570,7 @@ def musica_liberada(s, token):
     musica = s.repositorio.por_token(token) if token else None
     if not musica or not musica['liberada_em'] or not musica['pedido_id']:
         raise Recusa('Não encontramos esta música.', 404)
-    return musica, s.repositorio.recursos_do_pedido(musica['pedido_id'])
+    return musica, s.repositorio.recursos_da_musica(musica)
 
 
 def pode_mudar_de(musica) -> bool:

@@ -54,7 +54,7 @@ def _sem_musica_volta_para_previa(produto_id, plano):
     from musica.integracao import Recusa, conferir_para_checkout
     token = request.args.get('musica') or ''
     try:
-        conferir_para_checkout(token, produto_id)
+        conferir_para_checkout(token, produto_id, plano)
     except Recusa:
         from musica.integracao import caminho_da_previa
         return redirect(caminho_da_previa(token) if re.fullmatch(r'[0-9a-f]{32}', token) else '/musica/')

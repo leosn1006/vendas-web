@@ -216,7 +216,7 @@ def _erro_musica(plano, body: dict, produto_id: int):
         return None
     from musica.integracao import Recusa, conferir_para_checkout
     try:
-        conferir_para_checkout(body.get('musica'), produto_id)
+        conferir_para_checkout(body.get('musica'), produto_id, plano)
     except Recusa as recusa:
         return {'musica_invalida': True, 'mensagem': recusa.mensagem}
     return None
@@ -229,7 +229,8 @@ def _vincular_musica(plano, body: dict, pedido_id: int, produto_id: int) -> None
         return
     try:
         from musica.integracao import vincular_ao_pedido
-        vincular_ao_pedido(body.get('musica'), pedido_id, produto_id, body.get('whatsapp'), body.get('ddi') or '55')
+        vincular_ao_pedido(body.get('musica'), pedido_id, produto_id, body.get('whatsapp'), body.get('ddi') or '55',
+                           plano=plano)
     except Exception as e:
         # Já conferido por _erro_musica antes de criar o pedido: só uma corrida (ex.: outra aba comprou).
         # A reconciliação não acharia a música — avisa para o atendimento.

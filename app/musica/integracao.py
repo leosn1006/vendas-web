@@ -12,11 +12,16 @@ __all__ = ['Recusa', 'plano_vende_musica', 'conferir_para_checkout', 'vincular_a
            'webhook_whatsapp', 'produto_vende_musica', 'produto_da_musica', 'contexto_atendimento']
 
 
-def conferir_para_checkout(token: str, produto_id: int) -> None:
+def conferir_para_checkout(token: str, produto_id: int, plano: dict | None = None) -> None:
     """Recusa (com a mensagem para a tela) se a música do link não pode ser comprada neste produto. O nosso
     checkout (/pay, em reais) só vende música do Brasil: a de outro idioma é vendida pela Hotmart (um link montado à
-    mão não pode cobrar em reais quem está no México)."""
-    musica = casos_de_uso.musica_para_checkout(servicos(), token, produto_id)
+    mão não pode cobrar em reais quem está no México). Plano complemento (o clipe comprado depois): a música tem de
+    estar comprada e sem clipe."""
+    from musica.dominio.recursos import plano_vende_complemento
+    if plano_vende_complemento(plano):
+        musica = casos_de_uso.musica_para_complemento(servicos(), token, produto_id)
+    else:
+        musica = casos_de_uso.musica_para_checkout(servicos(), token, produto_id)
     from musica import idiomas
     if idiomas.valido(musica.get('idioma')) != idiomas.IDIOMA_PADRAO:
         raise Recusa('Esta música não é vendida neste checkout. Volte para a página da prévia.')
@@ -32,7 +37,12 @@ def caminho_da_previa(token: str) -> str:
     return f"{idiomas.cfg((musica or {}).get('idioma'))['prefixo']}/p/{token}"
 
 
-def vincular_ao_pedido(token: str, pedido_id: int, produto_id: int, whatsapp: str | None = None, ddi: str = '55') -> None:
+def vincular_ao_pedido(token: str, pedido_id: int, produto_id: int, whatsapp: str | None = None, ddi: str = '55',
+                       plano: dict | None = None) -> None:
+    from musica.dominio.recursos import plano_vende_complemento
+    if plano_vende_complemento(plano):
+        casos_de_uso.vincular_complemento(servicos(), token, pedido_id, produto_id)
+        return
     casos_de_uso.vincular_ao_pedido(servicos(), token, pedido_id, produto_id, whatsapp, ddi)
 
 
@@ -53,8 +63,12 @@ def musica_do_pedido_pago(pedido: dict, exigir_liberada: bool = True) -> dict | 
     from musica.dominio.regras import para_quem
     idioma = idiomas.valido(musica.get('idioma'))
     if idioma == idiomas.IDIOMA_PADRAO:
+        from musica.dominio.recursos import ANIMACAO, MUSICA
+        recursos = s.repositorio.recursos_do_pedido(pedido['id'])
         return {'titulo': musica['titulo'] or 'Sua música', 'para': para_quem(musica['respostas']),
-                'caminho': f"/musica/compra/{pedido['guid']}", 'idioma': idioma}
+                'caminho': f"/musica/compra/{pedido['guid']}", 'idioma': idioma,
+                # pedido do botão "transformar em clipe": o e-mail de entrega fala do clipe, não da música
+                'so_clipe': ANIMACAO in recursos and MUSICA not in recursos}
     # Fora do Brasil: o caminho no prefixo do idioma e os textos dele (o e-mail de entrega é o de email_de_entrega)
     return {'titulo': musica['titulo'] or idiomas.texto(idioma, 'emails.sua_musica'),
             'para': para_quem(musica['respostas'], idiomas.texto(idioma, 'geral.sem_nome')),
