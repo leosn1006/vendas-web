@@ -113,9 +113,9 @@ INSERT INTO produto_planos (produto_id, slug, nome, descricao, imagem_grande, pr
 SELECT @produto, p.slug, p.nome, p.descricao, p.imagem, p.preco, p.preco, 0, 0, p.vitrine, p.renovacao, p.ordem, 0
 FROM (SELECT 'clipe' AS slug, 'Música + Clipe animado' AS nome,
              'A sua música e um clipe animado em 3D com vocês, feito a partir das suas fotos' AS descricao,
-             'musica-plano-videoclipe.webp' AS imagem, 29.90 AS preco, 1 AS vitrine, 0 AS renovacao, 3 AS ordem
+             'musica-plano-clipe.webp' AS imagem, 29.90 AS preco, 1 AS vitrine, 0 AS renovacao, 3 AS ordem
       UNION ALL SELECT 'clipe-avulso', 'Clipe animado',
-             'A sua música vira um clipe animado em 3D com vocês', 'musica-plano-videoclipe.webp', 14.90, 0, 1, 4) p
+             'A sua música vira um clipe animado em 3D com vocês', 'musica-plano-clipe-avulso.webp', 14.90, 0, 1, 4) p
 WHERE @produto IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM produto_planos pp WHERE pp.produto_id = @produto AND pp.slug = p.slug);
 
