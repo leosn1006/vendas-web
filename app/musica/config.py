@@ -17,6 +17,9 @@ def _int(nome, padrao):
 
 
 # Gerador de música (a borda que pode mudar): apiframe (MVP) | suno (conta própria, futuro) | simulado (dev/testes).
+# Assinatura do "compra=" do botão do clipe (casos_de_uso.codigo_compra): a mesma SECRET_KEY dos links de oferta
+SEGREDO_PADRAO = 'troque-em-producao'   # sem SECRET_KEY o checkout do clipe não preenche (o repo é público)
+SEGREDO_LINKS = os.getenv('SECRET_KEY') or SEGREDO_PADRAO
 GERADOR = os.getenv('MUSICA_GERADOR', 'simulado').strip().lower()
 APIFRAME_API_KEY = os.getenv('APIFRAME_API_KEY', '')
 SUNO_VERSAO = os.getenv('MUSICA_SUNO_VERSAO', 'V5_5')

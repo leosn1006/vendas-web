@@ -198,8 +198,9 @@ def _planos_a_venda():
 def _oferta_clipe(musica, recursos):
     """O botão "transformar em clipe" da área da compra: {preco, link} do plano complemento ativo do produto
     (fora da vitrine, docs/MUSICA.md "Clipe animado"), só para música do Brasil (o checkout em reais) que ainda não
-    tem clipe nenhum (nem o animado, nem o de fotos) — um por música. None = sem botão; um erro aqui nunca derruba a
-    área da compra."""
+    tem clipe nenhum (nem o animado, nem o de fotos) — um por música. O link leva a assinatura `compra=`
+    (uc.codigo_compra): com ela o checkout abre com os dados de quem comprou, sem expor o guid desta área.
+    None = sem botão; um erro aqui nunca derruba a área da compra."""
     if (ANIMACAO in recursos or VIDEOCLIPE in recursos or musica.get('clipe_pedido_id')
             or idiomas.valido(musica.get('idioma')) != idiomas.IDIOMA_PADRAO):
         return None
@@ -214,7 +215,8 @@ def _oferta_clipe(musica, recursos):
             plano = get_plano_venda(produto_id, p['slug'])
             if plano_vende_complemento(plano):
                 return {'preco': reais(preco_cobrado_plano(produto_id, plano)),
-                        'link': link_checkout(produto_id, plano, musica=musica['token'])}
+                        'link': link_checkout(produto_id, plano, musica=musica['token'],
+                                              compra=uc.codigo_compra(musica['token']))}
     except Exception:
         logger.exception('[MUSICA] Falha ao montar o botão do clipe da área da compra')
     return None

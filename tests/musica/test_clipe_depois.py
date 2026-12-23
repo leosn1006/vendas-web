@@ -177,7 +177,9 @@ def planos(monkeypatch):
 def test_botao_do_clipe_para_quem_tem_so_a_musica(s, planos):
     musica = _so_musica(s)
     oferta = rotas._oferta_clipe(musica, {'musica'})
-    assert oferta['link'] == f"/pay/{PRODUTO}?plano=clipe-avulso&musica={musica['token']}"
+    base = f"/pay/{PRODUTO}?plano=clipe-avulso&musica={musica['token']}&compra="
+    assert oferta['link'].startswith(base) and 'g-musica' not in oferta['link']   # o guid da área não vai no link
+    assert uc.comprador_para_checkout(s, oferta['link'].removeprefix(base), musica['token'])
     assert '14,90' in oferta['preco']
 
 
@@ -195,6 +197,7 @@ def test_area_da_compra_mostra_e_esconde_o_botao(s, planos, cliente):  # noqa: F
     musica = _so_musica(s)
     html = cliente.get('/musica/compra/g-musica').get_data(as_text=True)
     assert 'id="clipe-oferta"' in html and 'plano=clipe-avulso' in html and 'R$ 14,90' in html
+    assert '&amp;compra=' in html and 'compra=g-musica' not in html   # dados de quem comprou, sem expor o guid
     _pedido_do_clipe(s, musica, guid='g-clipe')
     uc.liberar_do_pedido(s, 701)
     html = cliente.get('/musica/compra/g-musica').get_data(as_text=True)
@@ -214,3 +217,87 @@ def test_pedido_do_clipe_nao_herda_o_clique_do_anuncio(s):
     musica = _so_musica(s)
     _pedido_do_clipe(s, musica, 706)
     assert 706 in s.repositorio.sem_campanha   # a conversão do anúncio já foi a da música
+
+
+# ------------------------------------------------------------------ checkout preenchido com quem comprou (23/12)
+
+@pytest.fixture(autouse=True)
+def _segredo(monkeypatch):
+    from musica import config
+    monkeypatch.setattr(config, 'SEGREDO_LINKS', 'segredo-de-teste')
+
+
+def _com_whatsapp(s, musica):
+    s.repositorio.atualizar(musica['id'], whatsapp='5561981163324', presente_nome='Rosa', presente_email='rosa@x.com')
+    return s.repositorio.por_id(musica['id'])
+
+
+def test_checkout_do_clipe_preenche_com_quem_comprou(s):
+    musica = _com_whatsapp(s, _so_musica(s))
+    assert uc.comprador_para_checkout(s, uc.codigo_compra(musica['token']), musica['token']) == {
+        'nome': 'Patricia López', 'email': 'patricia@ejemplo.com', 'whatsapp': '5561981163324'}
+
+
+def test_checkout_do_clipe_nunca_usa_os_dados_de_quem_ganhou(s):
+    musica = _com_whatsapp(s, _so_musica(s))
+    dados = uc.comprador_para_checkout(s, uc.codigo_compra(musica['token']), musica['token'])
+    assert 'Rosa' not in dados.values() and 'rosa@x.com' not in dados.values()
+
+
+def test_checkout_do_clipe_nao_preenche_so_com_o_token(s):
+    """O token também está com quem ganhou (página do presente, QR): sem a assinatura da área, checkout em branco."""
+    musica = _com_whatsapp(s, _so_musica(s))
+    codigo = uc.codigo_compra(musica['token'])
+    expira, _, assinatura = codigo.partition('.')
+    assert uc.comprador_para_checkout(s, '', musica['token']) == {}
+    assert uc.comprador_para_checkout(s, 'g-musica', musica['token']) == {}   # nem com o guid cru
+    assert uc.comprador_para_checkout(s, f'{int(expira) + 1}.{assinatura}', musica['token']) == {}   # adulterado
+    assert uc.comprador_para_checkout(s, codigo, '') == {}
+
+
+def test_checkout_do_clipe_assinatura_de_outra_musica_nao_serve(s):
+    musica = _com_whatsapp(s, _so_musica(s))
+    outra = uc.criar_musica(s, PRODUTO, {'para_quem': 'Mãe', 'nome': 'Ana', 'lembrancas': 'praia', 'de': 'Leo'},
+                            'a@b.c', '', '1.2.3.4')
+    assert uc.comprador_para_checkout(s, uc.codigo_compra(outra['token']), musica['token']) == {}
+    assert uc.comprador_para_checkout(s, uc.codigo_compra(outra['token']), outra['token']) == {}   # não comprada
+
+
+def test_checkout_do_clipe_sem_secret_key_nao_preenche(s, monkeypatch):
+    from musica import config
+    musica = _com_whatsapp(s, _so_musica(s))
+    monkeypatch.setattr(config, 'SEGREDO_LINKS', config.SEGREDO_PADRAO)
+    assert uc.comprador_para_checkout(s, uc.codigo_compra(musica['token']), musica['token']) == {}
+
+
+def test_checkout_do_clipe_assinatura_vence(s):
+    import time
+    musica = _com_whatsapp(s, _so_musica(s))
+    codigo = uc.codigo_compra(musica['token'], agora=time.time() - uc.VALIDADE_CODIGO_COMPRA - 60)
+    assert uc.comprador_para_checkout(s, codigo, musica['token']) == {}
+
+
+def _prefill(monkeypatch, s, url, plano):
+    import importlib
+    from flask import Flask
+    web = importlib.import_module('web')
+    monkeypatch.setattr(integracao, 'servicos', lambda: s)
+    app = Flask(__name__)
+    with app.test_request_context(url):
+        return web._prefill_musica(plano)
+
+
+def test_checkout_web_do_clipe_preenche_so_com_a_assinatura(s, monkeypatch):
+    musica = _com_whatsapp(s, _so_musica(s))
+    base = f"/pay/{PRODUTO}?plano=clipe-avulso&musica={musica['token']}"
+    codigo = uc.codigo_compra(musica['token'])
+    assert _prefill(monkeypatch, s, f'{base}&compra={codigo}', PLANO_CLIPE)['nome'] == 'Patricia López'
+    # antes de 23/12 o token sozinho trazia o e-mail e o WhatsApp do quiz — quem ganhou o presente também tem o token
+    assert _prefill(monkeypatch, s, base, PLANO_CLIPE) == {}
+
+
+def test_checkout_web_da_musica_continua_com_o_quiz(s, monkeypatch):
+    musica = uc.criar_musica(s, PRODUTO, {'para_quem': 'Mãe', 'nome': 'Ana', 'lembrancas': 'praia', 'de': 'Leo'},
+                             'ana@gmail.com', '5561981163324', '1.2.3.4')
+    dados = _prefill(monkeypatch, s, f"/pay/{PRODUTO}?musica={musica['token']}", PLANO_JUNTO)
+    assert dados == {'email': 'ana@gmail.com', 'whatsapp': '5561981163324'}

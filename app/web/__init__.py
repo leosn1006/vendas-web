@@ -122,7 +122,7 @@ def checkout(produto_id):
             # pendente→retomar pix, que o JS de checkout.html já sabe fazer.
             from web.links import link_checkout
             resp = redirect(link_checkout(produto_id, plano, pedido=pedido_id_retomar, oferta=oferta,
-                                          musica=request.args.get('musica')))
+                                          musica=request.args.get('musica'), compra=request.args.get('compra')))
             resp.set_cookie(f'pedido_web_{produto_id}', str(pedido_id_retomar), max_age=COOKIE_MAX_AGE_FUNIL)
             return resp
         pedido_id_inicial = rastrear_visita_funil(request, produto_id, estado_novo=1003)
@@ -148,13 +148,21 @@ def checkout(produto_id):
 
 def _prefill_musica(plano):
     """Produto Música: o e-mail e o WhatsApp que ela já deu no quiz (a música do link ?musica=), para não digitar
-    de novo.
+    de novo. Clipe comprado depois (plano complemento): nome, e-mail e WhatsApp de quem comprou, só com a assinatura
+    que o botão da área da compra põe no link (?compra=) — o token sozinho também está com quem ganhou o presente.
     Outros produtos não são afetados."""
-    from musica.dominio.recursos import plano_vende_musica
+    from musica.dominio.recursos import plano_vende_complemento, plano_vende_musica
     token = request.args.get('musica') or ''
     if not plano_vende_musica(plano) or not re.fullmatch(r'[0-9a-f]{32}', token):
         return {}
     import logging
+    if plano_vende_complemento(plano):
+        try:
+            from musica.integracao import dados_do_comprador
+            return dados_do_comprador(request.args.get('compra') or '', token)
+        except Exception as e:
+            logging.getLogger(__name__).error(f"[WEB-CHECKOUT] Erro ao preencher o checkout do clipe: {e}")
+            return {}
     try:   # lembretes: esta música chegou no checkout (uma falha aqui não pode tirar o preenchimento)
         from musica.integracao import checkout_aberto
         checkout_aberto(token)
@@ -302,7 +310,8 @@ def checkout_v2(produto_id):
                     logging.getLogger(__name__).error(f"[CONTRIBUICAO] Erro no marco checkout_em da entrega {pedido_origem_id}: {e}")
             from web.links import link_checkout
             resp = redirect(link_checkout(produto_id, plano, v2=True, pedido=pedido_id_retomar, ref=ref_guid,
-                                          oferta=oferta, musica=request.args.get('musica')))
+                                          oferta=oferta, musica=request.args.get('musica'),
+                                          compra=request.args.get('compra')))
             resp.set_cookie(f'pedido_web_v2_{produto_id}', str(pedido_id_retomar), max_age=COOKIE_MAX_AGE_FUNIL)
             return resp
         pedido_id_inicial = rastrear_visita_funil(request, produto_id, estado_novo=1003, cookie_prefixo='pedido_web_v2')

@@ -8,9 +8,10 @@ from urllib.parse import urlencode
 
 
 def link_checkout(produto_id, plano: dict | None = None, *, v2: bool = False, pedido=None, ref=None,
-                  oferta=None, musica=None) -> str:
-    """'/pay/<id>' (ou '/pay2/<id>') com, nesta ordem, pedido, ref, plano (só se não for o padrão), oferta e
-    musica (token da música que o produto Música vende). `plano`: dict com 'slug' e 'padrao' (None = o padrão)."""
+                  oferta=None, musica=None, compra=None) -> str:
+    """'/pay/<id>' (ou '/pay2/<id>') com, nesta ordem, pedido, ref, plano (só se não for o padrão), oferta,
+    musica (token da música que o produto Música vende) e compra (código da área da compra: o clipe comprado depois
+    abre o checkout com os dados de quem comprou). `plano`: dict com 'slug' e 'padrao' (None = o padrão)."""
     params = []
     if pedido:
         params.append(('pedido', pedido))
@@ -22,5 +23,7 @@ def link_checkout(produto_id, plano: dict | None = None, *, v2: bool = False, pe
         params.append(('oferta', oferta))
     if musica:
         params.append(('musica', musica))
+    if compra:
+        params.append(('compra', compra))
     caminho = f"/pay{'2' if v2 else ''}/{int(produto_id)}"
     return caminho + (f'?{urlencode(params)}' if params else '')

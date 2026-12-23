@@ -6,6 +6,8 @@ Depois de pagar: liberar_do_pedido (tasks.enviar_email_entrega) → compra (QR, 
                  → ajuste_da_compra/cliente_* (ela refaz a música uma vez, grátis)
 Rotinas:         manutencao (destravar, reconciliar), enviar_presentes, enviar_lembretes, limpar_antigas
 """
+import hashlib
+import hmac
 import html
 import json
 import logging
@@ -432,6 +434,39 @@ def musica_para_complemento(s, token, produto_id):
     if musica.get('clipe_pedido_id') or ANIMACAO in recursos or VIDEOCLIPE in recursos:
         raise Recusa('Esta música já tem o clipe. Veja a página da sua compra.')
     return musica
+
+
+VALIDADE_CODIGO_COMPRA = 3 * 24 * 3600   # o botão gera um novo a cada visita à área da compra
+
+
+def _assinatura_compra(token, expira) -> str:
+    msg = f'compra:{token}:{int(expira)}'.encode()
+    return hmac.new(config.SEGREDO_LINKS.encode(), msg, hashlib.sha256).hexdigest()[:24]
+
+
+def codigo_compra(token, agora=None) -> str:
+    """O `compra=` que o botão do clipe da área da compra põe no link do checkout: prova que o link saiu da área de
+    quem comprou (só quem tem o guid a abre) sem levar o guid, que abriria a área inteira. Vale 3 dias."""
+    expira = int((agora or time.time()) + VALIDADE_CODIGO_COMPRA)
+    return f'{expira}.{_assinatura_compra(token, expira)}'
+
+
+def comprador_para_checkout(s, codigo, token, agora=None) -> dict:
+    """Nome, e-mail e WhatsApp de QUEM COMPROU a música, para o checkout do clipe comprado depois já abrir preenchido.
+    Só com o `codigo_compra` desta música, ainda válido: o token sozinho não basta, porque ele vai também para quem
+    ganhou o presente (página do presente, QR). Os dados são do pedido que pagou a música — nunca os de quem ganhou
+    (presente_*). Não confere = {} (o checkout abre em branco). Só leitura."""
+    expira, _, assinatura = (codigo or '').partition('.')
+    if (config.SEGREDO_LINKS == config.SEGREDO_PADRAO   # segredo conhecido (repo público): qualquer um assinaria
+            or not token or not expira.isdigit() or int(expira) < (agora or time.time())
+            or not hmac.compare_digest(assinatura, _assinatura_compra(token, int(expira)))):
+        return {}
+    musica = s.repositorio.por_token(token)
+    pedido = s.repositorio.pedido_pago(musica['pedido_id']) if musica and musica['liberada_em'] else None
+    if not pedido:
+        return {}
+    return {'nome': pedido.get('contact_name') or '', 'email': pedido.get('email') or musica.get('email') or '',
+            'whatsapp': regras.celular_br(musica.get('whatsapp'))}
 
 
 def vincular_complemento(s, token, pedido_id, produto_id):

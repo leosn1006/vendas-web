@@ -284,6 +284,11 @@ sempre "animação 3D" — **nunca citar estúdio** (Disney, Pixar...).
   (`casos_de_uso.musica_para_complemento`) em vez da prévia, e liga o pedido à música por `musica_pedidos`.
   O pagamento passa por `_liberar_clipe_avulso`: marca `clipe_pedido_id` uma vez e **nunca** chama `marcar_liberada`
   (sem o falso "paga de novo"); um 2º Pix do clipe avisa a equipe para devolver. **Um clipe por música.**
+- **Checkout preenchido (desde 23/12/2026):** o botão leva também `&compra=<assinatura>` (`casos_de_uso.codigo_compra`,
+  HMAC da `SECRET_KEY`, vale 3 dias, gerada a cada visita à área). Com ela, o checkout abre com nome, e-mail e WhatsApp
+  de **quem comprou** (o pedido que pagou a música; nunca os `presente_*`), sem "Confirme seu e-mail". O token sozinho
+  não preenche nada: ele também está com quem ganhou (página do presente, QR). Até 23/12 o token trazia o e-mail e o
+  WhatsApp do quiz. O guid da área não vai no link (ele abre a área inteira). Sem `SECRET_KEY`, não preenche.
 - A área da compra e a página do presente leem os itens de **todos os pedidos pagos** da música
   (`recursos_da_musica`): os links do pedido da música e do pedido do clipe abrem a mesma área. O e-mail de entrega do
   pedido do clipe diz "falta escolher as fotos".

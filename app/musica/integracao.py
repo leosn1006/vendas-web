@@ -165,6 +165,12 @@ def dados_para_checkout(token: str) -> dict:
     return {'email': musica['email'] or '', 'whatsapp': regras.celular_br(musica.get('whatsapp'))} if musica else {}
 
 
+def dados_do_comprador(codigo: str, token: str) -> dict:
+    """Clipe comprado depois (plano complemento): nome, e-mail e WhatsApp de quem comprou a música, só com o `compra=`
+    que o botão da área da compra assina (casos_de_uso.comprador_para_checkout). {} = checkout em branco."""
+    return casos_de_uso.comprador_para_checkout(servicos(), codigo, token)
+
+
 def webhook_whatsapp(valor: dict) -> None:
     """Para o orquestrador: o `value` de um webhook da Meta vindo do número só de avisos da Música (status de
     entrega, toque no botão, mensagens — que são ignoradas)."""
