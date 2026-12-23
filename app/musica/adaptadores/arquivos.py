@@ -3,6 +3,8 @@
 storage/musica/<token>/completa/<n>.mp3   música inteira (só depois de paga)
 storage/musica/<token>/previa/<n>.mp3     trecho grátis
 storage/musica/<token>/video/             fotos/, letra.ass, videoclipe.mp4, capa.jpg
+storage/musica/<token>/clipe/             clipe animado: fotos/<papel>.jpg, retrato.jpg, roteiro.json, cenas/NN.jpg,
+                                          clipe.mp4, capa.jpg (fotos e cenas saem quando o clipe fica pronto)
 """
 import os
 import re
@@ -34,6 +36,15 @@ class Arquivos:
 
     def capa_video(self, token: str) -> Path:
         return self.pasta_video(token) / 'capa.jpg'
+
+    def pasta_clipe(self, token: str) -> Path:
+        return self.pasta(token) / 'clipe'
+
+    def clipe(self, token: str) -> Path:
+        return self.pasta_clipe(token) / 'clipe.mp4'
+
+    def capa_clipe(self, token: str) -> Path:
+        return self.pasta_clipe(token) / 'capa.jpg'
 
     def copiar_audios(self, de_token: str, para_token: str, numeros) -> None:
         """Admin "refazer a música": as versões completas e as prévias do rascunho passam para a música da cliente.

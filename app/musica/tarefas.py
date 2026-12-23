@@ -35,6 +35,12 @@ def fazer_video(musica_id):
     casos_de_uso.fazer_video(_s(), musica_id)
 
 
+@shared_task(name='musica.fazer_clipe')
+def fazer_clipe(musica_id):
+    from musica import casos_de_uso
+    casos_de_uso.fazer_clipe(_s(), musica_id)
+
+
 @shared_task(name='musica.enviar_presentes')
 def enviar_presentes():
     from musica import casos_de_uso

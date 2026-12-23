@@ -7,6 +7,7 @@ Depois de pagar: liberar_do_pedido (tasks.enviar_email_entrega) → compra (QR, 
 Rotinas:         manutencao (destravar, reconciliar), enviar_presentes, enviar_lembretes, limpar_antigas
 """
 import html
+import json
 import logging
 import shutil
 import tempfile
@@ -16,7 +17,7 @@ from datetime import datetime, timedelta
 
 from musica import config, idiomas, links, mensagens
 from musica.portas import EmailNaoSaiu, ErroPassageiro
-from musica.dominio import legenda, regras
+from musica.dominio import clipe, legenda, regras
 from musica.dominio import modelos as m_
 from musica.dominio import quiz as _quiz
 from musica.dominio.quiz import MAX_LETRAS_LEMBRANCAS
@@ -1034,6 +1035,239 @@ def lembrar_fotos_do_video(s) -> int:
     return enviados
 
 
+# ============================================================ clipe animado
+# docs/MUSICA.md "Clipe animado": retrato 3D das fotos dela → tempo das linhas → roteiro → uma imagem por cena (em
+# paralelo, com o gerador de reserva) → montagem. Na fila baixa (a montagem ocupa o processador ~3,5 min).
+# Retomada sem pagar de novo: o retrato, o roteiro e cada cena ficam no disco até o clipe ficar pronto; a tarefa pula
+# o que já existe.
+
+CLIPE_PARADO_MINUTOS = 30   # sem batimento há 30 min (o retrato sozinho pode esperar ~16 min num fal lento)
+
+
+def _batimento(s, musica_id):
+    """A tarefa está viva: renova atualizado_em (a manutenção só retoma o clipe parado há CLIPE_PARADO_MINUTOS)."""
+    try:
+        s.repositorio.atualizar(musica_id, atualizado_em=_agora())
+    except Exception:
+        logger.exception(f'[MUSICA] Batimento do clipe #{musica_id} falhou')
+
+
+def _custo_clipe(s, musica, motivo, etapa, gerador, quantidade, unidade):
+    """musica_geracoes (custo no ROI). Nunca derruba o clipe: sem a linha, só o ROI fica menor."""
+    try:
+        s.repositorio.registrar_custo(musica['id'], musica['produto_id'], motivo, etapa, gerador, quantidade, unidade)
+    except Exception:
+        logger.exception(f"[MUSICA] Custo do clipe #{musica['id']} ({etapa}) não foi gravado")
+
+
+def _imagem_com_reserva(s, prompt, referencias, destino, retrato=False):
+    """Cada gerador em ordem (principal, reserva), config.CLIPE_TENTATIVAS vezes cada. Devolve o nome do gerador que
+    fez a imagem, ou None se nenhum conseguiu (fora do ar, conteúdo recusado). Nunca levanta (roda em threads)."""
+    for gerador in s.imagens:
+        for tentativa in range(1, config.CLIPE_TENTATIVAS + 1):
+            try:
+                gerador.imagem(prompt, referencias, destino, retrato=retrato)
+                return gerador.nome
+            except Exception as erro:
+                logger.warning(f'[MUSICA] Imagem do clipe ({gerador.nome}, tentativa {tentativa}) falhou: '
+                               f'{str(erro)[:200]}')
+    return None
+
+
+def _clipe_falhou(s, musica, motivo, alertar_equipe=True):
+    s.repositorio.atualizar(musica['id'], clipe_status='erro', clipe_erro=motivo[:500])
+    logger.warning(f"[MUSICA] Clipe animado da música #{musica['id']} falhou: {motivo}")
+    if alertar_equipe:
+        s.notificador.equipe(f"Clipe animado da música #{musica['id']} falhou: {motivo}")
+
+
+def _roteiro_do_clipe(s, musica, motivo, mp3, quem):
+    """Etapas 2–4: o tempo das linhas, o plano das cenas e a descrição de cada uma. Devolve {duracao, cenas}."""
+    idioma = _idioma(musica)
+    duracao = s.montador_clipe.duracao(mp3)
+    linhas = legenda.linhas_da_letra(musica['letra_suno'])
+    frases = []
+    if s.transcritor_clipe:
+        try:
+            palavras = s.transcritor_clipe.palavras(mp3, ' '.join(linhas), idiomas.cfg(idioma)['whisper'])
+            _custo_clipe(s, musica, motivo, 'whisper', 'openai:whisper-1', round(duracao / 60, 3), 'minuto')
+            frases = legenda.encaixar(linhas, palavras)
+        except Exception:
+            logger.exception(f"[MUSICA] Transcrição do clipe #{musica['id']} falhou")
+        if len(frases) < len(linhas) / 2:
+            s.notificador.equipe(f"Clipe animado da música #{musica['id']}: só {len(frases)} de {len(linhas)} linhas "
+                                 "com tempo; as imagens foram espalhadas por igual (conferir a sincronia)")
+    if len(frases) < len(linhas) / 2:
+        frases = clipe.distribuir_por_igual(linhas, duracao)
+    blocos, intro = clipe.planejar_cenas(frases, duracao)
+    historia = json.dumps({k: v for k, v in (musica['respostas'] or {}).items() if isinstance(v, str)},
+                          ensure_ascii=False)
+    pedido = clipe.pedido_do_roteiro(historia, musica.get('letra_exibicao') or musica['letra_suno'], blocos, intro,
+                                     quem)
+    ultimo_erro = None
+    for _ in range(2):
+        try:
+            resposta, entrada, saida = s.roteirista.roteiro(pedido, blocos, intro)
+        except Exception as erro:
+            ultimo_erro = erro
+            logger.exception(f"[MUSICA] Roteiro do clipe #{musica['id']} falhou")
+            continue
+        _custo_clipe(s, musica, motivo, 'roteiro', s.roteirista.nome, entrada, 'token_entrada')
+        _custo_clipe(s, musica, motivo, 'roteiro', s.roteirista.nome, saida, 'token_saida')
+        return {'duracao': duracao, 'cenas': clipe.cenas_do_roteiro(resposta, blocos, intro, duracao)}
+    raise m_.ErroVideo(f'roteiro: {ultimo_erro}')
+
+
+def fazer_clipe(s, musica_id):
+    """Tarefa (fila baixa): o clipe animado inteiro da música em clipe_status 'fazendo'."""
+    musica = s.repositorio.por_id(musica_id)
+    if not musica or musica.get('clipe_status') != 'fazendo':
+        return
+    if not s.imagens or not s.montador_clipe or not s.roteirista:
+        _clipe_falhou(s, musica, 'clipe animado sem gerador configurado')
+        return
+    # A espera na fila não conta como "parada" (manutenção: CLIPE_PARADO_MINUTOS sem mudança); cada etapa e cada
+    # cena renovam o batimento, para um clipe lento nunca ser retomado em dobro (cenas pagas duas vezes).
+    _batimento(s, musica_id)
+    token, idioma, respostas = musica['token'], _idioma(musica), musica['respostas']
+    motivo = 'clipe_refeito' if musica.get('clipe_pronto_em') else 'clipe'
+    pasta = s.arquivos.pasta_clipe(token)
+    para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
+
+    # 1. retrato (referência de todas as cenas)
+    retrato, arquivo_quem = pasta / 'retrato.jpg', pasta / 'personagens.txt'
+    if not retrato.exists():
+        fotos = [(papel, pasta / 'fotos' / f'{papel}.jpg') for papel in clipe.PAPEIS_FOTO]
+        fotos = [(papel, foto) for papel, foto in fotos if foto.exists()]
+        if not fotos:   # pasta apagada depois de agendar: ela manda as fotos de novo pela página
+            _clipe_falhou(s, musica, 'sem fotos', alertar_equipe=False)
+            return
+        quem = clipe.personagens([papel for papel, _ in fotos], para, respostas.get('de') or '')
+        feito = _imagem_com_reserva(s, clipe.prompt_do_retrato(quem), [foto for _, foto in fotos], retrato,
+                                    retrato=True)
+        if not feito:
+            _clipe_falhou(s, musica, 'o retrato não saiu em nenhum gerador (fora do ar ou foto recusada)')
+            return
+        _custo_clipe(s, musica, motivo, 'retrato', feito, 1, 'imagem')
+        arquivo_quem.write_text(quem, encoding='utf-8')
+        _batimento(s, musica_id)
+    quem = arquivo_quem.read_text(encoding='utf-8') if arquivo_quem.exists() else para
+
+    # 2–4. tempo das linhas + roteiro (guardado: a retomada não paga de novo)
+    mp3 = s.arquivos.completa(token, musica.get('clipe_versao') or 1)
+    arquivo_roteiro = pasta / 'roteiro.json'
+    try:
+        if arquivo_roteiro.exists():
+            plano = json.loads(arquivo_roteiro.read_text(encoding='utf-8'))
+        else:
+            plano = _roteiro_do_clipe(s, musica, motivo, mp3, quem)
+            arquivo_roteiro.write_text(json.dumps(plano, ensure_ascii=False, indent=1), encoding='utf-8')
+    except Exception as erro:
+        logger.exception(f'[MUSICA] Roteiro do clipe #{musica_id} falhou')
+        _clipe_falhou(s, musica, f'roteiro: {erro}')
+        return
+    cenas, duracao = plano['cenas'], plano['duracao']
+    _batimento(s, musica_id)
+
+    # 5. cenas em paralelo; o custo é gravado aqui (thread principal), conforme cada uma termina
+    pasta_cenas = pasta / 'cenas'
+    pendentes = [(i, c) for i, c in enumerate(cenas) if i and not (pasta_cenas / f'{i:02d}.jpg').exists()]
+    usados, falhas = {}, 0
+    if pendentes:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max(1, min(config.CLIPE_PARALELO, len(pendentes)))) as execucao:
+            futuros = [execucao.submit(_imagem_com_reserva, s, clipe.prompt_da_cena(c['prompt']), [retrato],
+                                       pasta_cenas / f'{i:02d}.jpg') for i, c in pendentes]
+            for futuro in as_completed(futuros):
+                nome = futuro.result()
+                _batimento(s, musica_id)
+                if nome:
+                    _custo_clipe(s, musica, motivo, 'cena', nome, 1, 'imagem')
+                    usados[nome] = usados.get(nome, 0) + 1
+                else:
+                    falhas += 1
+    if falhas * 2 > len(cenas) - 1:   # gerador fora do ar: um clipe de imagens repetidas não serve (as feitas ficam)
+        _clipe_falhou(s, musica, f'{falhas} de {len(cenas) - 1} cenas não saíram')
+        return
+
+    # 6. montagem: cena que falhou repete a anterior
+    arquivos, anterior = [], retrato
+    for i, c in enumerate(cenas):
+        imagem = retrato if i == 0 else pasta_cenas / f'{i:02d}.jpg'
+        anterior = imagem if imagem.exists() else anterior
+        arquivos.append((anterior, float(c['inicio'])))
+    _batimento(s, musica_id)
+    try:
+        s.montador_clipe.montar(arquivos, mp3, duracao, s.arquivos.clipe(token),
+                                idiomas.texto(idioma, 'clipe.titulo', para=para))
+        s.montador_clipe.capa(retrato, s.arquivos.capa_clipe(token))
+    except Exception as erro:
+        logger.exception(f'[MUSICA] Montagem do clipe #{musica_id} falhou')
+        _clipe_falhou(s, musica, f'montagem: {erro}')
+        return
+    gerador = max(usados, key=usados.get) if usados else musica.get('clipe_gerador')
+    s.repositorio.atualizar(musica_id, clipe_status='pronto', clipe_erro=None, clipe_gerador=gerador,
+                            clipe_pronto_em=musica.get('clipe_pronto_em') or _agora())
+    # Só o mp4, a capa, o retrato e o roteiro ficam (o retrato sai aos DIAS_TROCAR_FOTOS_CLIPE: limpeza)
+    shutil.rmtree(pasta / 'fotos', ignore_errors=True)
+    shutil.rmtree(pasta_cenas, ignore_errors=True)
+
+
+def refazer_clipe(s, musica_id, manter_retrato=True) -> bool:
+    """Admin, música refeita/ajustada ou troca de fotos: apaga o roteiro e as cenas (e o retrato, sem
+    `manter_retrato`) e agenda de novo. False se já está sendo feito ou se não há como (sem retrato e sem fotos)."""
+    musica = s.repositorio.por_id(musica_id)
+    if not musica:
+        return False
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    tem_fotos = any((pasta / 'fotos').glob('*.jpg'))
+    if not tem_fotos and not (manter_retrato and (pasta / 'retrato.jpg').exists()):
+        return False   # nada apagado: o clipe pronto continua refazível pelo retrato
+    # Antes de apagar qualquer coisa: com outro clipe em andamento, o retrato dele não pode sumir no meio
+    if not s.repositorio.comecar_clipe(musica_id, clipe_erro=None, clipe_limpo_em=None):
+        return False
+    if not manter_retrato:
+        (pasta / 'retrato.jpg').unlink(missing_ok=True)
+        (pasta / 'personagens.txt').unlink(missing_ok=True)
+    (pasta / 'roteiro.json').unlink(missing_ok=True)
+    shutil.rmtree(pasta / 'cenas', ignore_errors=True)
+    s.agenda.fazer_clipe(musica_id)
+    return True
+
+
+def limpar_clipes(s) -> int:
+    """Limpeza diária (LGPD: as fotos são só para o clipe): DIAS_TROCAR_FOTOS_CLIPE depois do clipe pronto (ou do
+    erro), saem as fotos, o retrato, as cenas e o roteiro — fica só o mp4 e a capa. Depois disso, trocar as fotos ou
+    refazer o clipe pede as fotos de novo."""
+    limpos = 0
+    for item in s.repositorio.clipes_para_limpar(config.DIAS_TROCAR_FOTOS_CLIPE):
+        musica = s.repositorio.por_id(item['id'])
+        if not musica or musica.get('clipe_status') not in ('pronto', 'erro'):
+            continue   # voltou a ser feito entre a consulta e agora
+        pasta = s.arquivos.pasta_clipe(musica['token'])
+        for nome in ('fotos', 'cenas'):
+            shutil.rmtree(pasta / nome, ignore_errors=True)
+        for nome in ('retrato.jpg', 'personagens.txt', 'roteiro.json'):
+            (pasta / nome).unlink(missing_ok=True)
+        s.repositorio.atualizar(musica['id'], clipe_limpo_em=_agora())
+        limpos += 1
+    return limpos
+
+
+def _retomar_clipes(s) -> int:
+    """Manutenção: clipe em 'fazendo' parado (worker reiniciado no meio) — retoma uma vez, do ponto em que parou; se
+    parar de novo, erro e aviso à equipe."""
+    retomados = 0
+    for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS):
+        if musica.get('clipe_erro') != 'retomado':
+            s.repositorio.atualizar(musica['id'], clipe_erro='retomado')
+            s.agenda.fazer_clipe(musica['id'])
+        else:
+            _clipe_falhou(s, s.repositorio.por_id(musica['id']) or musica, 'o clipe parou duas vezes')
+        retomados += 1
+    return retomados
+
+
 # =================================================================== rotinas
 
 def manutencao(s) -> dict:
@@ -1076,7 +1310,8 @@ def manutencao(s) -> dict:
     if liberadas:
         s.notificador.equipe(f'{liberadas} música(s) paga(s) só foram liberadas pela reconciliação')
     return {'letras_destravadas': letras, 'videos_destravados': videos, 'consultas': consultas, 'liberadas': liberadas,
-            'presentes': enviar_presentes(s), 'lembretes_fotos': _sem_derrubar(lembrar_fotos_do_video, s)}
+            'presentes': enviar_presentes(s), 'lembretes_fotos': _sem_derrubar(lembrar_fotos_do_video, s),
+            'clipes_retomados': _sem_derrubar(_retomar_clipes, s)}
 
 
 def _sem_derrubar(rotina, s, *args):
@@ -1608,7 +1843,8 @@ def limpar_antigas(s) -> dict:
         s.arquivos.apagar(musica['token'])
         s.repositorio.apagar(musica['id'])
         linhas += 1
-    resultado = {'arquivos_apagados': arquivos, 'linhas_apagadas': linhas}
+    resultado = {'arquivos_apagados': arquivos, 'linhas_apagadas': linhas,
+                 'clipes_limpos': _sem_derrubar(limpar_clipes, s)}
     if arquivos or linhas:
         logger.info(f'[MUSICA] Limpeza: {resultado}')
     return resultado

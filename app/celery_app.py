@@ -293,6 +293,7 @@ celery_app.conf.update(
         "musica.manutencao":                             {"queue": "normal"},
         "musica.lembretes":                              {"queue": "normal"},
         "musica.fazer_video":                            {"queue": "baixa"},
+        "musica.fazer_clipe":                            {"queue": "baixa"},
         "musica.limpeza":                                {"queue": "baixa"},
         # SMS (docs/SMS.md)
         "sms.enviar":                                    {"queue": "normal"},

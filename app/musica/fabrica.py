@@ -26,6 +26,12 @@ class Servicos:
     # A troca automática (casos_de_uso): os geradores em ordem e o disjuntor. Vazios (testes antigos): só `gerador`.
     geradores: list = field(default_factory=list)
     saude: portas.SaudeGerador | None = None
+    # Clipe animado: geradores de imagem em ordem (principal, reserva), roteirista, montagem e a transcrição (None
+    # quando o clipe é simulado: o Mac de dev não chama IA). Vazios nos testes antigos.
+    imagens: list = field(default_factory=list)
+    roteirista: portas.Roteirista | None = None
+    montador_clipe: portas.MontadorClipe | None = None
+    transcritor_clipe: portas.Transcritor | None = None
 
 
 def criar_gerador(nome: str) -> portas.GeradorMusica:
@@ -50,6 +56,29 @@ def criar_escritor() -> portas.EscritorLetra:
     return LetraOpenAI(config.MODELO_LETRA, config.ESFORCO_LETRA)
 
 
+def criar_gerador_imagem(nome: str) -> portas.GeradorImagem:
+    if nome.startswith('fal:'):
+        from musica.adaptadores.imagem_fal import GeradorImagemFal
+        return GeradorImagemFal(nome, config.FAL_API_KEY)
+    from musica.adaptadores.imagem_simulada import GeradorImagemSimulado
+    return GeradorImagemSimulado()
+
+
+def criar_roteirista() -> portas.Roteirista:
+    from musica.adaptadores.roteirista_openai import RoteiristaOpenAI, RoteiristaSimulado
+    if config.CLIPE_REAL and not config.LETRA_SIMULADA:
+        return RoteiristaOpenAI(config.MODELO_ROTEIRO)
+    return RoteiristaSimulado()
+
+
+def _transcritor_clipe() -> portas.Transcritor | None:
+    """O tempo das linhas do clipe (independe da legenda do vídeo de fotos). Só com o clipe real."""
+    if config.CLIPE_REAL and not config.LETRA_SIMULADA:
+        from musica.adaptadores.transcritor_openai import TranscritorOpenAI
+        return TranscritorOpenAI()
+    return None
+
+
 @lru_cache(maxsize=1)
 def servicos() -> Servicos:
     from musica.adaptadores.agenda_celery import AgendaCelery
@@ -57,6 +86,7 @@ def servicos() -> Servicos:
     from musica.adaptadores.audio_ffmpeg import AudioFfmpeg
     from musica.adaptadores.notificador import Notificador
     from musica.adaptadores.repositorio_mysql import RepositorioMysql
+    from musica.adaptadores.clipe_ffmpeg import ClipeFfmpeg
     from musica.adaptadores.video_ffmpeg import VideoFfmpeg
 
     transcritor = None
@@ -88,4 +118,8 @@ def servicos() -> Servicos:
         estilos=idiomas.estilos(idiomas.IDIOMA_PADRAO),
         geradores=geradores,
         saude=SaudeGerador(config.DISJUNTOR_FALHAS, config.DISJUNTOR_MINUTOS),
+        imagens=[criar_gerador_imagem(nome) for nome in config.CLIPE_GERADORES],
+        roteirista=criar_roteirista(),
+        montador_clipe=ClipeFfmpeg(),
+        transcritor_clipe=_transcritor_clipe(),
     )

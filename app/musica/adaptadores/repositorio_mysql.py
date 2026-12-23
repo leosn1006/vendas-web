@@ -85,6 +85,30 @@ class RepositorioMysql:
         return db.execute_query(f"UPDATE musicas SET video_status = 'fazendo'{colunas} WHERE id = %s AND {condicao}",
                                 (*campos.values(), musica_id), return_rowcount=True) == 1
 
+    def comecar_clipe(self, musica_id, **campos):
+        """clipe_status = 'fazendo' (+ campos) só se o clipe não estiver sendo feito: duas tarefas ao mesmo tempo
+        pagariam as cenas em dobro e estragariam o mesmo arquivo."""
+        colunas = ''.join(f', {nome} = %s' for nome in campos)   # nomes vêm do código, nunca do usuário
+        return db.execute_query(f"UPDATE musicas SET clipe_status = 'fazendo'{colunas} WHERE id = %s "
+                                "AND (clipe_status IS NULL OR clipe_status <> 'fazendo')",
+                                (*campos.values(), musica_id), return_rowcount=True) == 1
+
+    def clipes_parados(self, minutos):
+        """Clipes animados em 'fazendo' sem mudança há mais de `minutos` (o clipe leva ~5 min)."""
+        linhas = db.execute_query("SELECT id, clipe_erro FROM musicas WHERE clipe_status = 'fazendo' "
+                                  "AND atualizado_em < NOW() - INTERVAL %s MINUTE LIMIT 50", (minutos,),
+                                  fetch_all=True) or []
+        return [dict(l) for l in linhas]
+
+    def clipes_para_limpar(self, dias):
+        """Clipes prontos (ou com erro) há mais de `dias`, cujas fotos e retrato ainda não saíram."""
+        linhas = db.execute_query(
+            """SELECT id FROM musicas WHERE clipe_limpo_em IS NULL
+                 AND ((clipe_status = 'pronto' AND clipe_pronto_em < NOW() - INTERVAL %s DAY)
+                   OR (clipe_status = 'erro' AND atualizado_em < NOW() - INTERVAL %s DAY))
+               LIMIT 500""", (dias, dias), fetch_all=True) or []
+        return [dict(l) for l in linhas]
+
     def registrar_geracao(self, musica_id, produto_id, job_id, motivo, creditos, gerador=None):
         """Um pedido de geração ao gerador (custo no ROI; sem FK: a música pode ser apagada, o custo fica), com o
         gerador que aceitou ('apiframe:mureka'...) e os créditos dele."""

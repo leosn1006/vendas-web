@@ -72,3 +72,7 @@ class ErroLetra(Exception):
 
 class ErroVideo(Exception):
     """Não deu para montar o videoclipe."""
+
+
+class ErroImagem(Exception):
+    """O gerador de imagem do clipe animado não entregou (fora do ar, recusou o conteúdo, demorou demais)."""

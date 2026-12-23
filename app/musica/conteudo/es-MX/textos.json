@@ -496,6 +496,11 @@
     "titulo_padrao": "Una canción de regalo"
   },
 
+  "clipe": {
+    "_como_usar": "Clipe animado 3D (dominio/clipe.py, adaptadores/clipe_ffmpeg.py): o título na introdução do clipe.",
+    "titulo": "Para {para}"
+  },
+
   "emails": {
     "_como_usar": "E-mails do pós-compra no México (mensagens.py usa estes; o Brasil usa os textos do próprio mensagens.py). {marcas} = valores escapados; <b> permitido.",
     "alguem_especial": "Alguien especial",

@@ -11,12 +11,16 @@
 --      clipe_fotos_trocadas    1 = já usou a troca de fotos grátis (uma, até 7 dias depois de pronto)
 --      clipe_pronto_em, clipe_avisado_em (e-mail "ficou pronto"), clipe_lembrete_em (e-mail "esperando as fotos")
 --      clipe_gerador           o gerador de imagem das cenas (fal:muse-image-2 | fal:gpt-image-2 | simulado)
+--      clipe_versao            a versão da música (1 ou 2) que o clipe usa
+--      clipe_limpo_em          fotos e retrato apagados (limpeza diária, DIAS_TROCAR_FOTOS_CLIPE depois de pronto)
 -- 2) musica_geracoes vira o custo de toda chamada paga da Música, não só do Apiframe:
 --      etapa       musica (Apiframe, como antes) | retrato | roteiro | cena | whisper
 --      quantidade  + unidade (credito | imagem | token_entrada | token_saida | minuto): o ROI multiplica pelo preço da
 --                  configuração (custos_variaveis.py); nada gravado em reais. O fornecedor é o prefixo de `gerador`.
 --      As linhas antigas: etapa musica, quantidade = creditos, unidade credito.
--- 3) Catálogo e planos (produto "Música de Presente", Brasil), todos INATIVOS — o Leo ativa no admin:
+-- 3) Catálogo e planos (produto "Música de Presente", Brasil), todos INATIVOS. ⚠️ NÃO ATIVAR antes do código da área
+--    da compra (fotos do clipe) e da compra depois (liberação do 'clipe-avulso') estar em produção: sem ele, quem
+--    pagar recebe só a música. O Leo ativa no admin depois do teste real:
 --      entregável recurso 'animacao'
 --      plano 'clipe'        "Música + Clipe animado" R$ 29,90 (música + animação; os mesmos order bumps do plano
 --                           'videoclipe'). Ao ativar, desativar o 'videoclipe' no admin (não apagar: pedidos antigos).
@@ -39,6 +43,15 @@ SET @sql = IF(@tem = 0, 'ALTER TABLE musicas
     ADD COLUMN clipe_lembrete_em DATETIME NULL COMMENT ''E-mail "seu clipe está esperando as fotos"'',
     ADD COLUMN clipe_gerador VARCHAR(30) COLLATE utf8mb4_unicode_ci NULL COMMENT ''Gerador das cenas do clipe'',
     ADD KEY idx_musicas_clipe_pedido (clipe_pedido_id)',
+    'SELECT 1');
+PREPARE p FROM @sql; EXECUTE p; DEALLOCATE PREPARE p;
+
+-- Colunas que entraram depois do primeiro rascunho desta migration: cada uma com a sua checagem.
+SET @tem = (SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'musicas' AND COLUMN_NAME = 'clipe_versao');
+SET @sql = IF(@tem = 0, 'ALTER TABLE musicas
+    ADD COLUMN clipe_versao TINYINT NULL COMMENT ''Versão da música (1 ou 2) usada no clipe'',
+    ADD COLUMN clipe_limpo_em DATETIME NULL COMMENT ''Fotos e retrato do clipe apagados (limpeza, LGPD)''',
     'SELECT 1');
 PREPARE p FROM @sql; EXECUTE p; DEALLOCATE PREPARE p;
 

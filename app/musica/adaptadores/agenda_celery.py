@@ -14,6 +14,9 @@ class AgendaCelery:
     def fazer_video(self, musica_id):
         celery_app.send_task('musica.fazer_video', args=[musica_id])
 
+    def fazer_clipe(self, musica_id):
+        celery_app.send_task('musica.fazer_clipe', args=[musica_id])
+
     def enviar_presentes(self):
         celery_app.send_task('musica.enviar_presentes')
 

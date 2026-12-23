@@ -39,7 +39,7 @@ def _pedido(s, musica, pedido_id, estado_id, dias_atras):
 def test_apaga_so_os_arquivos_da_nao_paga_com_mais_de_7_dias(s):
     velha = _musica(s, 8)
     resultado = uc.limpar_antigas(s)
-    assert resultado == {'arquivos_apagados': 1, 'linhas_apagadas': 0}
+    assert resultado == {'arquivos_apagados': 1, 'linhas_apagadas': 0, 'clipes_limpos': 0}
     assert not _tem_arquivos(s, velha)
     depois = s.repositorio.por_id(velha['id'])   # a linha fica (funil, origem das vendas) até os 90 dias
     assert depois is not None and depois['arquivos_apagados_em'] is not None
@@ -76,7 +76,7 @@ def test_pedido_antigo_nao_pago_nao_segura_e_rascunho_usado_sai(s):
 def test_segunda_rodada_nao_apaga_mais_nada(s):
     _musica(s, 8)
     assert uc.limpar_antigas(s)['arquivos_apagados'] == 1
-    assert uc.limpar_antigas(s) == {'arquivos_apagados': 0, 'linhas_apagadas': 0}
+    assert uc.limpar_antigas(s) == {'arquivos_apagados': 0, 'linhas_apagadas': 0, 'clipes_limpos': 0}
 
 
 def test_lotes_repetem_ate_acabar_e_respeitam_o_teto(s, monkeypatch):

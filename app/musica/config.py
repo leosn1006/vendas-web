@@ -134,6 +134,37 @@ LEGENDA_VIDEO = os.getenv('MUSICA_LEGENDA_VIDEO', '1') == '1'
 # a qualquer hora (dez/2026: quem não faz o vídeo logo não volta; antes eram 24 h).
 VIDEO_LEMBRETE_FOTOS_HORAS = _int('MUSICA_VIDEO_LEMBRETE_FOTOS_HORAS', 2)
 
+# Clipe animado 3D (docs/MUSICA.md "Clipe animado"): geradores de imagem em ordem (principal, reserva). Fora da
+# produção, só 'simulado' — a não ser com MUSICA_CLIPE_PERMITIR_REAL=1 (o servidor de teste): o Mac de dev não pode
+# chamar serviços de IA (o antivírus da empresa derruba o Docker). Com 'simulado', o roteiro também é simulado e a
+# transcrição não roda (as linhas ficam espalhadas por igual).
+def _geradores_clipe() -> list[str]:
+    validos = {'fal:muse-image-2', 'fal:gpt-image-2', 'simulado'}
+    padrao = 'fal:muse-image-2,fal:gpt-image-2' if _eh_producao() else 'simulado'
+    lista = [g.strip().lower() for g in (os.getenv('MUSICA_CLIPE_GERADORES') or padrao).split(',') if g.strip()]
+    invalidos = [g for g in lista if g not in validos]
+    if invalidos:
+        logging.getLogger(__name__).error(f'[MUSICA] MUSICA_CLIPE_GERADORES com nome inválido ({invalidos}): ignorados')
+    lista = [g for g in lista if g in validos] or ['simulado']
+    if not _eh_producao() and os.getenv('MUSICA_CLIPE_PERMITIR_REAL', '0') != '1' and lista != ['simulado']:
+        logging.getLogger(__name__).warning('[MUSICA] Clipe animado fora da produção: só o simulado '
+                                            '(MUSICA_CLIPE_PERMITIR_REAL=1 libera)')
+        lista = ['simulado']
+    return lista
+
+
+def _eh_producao() -> bool:
+    return (os.getenv('AMBIENTE') or 'producao').strip().lower() in ('producao', 'produção')
+
+
+CLIPE_GERADORES = _geradores_clipe()
+CLIPE_REAL = CLIPE_GERADORES != ['simulado']
+FAL_API_KEY = os.getenv('FAL_API_KEY', '')
+MODELO_ROTEIRO = os.getenv('MUSICA_MODELO_ROTEIRO', 'gpt-5.4-mini')
+CLIPE_PARALELO = _int('MUSICA_CLIPE_PARALELO', 25)        # cenas pedidas ao mesmo tempo
+CLIPE_TENTATIVAS = 2                                       # por cena em cada gerador, antes da reserva
+DIAS_TROCAR_FOTOS_CLIPE = _int('MUSICA_DIAS_TROCAR_FOTOS_CLIPE', 7)   # troca grátis e retrato guardado
+
 # Anti-robô (Cloudflare Turnstile, opcional).
 TURNSTILE_SITE_KEY = os.getenv('TURNSTILE_SITE_KEY', '')
 TURNSTILE_SECRET = os.getenv('TURNSTILE_SECRET', '')

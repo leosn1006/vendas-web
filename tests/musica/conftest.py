@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from musica import config  # noqa: E402
 from musica.adaptadores.arquivos import Arquivos  # noqa: E402
 from musica.adaptadores.gerador_simulado import GeradorSimulado  # noqa: E402
+from musica.adaptadores.imagem_simulada import GeradorImagemSimulado  # noqa: E402
 from musica.adaptadores.letra_openai import LetraSimulada  # noqa: E402
+from musica.adaptadores.roteirista_openai import RoteiristaSimulado  # noqa: E402
 from musica.adaptadores.transcritor_openai import DitadoSimulado  # noqa: E402
 from musica.fabrica import Servicos  # noqa: E402
 
@@ -58,6 +60,9 @@ class RepositorioMemoria:
             'rascunho_de': None, 'rascunho_usado_em': None, 'refeita_em': None,
             'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0, 'origem': origem,
             'arquivos_apagados_em': None,
+            'clipe_status': None, 'clipe_erro': None, 'clipe_pedido_id': None, 'clipe_consentimento_em': None,
+            'clipe_fotos_trocadas': 0, 'clipe_pronto_em': None, 'clipe_avisado_em': None, 'clipe_lembrete_em': None,
+            'clipe_gerador': None, 'clipe_versao': None, 'clipe_limpo_em': None,
         }
         return dict(self.musicas[mid])
 
@@ -169,6 +174,21 @@ class RepositorioMemoria:
 
     def marcar_medicao(self, musica_id, **campos):
         self.musicas[musica_id].update(campos)
+
+    def comecar_clipe(self, musica_id, **campos):
+        if self.musicas[musica_id].get('clipe_status') == 'fazendo':
+            return False
+        self.musicas[musica_id].update(campos, clipe_status='fazendo')
+        return True
+
+    def clipes_para_limpar(self, dias):
+        limite = (self.agora or datetime.now()) - timedelta(days=dias)
+        return [{'id': m['id']} for m in self.musicas.values() if not m.get('clipe_limpo_em')
+                and m.get('clipe_status') in ('pronto', 'erro') and (m.get('clipe_pronto_em') or limite) < limite]
+
+    def clipes_parados(self, minutos):
+        return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro')} for m in self.musicas.values()
+                if m.get('clipe_status') == 'fazendo' and m.get('_parado')]
 
     def comecar_video(self, musica_id, nunca_comecou=False, **campos):
         status = self.musicas[musica_id]['video_status']
@@ -406,6 +426,9 @@ class AgendaMemoria:
     def fazer_video(self, musica_id):
         self.chamadas.append(('video', musica_id))
 
+    def fazer_clipe(self, musica_id):
+        self.chamadas.append(('clipe', musica_id))
+
     def enviar_presentes(self):
         self.chamadas.append(('presentes',))
 
@@ -507,6 +530,29 @@ class VideoFalso:
         saida.write_bytes(b'mp4')
 
 
+class MontadorClipeFalso:
+    """Montagem do clipe sem ffmpeg: guarda o que recebeu e escreve um mp4 de mentira."""
+
+    def __init__(self, duracao=150.0):
+        self._duracao, self.montados, self.falhar = duracao, [], False
+
+    def preparar_foto(self, origem, destino):
+        destino.write_bytes(origem.read())
+
+    def duracao(self, mp3):
+        return self._duracao
+
+    def montar(self, cenas, mp3, duracao, saida, titulo):
+        if self.falhar:
+            raise RuntimeError('ffmpeg falhou')
+        self.montados.append({'cenas': list(cenas), 'mp3': mp3, 'duracao': duracao, 'titulo': titulo})
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_bytes(b'mp4')
+
+    def capa(self, origem, destino):
+        destino.write_bytes(b'jpg')
+
+
 @pytest.fixture
 def s(tmp_path):
     return Servicos(
@@ -522,6 +568,9 @@ def s(tmp_path):
         arquivos=Arquivos(tmp_path),
         instrucoes_letra='instruções',
         estilos=json.loads((PASTA_CONTEUDO / 'pt-BR' / 'estilos.json').read_text(encoding='utf-8')),
+        imagens=[GeradorImagemSimulado()],
+        roteirista=RoteiristaSimulado(),
+        montador_clipe=MontadorClipeFalso(),
     )
 
 

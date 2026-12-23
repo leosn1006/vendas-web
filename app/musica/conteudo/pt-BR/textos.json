@@ -400,6 +400,11 @@
     "titulo_padrao": "Música de presente"
   },
 
+  "clipe": {
+    "_como_usar": "Clipe animado 3D (dominio/clipe.py, adaptadores/clipe_ffmpeg.py): o título na introdução do clipe.",
+    "titulo": "Para {para}"
+  },
+
   "legal": {
     "titulo_termos": "Termos de uso",
     "titulo_privacidade": "Política de privacidade",
