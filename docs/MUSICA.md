@@ -360,6 +360,37 @@ WHERE etapa <> 'musica' AND criado_em >= '2026-12-01' GROUP BY etapa, gerador, u
 contra o painel do fal, `du` da pasta) → arquivo da vitrine → no admin, ativar `clipe` e `clipe-avulso` e desativar
 `videoclipe`. Na 1ª semana: conversão da prévia antes e depois, vendas por plano, custo real por clipe, clipes em erro.
 
+## Qualidade da letra (dez/2026)
+
+Amostra de 20 letras de 20–23/12 (10 pagas, 10 não): nenhuma inventou fato, mas a **frase obrigatória** saía colada
+crua e com erro de digitação (10/20), o **refrão** era genérico, "Fulana, meu amor, meu bem" (~10/20), havia linhas
+forçadas pela rima ("manteiga derretida" lida como manteiga) e clichês repetidos entre músicas. Base de 7 dias: **15,4%
+das pagas e 6,2% das não pagas pediram para reescrever a letra**.
+
+Em vez de uma segunda chamada de IA (mais espera na tela e risco de estragar a métrica), as instruções ganharam regras
+(frase obrigatória corrigida e cantada no refrão/ponte, refrão com gancho, sentido antes da rima, expressões figuradas,
+clichês proibidos, só a ocasião escolhida, pedido de casamento, "ex" sem frieza e um exemplo de refrão bom × fraco).
+Elas ficam em `conteudo/<idioma>/instrucoes_letra_proposta.md` **até passarem na comparação** — o site continua lendo
+`instrucoes_letra.md`:
+1. no servidor: `docker compose exec app python -m musica.ferramentas.comparar_letras --ids <ids> --por-ocasiao 2`
+   (duas letras da OpenAI por música, escritas na hora com o mesmo modelo: uma com as instruções de hoje e outra com
+   as propostas; não grava nada no banco). Sai em `storage/musica/comparacao_letras/` o arquivo às cegas (A/B
+   sorteados) e a chave;
+2. ler às cegas: refrão com gancho e nome, linha sem sentido, lembrança esquecida, fato inventado, frase obrigatória
+   cantada e corrigida, clichê;
+3. se melhorar: a proposta vira o `instrucoes_letra.md` (nos dois idiomas) e o arquivo da proposta sai. Medir 7 dias
+   depois contra a base:
+
+```sql
+SELECT liberada_em IS NOT NULL AS paga, COUNT(*) AS musicas, SUM(ajustes_letra > 0) AS pediram_ajuste,
+       ROUND(100 * SUM(ajustes_letra > 0) / COUNT(*), 1) AS pct
+FROM musicas WHERE produto_id = 17 AND rascunho_de IS NULL AND letra_exibicao IS NOT NULL
+  AND criado_em >= NOW() - INTERVAL 7 DAY GROUP BY paga;
+```
+
+Para exportar letras com acento: `mysql --default-character-set=utf8mb4`. As amostras têm histórias das clientes:
+apagar depois de ler.
+
 ## Refazer a música de uma compra (admin, desde 29/10/2026)
 
 Quando a cliente pede mudança depois de pagar (letra, nome, pronúncia, voz…): **Admin → 🎵 Músicas vendidas**
