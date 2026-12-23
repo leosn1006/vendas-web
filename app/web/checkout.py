@@ -256,6 +256,30 @@ def _whatsapp_do_checkout(body: dict) -> str:
     return fone
 
 
+# Pedido de teste da equipe (Leo, Bruno): e-mail ou WhatsApp do checkout em CHECKOUT_CONTATOS_TESTE (no .env, nunca
+# no código — o repositório é público) paga R$ 1,00 por qualquer plano, sem bumps cobrados e em 1x no cartão.
+VALOR_PEDIDO_TESTE = 1.00
+
+
+def _email_normalizado(email) -> str:
+    """Minúsculo e sem o sufixo +algo (fulano+teste3@gmail.com = fulano@gmail.com). Vazio se não for e-mail."""
+    usuario, arroba, dominio = str(email or '').strip().lower().partition('@')
+    return f'{usuario.split("+")[0]}@{dominio}' if arroba and usuario and dominio else ''
+
+
+def _eh_contato_de_teste(body: dict) -> bool:
+    """E-mail OU WhatsApp do corpo está em CHECKOUT_CONTATOS_TESTE (separados por vírgula). O telefone dos dois lados
+    passa pela mesma normalização do checkout (DDI 55 e sem o 9º dígito): com ou sem +55, com ou sem o 9, bate."""
+    contatos = [c.strip() for c in os.getenv('CHECKOUT_CONTATOS_TESTE', '').split(',') if c.strip()]
+    if not contatos:
+        return False
+    emails = {_email_normalizado(c) for c in contatos if '@' in c} - {''}
+    fones = {_whatsapp_do_checkout({'whatsapp': c}) for c in contatos if '@' not in c} - {'', None}
+    email = _email_normalizado(body.get('email'))
+    fone = _whatsapp_do_checkout(body)
+    return bool(email and email in emails) or bool(fone and fone in fones)
+
+
 def _phone_number_id_do_produto(produto_id: int) -> str:
     from database import get_phone_number_id_produto
     return get_phone_number_id_produto(produto_id) or os.getenv('WHATSAPP_PHONE_NUMBER_ID', '')
@@ -298,6 +322,9 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
     if divergente:
         return divergente
     valor_principal = round(valor_principal - desconto, 2)
+    teste = _eh_contato_de_teste(body)
+    if teste:
+        desconto, valor_principal = 0, VALOR_PEDIDO_TESTE
 
     erro_musica = _erro_musica(plano, body, produto_id)
     if erro_musica:
@@ -305,6 +332,8 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
 
     # Bumps: nunca confiar em preço vindo do cliente — releitura pelos ids escolhidos.
     bump_rows = listar_bumps_validos(plano, body.get('bump_ids'))
+    if teste:
+        bump_rows = [{**b, 'preco_promocional': 0} for b in bump_rows]
     valor = valor_principal + sum(float(b['preco_promocional']) for b in bump_rows)
     phone_number_id = _phone_number_id_do_produto(produto_id)
     _phone = _whatsapp_do_checkout(body)
@@ -346,6 +375,8 @@ def gerar_pix(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
             video_id=body.get('video_id', ''),
             fbc=clique['fbc'] if clique else None,
         )
+    if teste:
+        logger.info(f'[WEB-CHECKOUT] Pedido #{pedido_id} de teste da equipe: Pix de R$ {valor:.2f}')
     _gravar_navegador(pedido_id)
     gravar_desconto_pedido(pedido_id, desconto)
     try:
@@ -771,15 +802,20 @@ def gerar_cartao(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
         if divergente:
             return {'aprovado': False, **divergente}
     valor_principal = round(valor_principal - desconto, 2)
+    teste = _eh_contato_de_teste(body)
+    if teste:
+        desconto, valor_principal = 0, VALOR_PEDIDO_TESTE
 
     erro_musica = _erro_musica(plano, body, produto_id)
     if erro_musica:
         return {'aprovado': False, **erro_musica}
 
     bump_rows = listar_bumps_validos(plano, body.get('bump_ids'))
+    if teste:
+        bump_rows = [{**b, 'preco_promocional': 0} for b in bump_rows]
     valor_original = valor_principal + sum(float(b['preco_promocional']) for b in bump_rows)
 
-    max_efetivo = parcelas_maximas_efetivas(valor_original, config_cartao['max_parcelas'])
+    max_efetivo = 1 if teste else parcelas_maximas_efetivas(valor_original, config_cartao['max_parcelas'])
     parcelas = max(1, min(int(body.get('parcelas', 1) or 1), max_efetivo))  # nunca confiar no client
     valor_total = calcular_total(valor_original, parcelas, config_cartao['parcelas_sem_juros'],
                                  float(config_cartao['taxa_juros_mensal']))
@@ -815,14 +851,17 @@ def gerar_cartao(body: dict, url_base: str = '', dns_origem: str = '') -> dict:
             placement=body.get('placement', ''), video_id=body.get('video_id', ''),
             fbc=clique['fbc'] if clique else None,
         )
+    if teste:
+        logger.info(f'[WEB-CHECKOUT] Pedido #{pedido_id} de teste da equipe: cartão de R$ {valor_total:.2f}')
     _gravar_navegador(pedido_id)
 
     # Nova tentativa no mesmo pedido (1006/1007): regrava o desconto (mesmo 0) e o item principal,
     # para o pedido refletir o que será cobrado agora.
     gravar_desconto_pedido(pedido_id, desconto, sempre=eh_retry_de_negado)
     if eh_retry_de_negado:
-        from web.oferta import sincronizar_item_principal
+        from web.oferta import sincronizar_bumps, sincronizar_item_principal
         sincronizar_item_principal(pedido_id, valor_principal)
+        sincronizar_bumps(pedido_id, bump_rows)
 
     # Só grava o snapshot de itens na primeira finalização — num retry após negação (1006), os
     # itens já foram gravados na tentativa anterior; gravar de novo duplicaria as linhas em

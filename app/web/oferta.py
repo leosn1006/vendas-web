@@ -130,6 +130,17 @@ def sincronizar_item_principal(pedido_id: int, valor_principal: float) -> None:
         logger.error(f"[OFERTA] Erro ao ajustar o item principal do pedido #{pedido_id}: {e}")
 
 
+def sincronizar_bumps(pedido_id: int, bump_rows: list) -> None:
+    """Nova tentativa de cartão no MESMO pedido: ajusta o valor de cada bump já gravado ao que será cobrado agora
+    (ex.: a 1ª tentativa foi com preço cheio e a 2ª é pedido de teste da equipe, com bump a R$ 0 — ou o contrário)."""
+    try:
+        for b in bump_rows or []:
+            db.execute_query("UPDATE pedido_itens SET valor = %s WHERE pedido_id = %s AND tipo = 'bump' "
+                             "AND ebook_produto_id = %s", (round(float(b['preco_promocional']), 2), pedido_id, b['id']))
+    except Exception as e:
+        logger.error(f"[OFERTA] Erro ao ajustar os bumps do pedido #{pedido_id}: {e}")
+
+
 def aplicar_na_vitrine(item: dict) -> dict:
     """Card de cross-sell (um plano: produto_id, plano_id, preco_promocional, desconto_oferta) com
     oferta: preço com desconto, preço cheio riscado e token no link."""
