@@ -35,6 +35,10 @@ Se o contador pedir o app como bônus do Completo, basta mudar o papel do item n
   produto com número de WhatsApp não pode ter app (lá a entrega vem antes do pagamento) — o admin recusa.
 - **Plano à venda** = ativo e com pelo menos um item principal. Senão o checkout responde 404.
 - **Vitrine:** planos que podem aparecer na landing e no cross-sell da Estante 2. Renovação nunca.
+- **Plano complemento** (Música): `renovacao=1` também serve para um plano que só se compra a partir de outra compra.
+  Ex.: **Clipe animado** (`clipe-avulso`, R$ 14,90), com principal só `animacao`, vendido pelo botão da área da compra
+  de quem já tem a música (`/pay/<produto>?plano=clipe-avulso&musica=<token>`); o pagamento libera o clipe da música
+  já comprada, sem criar outra (docs/MUSICA.md "Clipe animado 3D").
 - **Order bumps são por plano** (`listar_bumps_validos(plano_id, ids)`): bump de outro plano é ignorado.
 - **Desconto de oferta** (popup "última tentativa" da landing, cross-sell da Estante 2): no plano. O link
   leva um token assinado para **aquele produto e plano** (24 h, `app/web/oferta.py`); sem token, preço cheio.

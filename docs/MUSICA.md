@@ -13,12 +13,15 @@ como o `app_slug` dos apps. Lista em `app/musica/dominio/recursos.py`:
 | Recurso | Papel no plano | O que libera |
 |---|---|---|
 | `musica` | principal | as 2 versões completas (ouvir, baixar, letra) |
-| `videoclipe` | principal | fotos da cliente + música em vídeo vertical |
+| `videoclipe` | principal | fotos da cliente + música em vídeo vertical (o antigo; continua para quem comprou) |
+| `animacao` | principal | clipe animado em 3D feito por IA a partir de até 3 fotos (ver "Clipe animado 3D") |
 | `qrcode` | order bump | cartão para imprimir com o QR da página do presente |
 | `entrega_email` | order bump | e-mail e/ou WhatsApp para quem recebe (agora ou na hora marcada), com aviso para quem comprou; **só o link** |
 | `entrega_whatsapp` | — | recurso antigo, **não vendido**: o WhatsApp entrou no bump `entrega_email` (migration 091) |
 
-Planos: **Música** (padrão) e **Música + Videoclipe**. Os preços são do plano e dos bumps (admin), nunca do código.
+Planos: **Música** (padrão), **Música + Clipe animado** (`clipe`, R$ 29,90, no lugar do **Música + Videoclipe**, que
+fica inativo) e **Clipe animado** (`clipe-avulso`, R$ 14,90, `renovacao=1`, fora da vitrine: o botão da área da compra).
+Os preços são do plano e dos bumps (admin), nunca do código.
 O admin recusa recurso no papel errado e item de música no plano padrão de produto com WhatsApp.
 
 ## O caminho da cliente
@@ -249,6 +252,90 @@ FROM musica_geracoes WHERE criado_em >= '2026-11-20' AND criado_em < '2026-12-20
 SELECT produto_id, SUM(partes) sms, ROUND(SUM(partes) * 0.09, 2) reais FROM sms_envios
 WHERE enviado_em IS NOT NULL AND criado_em >= '2026-11-20' AND criado_em < '2026-12-20' GROUP BY produto_id;
 ```
+
+## Clipe animado 3D (dez/2026)
+
+A IA lê a letra, faz um **retrato 3D** das pessoas a partir das fotos da cliente e **uma imagem por frase**, no tempo
+da música. Substitui o vídeo de fotos na vitrine (o código do `videoclipe` continua para quem já comprou). Nos textos,
+sempre "animação 3D" — **nunca citar estúdio** (Disney, Pixar...).
+
+**Como se compra**
+- **Junto:** plano `clipe` (música + `animacao`). A liberação grava `musicas.clipe_pedido_id`.
+- **Depois:** quem comprou só a música vê na área da compra "Transforme sua música em um clipe animado 3D" (só música
+  do Brasil, sem clipe nenhum — nem o de fotos — e com o plano complemento **ativo**). O link é
+  `/pay/<produto>?plano=clipe-avulso&musica=<token>`. Plano complemento = principal só `animacao`
+  (`recursos.plano_vende_complemento`): o checkout confere a música **já comprada**, deste produto e sem clipe
+  (`casos_de_uso.musica_para_complemento`) em vez da prévia, e liga o pedido à música por `musica_pedidos`.
+  O pagamento passa por `_liberar_clipe_avulso`: marca `clipe_pedido_id` uma vez e **nunca** chama `marcar_liberada`
+  (sem o falso "paga de novo"); um 2º Pix do clipe avisa a equipe para devolver. **Um clipe por música.**
+- A área da compra e a página do presente leem os itens de **todos os pedidos pagos** da música
+  (`recursos_da_musica`): os links do pedido da música e do pedido do clipe abrem a mesma área. O e-mail de entrega do
+  pedido do clipe diz "falta escolher as fotos".
+- México: fora por enquanto (o checkout complemento recusa outro idioma; o plano não tem oferta na Hotmart).
+
+**Fotos e autorização** (área da compra, `#clipe`): até 3 — quem recebe (obrigatória), "sua foto ou de vocês dois" e
+"mais alguém" (filhos, netos, cachorro; opcionais). "Para mim" mostra só a primeira. Uma foto por requisição
+(`POST /api/compra/<guid>/clipe/foto`, reduzida no navegador), guardada em `storage/musica/<token>/clipe/fotos/`. A
+caixa "Autorizo usar estas fotos só para fazer o meu clipe" é obrigatória e grava `clipe_consentimento_em` (LGPD).
+**Troca de fotos grátis: uma**, até `MUSICA_DIAS_TROCAR_FOTOS_CLIPE` (7) dias depois de pronto. Ela ganha um e-mail
+quando fica pronto e um lembrete se não mandou as fotos.
+
+**A tarefa** `musica.fazer_clipe` (fila **baixa**, `casos_de_uso.fazer_clipe`), ~4–5 min:
+1. retrato (fal, as fotos como referência);
+2. Whisper com a letra no prompt + `legenda.encaixar` (encaixe global); se menos da metade das linhas ganhar tempo, as
+   cenas são distribuídas por igual e a equipe é avisada;
+3. `clipe.planejar_cenas`: junta frases a menos de 2 s, no máximo 6 s por imagem, teto de 50 imagens;
+4. roteiro (OpenAI `MUSICA_MODELO_ROTEIRO`, JSON; 2 tentativas, senão o clipe falha);
+5. cenas em paralelo (`MUSICA_CLIPE_PARALELO` = 25), 2 tentativas por gerador e depois a reserva:
+   **Muse** (`meta/muse-image-2/edit`) principal, **GPT Image 2** reserva (`MUSICA_CLIPE_GERADORES`);
+6. montagem no ffmpeg (1080×1920, fusão de 0,3 s, título "Para <nome>").
+
+Estados (`clipe_status`): NULL (esperando as fotos) → `fazendo` → `pronto` | `erro`. A tarefa reivindica o clipe
+(`clipe_rodando_em`, batimento a cada etapa e cena): duas tarefas do mesmo clipe nunca rodam juntas. A `manutencao`
+retoma uma vez o clipe parado há 30 min e depois marca erro. Retomar **não paga de novo**: o retrato, o roteiro e as
+cenas ficam no disco até o fim. Falha numa troca de fotos: o clipe de antes continua (volta a `pronto`).
+
+**Música refeita ou ajustada** (`usar_rascunho`): o clipe é refeito sozinho, sem cobrar, com o retrato guardado; passados
+os 7 dias, a área volta a pedir as fotos (sem gastar a troca) e o clipe antigo fica até o novo.
+
+**Disco e LGPD:** ao ficar pronto, as fotos e as cenas são apagadas; ficam o mp4 (~25 MB), a capa, o retrato e o
+roteiro. Aos 7 dias, a limpeza diária (`limpar_clipes`) apaga o retrato e o roteiro (`clipe_limpo_em`).
+
+**Custo** (~R$ 2,35 num clipe de 2min30 com o Muse): cada chamada paga vira uma linha em `musica_geracoes` com `etapa`
+(`retrato` | `roteiro` | `cena` | `whisper`), `gerador`, `quantidade` e `unidade` (`imagem` | `token_entrada` |
+`token_saida` | `minuto`); as da música têm `etapa = 'musica'`. O preço vem de `custos_variaveis.PRECOS_IA_USD`
+(trocável por `CUSTOS_IA_USD`, JSON `{"gerador|unidade": usd}`) × PTAX, e entra nos "Custos variáveis" do ROI
+("· Clipe"). **O preço do gpt-5.4-mini (0,75/4,50 por milhão de tokens) é provisório:** conferir na fatura da OpenAI.
+
+**Vitrine na prévia:** o cartão do plano com clipe mostra o exemplo em vídeo (sem som, em loop, só baixa quando aparece
+na tela), de `app/musica/static/vitrine/clipe-exemplo.mp4` + `.jpg` (o clipe do Eduardo e da Daniela, autorizado; só o
+trecho curto entra no repositório, nunca as fotos). Sem os arquivos, o cartão fica sem vídeo;
+`MUSICA_VITRINE_CLIPE=0` tira sem deploy. O popup "última chance" oferece o clipe se o plano dele tiver desconto de oferta.
+
+| Variável | Padrão | O que é |
+|---|---|---|
+| `FAL_API_KEY` | — | chave do fal (só produção) |
+| `MUSICA_CLIPE_GERADORES` | `fal:muse-image-2,fal:gpt-image-2` | ordem dos geradores de imagem. **Fora da produção é sempre `simulado`** (`AMBIENTE`), salvo `MUSICA_CLIPE_PERMITIR_REAL=1` |
+| `MUSICA_MODELO_ROTEIRO` | `gpt-5.4-mini` | modelo do roteiro |
+| `MUSICA_CLIPE_PARALELO` | 25 | cenas pedidas ao mesmo tempo |
+| `MUSICA_DIAS_TROCAR_FOTOS_CLIPE` | 7 | prazo da troca grátis e do retrato guardado |
+| `MUSICA_VITRINE_CLIPE` | 1 | exemplo em vídeo na prévia |
+
+**Consultas prontas** (sem alarme):
+
+```sql
+-- clipes em erro ou parados
+SELECT id, clipe_status, clipe_erro, clipe_rodando_em, atualizado_em FROM musicas
+WHERE clipe_status = 'erro' OR (clipe_status = 'fazendo' AND COALESCE(clipe_rodando_em, atualizado_em) < NOW() - INTERVAL 30 MINUTE);
+-- custo do clipe por etapa no mês
+SELECT etapa, gerador, unidade, SUM(quantidade) FROM musica_geracoes
+WHERE etapa <> 'musica' AND criado_em >= '2026-12-01' GROUP BY etapa, gerador, unidade;
+```
+
+**Ligar** (nesta ordem): migration **125** (entra com os planos `clipe` e `clipe-avulso` **inativos**) → deploy →
+`FAL_API_KEY` no `.env` → teste real no servidor numa música paga de teste (sincronia, repetição, tempo, custo no ROI
+contra o painel do fal, `du` da pasta) → arquivo da vitrine → no admin, ativar `clipe` e `clipe-avulso` e desativar
+`videoclipe`. Na 1ª semana: conversão da prévia antes e depois, vendas por plano, custo real por clipe, clipes em erro.
 
 ## Refazer a música de uma compra (admin, desde 29/10/2026)
 

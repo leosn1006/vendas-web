@@ -29,6 +29,7 @@ Conversões voltam pro Google Ads via Google Sheets (GCLID) — venda do site co
 
 **Música de Presente** (`app/musica/`, `/musica/...`; `docs/MUSICA.md`): produto sem e-book — quiz → letra (OpenAI) → música (gerador na borda: Apiframe, Mureka principal e Suno reserva com troca automática, `MUSICA_GERADORES`) → prévia grátis → checkout (`?musica=<token>`) → área da compra. Entregável `tipo='musica'` com `recurso` (música, videoclipe, QR, entrega por e-mail); fica fora da NF-e automática (`produtos.nfe_automatica = 0`).
 Custo no ROI (seção "Custos" do doc): cada geração aceita pelo gerador vira linha em `musica_geracoes` (sem FK: as não pagas são apagadas em 90 dias) e o ROI desconta "Custos variáveis" (ApiFrame + SMS, `app/custos_variaveis.py`), convertidos na hora — nada gravado em reais.
+Clipe animado 3D (seção "Clipe animado 3D" do doc): até 3 fotos → retrato + uma imagem por frase (fal: Muse, GPT de reserva) → mp4; plano `clipe` (junto) ou `clipe-avulso` (depois, um por música, sem `marcar_liberada`); **fora da produção o gerador é sempre o simulado**.
 Idiomas (`musica/idiomas.py`, seção "Idiomas" do doc): `/musica` = Brasil, `/mx/cancion` = México (produto próprio, `produtos.idioma`); a música grava o idioma e o conteúdo de cada um fica em `app/musica/conteudo/<idioma>/` — texto novo nunca direto no template.
 
 **Hotmart** (`app/hotmart/`, `docs/HOTMART.md`): checkout de fora do Brasil (começa pela Música do México). O
