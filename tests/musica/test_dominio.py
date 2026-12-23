@@ -91,6 +91,50 @@ def test_legenda_encaixa_as_linhas_nos_tempos():
     assert tempos[0][0] == 0 and tempos[1][0] == 5
 
 
+def _ouvidas(texto, ruido_a_cada=0):
+    """Palavras 'ouvidas', 0,5 s cada; `ruido_a_cada` põe um 'uh' a cada n palavras."""
+    palavras, t = [], 0.0
+    for i, p in enumerate(texto.split()):
+        if ruido_a_cada and i and i % ruido_a_cada == 0:
+            palavras.append({'palavra': 'uh', 'inicio': t, 'fim': t + 0.5})
+            t += 0.5
+        palavras.append({'palavra': p, 'inicio': t, 'fim': t + 0.5})
+        t += 0.5
+    return palavras
+
+
+LINHAS_DANI = ['Daniela eu vou te cantar', 'o que guardei no coração', 'desde o dia em que te vi',
+               'meu mundo ganhou outra canção', 'na praia de mãos dadas', 'a gente riu do pôr do sol']
+
+
+def test_encaixe_com_a_letra_perfeita_da_tempo_a_todas_as_linhas():
+    tempos = legenda.encaixar(LINHAS_DANI, _ouvidas(' '.join(LINHAS_DANI)))
+    assert [t[2] for t in tempos] == LINHAS_DANI
+    assert all(a < b for a, b, _ in tempos)
+    assert [t[0] for t in tempos] == sorted(t[0] for t in tempos)
+
+
+def test_linha_nao_ouvida_no_meio_nao_arrasta_as_seguintes():
+    """O defeito do encaixe por janela: depois de uma linha que a transcrição não ouviu, ele pulava para um trecho
+    falso à frente e perdia as linhas seguintes."""
+    ouvido = ' '.join(l for i, l in enumerate(LINHAS_DANI) if i not in (1, 3))
+    tempos = legenda.encaixar(LINHAS_DANI, _ouvidas(ouvido))
+    assert [t[2] for t in tempos] == [LINHAS_DANI[i] for i in (0, 2, 4, 5)]
+
+
+def test_encaixe_aguenta_erros_de_transcricao_e_ruido():
+    ouvido = ('Daniella eu vou te cantando o que guardei no coracao desde o dia que te vi meu mundo ganhou '
+              'outra cancao na praia de mao dada a gente riu do por do sol')
+    tempos = legenda.encaixar(LINHAS_DANI, _ouvidas(ouvido, ruido_a_cada=4))
+    assert [t[2] for t in tempos] == LINHAS_DANI
+
+
+def test_legenda_fica_na_tela_ate_a_proxima_linha():
+    tempos = legenda.alinhar(LINHAS_DANI[:2], _ouvidas(' '.join(LINHAS_DANI[:2])))
+    assert tempos[0][1] == pytest.approx(tempos[1][0] - 0.05)
+    assert tempos[1][1] - tempos[1][0] >= 0.8
+
+
 # ------------------------------------------------------------------ Apiframe (borda)
 
 def test_apiframe_interpreta_os_status():

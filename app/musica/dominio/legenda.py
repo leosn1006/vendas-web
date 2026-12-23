@@ -1,5 +1,5 @@
 """Legenda do videoclipe: encaixa as linhas da NOSSA letra (que está certa) nos tempos das palavras que a
-transcrição ouviu, sempre andando para a frente na música, e gera o arquivo .ass que o ffmpeg queima no vídeo.
+transcrição ouviu, sempre em ordem na música, e gera o arquivo .ass que o ffmpeg queima no vídeo.
 
 A transcrição em si é um adaptador (adaptadores/transcritor_openai.py); aqui só a regra.
 """
@@ -27,26 +27,41 @@ def linhas_da_letra(letra_suno):
     return linhas
 
 
-def alinhar(linhas, palavras, janela=40):
-    """Para cada linha da letra, acha o trecho da transcrição mais parecido. Devolve [(inicio, fim, texto)]."""
-    transcritas = [_normalizar(p["palavra"]) for p in palavras]
-    resultado, posicao = [], 0
-    for linha in linhas:
-        alvo = [p for p in (_normalizar(x) for x in linha.split()) if p]
-        if not alvo:
-            continue
-        melhor, melhor_nota = None, 0.0
-        for inicio in range(posicao, min(len(palavras), posicao + janela)):
-            trecho = transcritas[inicio:inicio + len(alvo)]
-            nota = difflib.SequenceMatcher(None, " ".join(alvo), " ".join(trecho)).ratio()
-            if nota > melhor_nota:
-                melhor, melhor_nota = inicio, nota
-        if melhor is None or melhor_nota < 0.45:
-            continue   # não achou com segurança: essa linha fica sem legenda
-        fim = min(len(palavras), melhor + len(alvo)) - 1
-        resultado.append([palavras[melhor]["inicio"], palavras[fim]["fim"], linha])
-        posicao = fim + 1
-    # Cada legenda fica na tela até a próxima começar (no máximo 2s depois do fim cantado).
+def _chave(palavra):
+    """Palavra comparada pelas 5 primeiras letras sem acento: "Daniella" = "Daniela", "cantar" = "cantando"."""
+    return _normalizar(palavra)[:5]
+
+
+def encaixar(linhas, palavras, minimo=0.4):
+    """Encaixa a letra INTEIRA de uma vez: a sequência de palavras da nossa letra contra a sequência de palavras que a
+    transcrição ouviu, sempre em ordem (difflib nas palavras). Uma linha que ela não ouviu fica sem tempo e não
+    arrasta as seguintes (o encaixe antigo, por janela, pulava para um trecho falso à frente e perdia o resto).
+    Linha com tempo = pelo menos `minimo` das palavras dela casadas. Devolve [(inicio, fim cantado, texto)]."""
+    letra = [(n, _chave(w)) for n, linha in enumerate(linhas) for w in linha.split() if _chave(w)]
+    ouvidas = [p for p in palavras if _chave(p["palavra"])]
+    casou = {}
+    blocos = difflib.SequenceMatcher(None, [w for _, w in letra], [_chave(p["palavra"]) for p in ouvidas],
+                                     autojunk=False).get_matching_blocks()
+    for a, b, tamanho in blocos:
+        for k in range(tamanho):
+            casou[a + k] = b + k
+    da_linha = {}
+    for k, (n, _) in enumerate(letra):
+        da_linha.setdefault(n, []).append(k)
+    resultado = []
+    for n, linha in enumerate(linhas):
+        indices = da_linha.get(n, [])
+        achadas = [casou[k] for k in indices if k in casou]
+        if not indices or len(achadas) < max(1, round(len(indices) * minimo)):
+            continue   # não achou com segurança: essa linha fica sem tempo
+        resultado.append((ouvidas[achadas[0]]["inicio"], ouvidas[achadas[-1]]["fim"], linha))
+    return resultado
+
+
+def alinhar(linhas, palavras):
+    """Legenda: as linhas encaixadas (encaixar), cada uma na tela até a próxima começar (no máximo 2 s depois do fim
+    cantado, no mínimo 0,8 s). Devolve [(inicio, fim, texto)]."""
+    resultado = [list(x) for x in encaixar(linhas, palavras)]
     for i, item in enumerate(resultado):
         proximo = resultado[i + 1][0] if i + 1 < len(resultado) else item[1] + 2
         item[1] = max(item[0] + 0.8, min(proximo - 0.05, item[1] + 2.0))
