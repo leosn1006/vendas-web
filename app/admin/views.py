@@ -18,7 +18,7 @@ from wpp_web_gateway import (
     buscar_qr as buscar_qr_gateway, reiniciar_chip as reiniciar_chip_gateway,
 )
 from Whatsapp_config import ativa_whatsapp
-from custos_variaveis import custos_variaveis_periodo, cotacao_apiframe
+from custos_variaveis import GERACAO_DEVOLVIDA, custos_variaveis_periodo, cotacao_apiframe
 from database import (db,
     listar_telefones_produto, adicionar_telefone_produto, remover_telefone_produto, atualizar_telefone_produto,
     contar_notificacoes_telefone_recentes, listar_notificacoes_telefone,
@@ -3253,19 +3253,22 @@ def remover_orcamento(produto_id):
 def _funil_previas(produto_id, data_ini, data_fim):
     """Música: clientes que fizeram prévia no período (músicas criadas nele, sem os ajustes pós-venda) por faixa de
     prévias vistas (1, 2, 3, 4+ = 1 por música + outras versões; as novas tentativas automáticas não contam), quantas
-    compraram e o ApiFrame delas (créditos de musica_geracoes). A cliente = e-mail (ou WhatsApp); música sem os dois
+    compraram e o ApiFrame delas (créditos de musica_geracoes, sem os devolvidos: custos_variaveis.GERACAO_DEVOLVIDA). A cliente = e-mail (ou WhatsApp); música sem os dois
     fica à parte. Só cobre 90 dias: as linhas das não pagas são apagadas depois disso (limpar_antigas; os arquivos
     saem aos 7 dias, a linha fica). None em erro."""
     from custos_variaveis import usd_por_credito
     from musica import config as config_musica
     try:
         linhas = db.execute_query(
-            """SELECT MAX(COALESCE(m.email, m.whatsapp)) AS cliente, SUM(1 + m.outras_versoes) AS previas,
+            f"""SELECT MAX(COALESCE(m.email, m.whatsapp)) AS cliente, SUM(1 + m.outras_versoes) AS previas,
                       MAX(m.pedido_id IS NOT NULL) AS comprou,
-                      COALESCE(SUM(g.n), 0) AS geracoes, COALESCE(SUM(g.creditos), 0) AS creditos
+                      COALESCE(SUM(g.n), 0) AS geracoes, COALESCE(SUM(g.cobradas), 0) AS cobradas,
+                      COALESCE(SUM(g.creditos), 0) AS creditos
                FROM musicas m
-               LEFT JOIN (SELECT musica_id, COUNT(*) AS n, SUM(creditos) AS creditos FROM musica_geracoes
-                          WHERE etapa = 'musica' AND produto_id = %s AND criado_em >= %s GROUP BY musica_id) g ON g.musica_id = m.id
+               LEFT JOIN (SELECT musica_id, COUNT(*) AS n, SUM(NOT {GERACAO_DEVOLVIDA}) AS cobradas,
+                                 SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos
+                          FROM musica_geracoes WHERE etapa = 'musica' AND produto_id = %s AND criado_em >= %s
+                          GROUP BY musica_id) g ON g.musica_id = m.id
                WHERE m.produto_id = %s AND m.criado_em BETWEEN %s AND %s AND m.geracoes > 0
                  AND m.rascunho_de IS NULL
                GROUP BY CASE WHEN COALESCE(m.email, m.whatsapp) IS NULL THEN CONCAT('sem-id-', m.id)
@@ -3275,23 +3278,25 @@ def _funil_previas(produto_id, data_ini, data_fim):
         logger.error(f"[ADMIN] ❌ Erro no funil de prévias do produto #{produto_id}: {e}")
         return None
     reais_por_credito = usd_por_credito() * cotacao_apiframe()['fator']
-    faixas = {n: {'faixa': f'{n}+' if n == 4 else str(n), 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'creditos': 0}
-              for n in (1, 2, 3, 4)}
-    sem_id = {'faixa': 'sem identificação', 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'creditos': 0}
+    faixas = {n: {'faixa': f'{n}+' if n == 4 else str(n), 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'cobradas': 0,
+                  'creditos': 0} for n in (1, 2, 3, 4)}
+    sem_id = {'faixa': 'sem identificação', 'clientes': 0, 'compraram': 0, 'geracoes': 0, 'cobradas': 0, 'creditos': 0}
     for l in linhas:
         alvo = sem_id if l['cliente'] is None else faixas[max(1, min(int(l['previas'] or 1), 4))]
         alvo['clientes'] += 1
         alvo['compraram'] += int(l['comprou'] or 0)
         alvo['geracoes'] += int(l['geracoes'] or 0)
+        alvo['cobradas'] += int(l.get('cobradas') or 0)
         alvo['creditos'] += int(l['creditos'] or 0)
     resultado = [f for f in faixas.values() if f['clientes']] + ([sem_id] if sem_id['clientes'] else [])
     for f in resultado:
         f['pct_compra'] = 100.0 * f['compraram'] / f['clientes']
         f['custo_reais'] = f['creditos'] * reais_por_credito
         f['custo_por_venda'] = f['custo_reais'] / f['compraram'] if f['compraram'] else None
-    # créditos médios gravados no período (Suno 11, Mureka 6); sem geração no período, os do gerador principal
-    geracoes, creditos = sum(f['geracoes'] for f in resultado), sum(f['creditos'] for f in resultado)
-    por_geracao = creditos / geracoes if geracoes else config_musica.creditos_do_gerador(config_musica.GERADORES[0])
+    # créditos médios por geração COBRADA no período (Suno 11, Mureka 6; a devolvida não entra em nenhum dos dois lados);
+    # sem geração cobrada no período, os do gerador principal
+    cobradas, creditos = sum(f['cobradas'] for f in resultado), sum(f['creditos'] for f in resultado)
+    por_geracao = creditos / cobradas if cobradas else config_musica.creditos_do_gerador(config_musica.GERADORES[0])
     return {'faixas': resultado, 'custo_geracao': por_geracao * reais_por_credito,
             'clientes': sum(f['clientes'] for f in resultado), 'compraram': sum(f['compraram'] for f in resultado)}
 

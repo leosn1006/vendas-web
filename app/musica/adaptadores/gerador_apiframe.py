@@ -133,7 +133,7 @@ def interpretar_job(dados: dict) -> ResultadoGeracao:
         faixas = [Faixa(f['audioUrl'], f.get('duration')) for f in (dados.get('result') or {}).get('tracks') or []
                   if isinstance(f, dict) and f.get('audioUrl')]
         if not faixas:
-            return ResultadoGeracao(GERACAO_FALHOU, erro='terminou sem nenhuma faixa com áudio')
+            return ResultadoGeracao(GERACAO_FALHOU, erro='terminou sem nenhuma faixa com áudio', sem_audio=True)
         return ResultadoGeracao(GERACAO_PRONTA, faixas)
     if status in STATUS_FALHA:
         return ResultadoGeracao(GERACAO_FALHOU, erro=str(dados.get('error') or status))

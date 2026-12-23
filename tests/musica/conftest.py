@@ -126,9 +126,10 @@ class RepositorioMemoria:
             linha = por.setdefault(g['gerador'] or '', {'gerador': g['gerador'] or '', 'geracoes': 0, 'creditos': 0,
                                                         'prontas': 0, 'falhas': 0, 'ultima_falha': None})
             linha['geracoes'] += 1
-            linha['creditos'] += g['creditos']
+            devolvida = g['resultado'] == 'falhou' and (g['gerador'] or '').startswith('apiframe:')   # GERACAO_DEVOLVIDA
+            linha['creditos'] += 0 if devolvida else g['creditos']
             linha['prontas'] += g['resultado'] == 'pronta'
-            linha['falhas'] += g['resultado'] in ('falhou', 'travou')
+            linha['falhas'] += g['resultado'] in ('falhou', 'travou', 'sem_audio')
         return list(por.values())
 
     def vendas_por_gerador(self, produto_id, inicio, fim):

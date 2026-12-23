@@ -220,10 +220,16 @@ Cálculo em `app/custos_variaveis.py`; nada é gravado em reais.
 
 - **ApiFrame:** cada pedido de geração aceito pelo gerador vira uma linha em `musica_geracoes` (migration 117), gravada
   em `casos_de_uso._mandar_gerar` logo depois do aceite, com o motivo (`primeira`, `nova_tentativa`, `outra_versao`, `ajuste`,
-  `recuperacao`), o gerador e os créditos dele; quando o job termina, o `resultado` (pronta / falhou / travou).
-  **A falha conta custo** até confirmarmos no painel da Apiframe que ela reembolsa (a Apiframe disse no Discord, em
-  08/12, que sim); confirmado, basta tirar `resultado = 'falhou'` da soma em `custos_variaveis.py` ("travou" continua:
-  o job pode terminar e ser cobrado).
+  `recuperacao`), o gerador e os créditos dele; quando o job termina, o `resultado` (pronta / falhou / travou / sem_audio).
+  **A falha da Apiframe não conta custo:** ela devolve os créditos da geração que falhou (conferido no painel dela em
+  23/12/2026; num teste, o saldo nem chegou a baixar). A regra fica num lugar só, `custos_variaveis.GERACAO_DEVOLVIDA`
+  (`resultado = 'falhou'` e gerador `apiframe:*`), usada no ROI, no funil por cliente e no painel "Gerador da música":
+  as gerações contam todas (o volume), os créditos e o **custo por geração** só as cobradas. Contam custo: "travou" (o
+  job pode terminar e ser cobrado), "sem_audio" (a Apiframe concluiu o job, cobrou, mas não mandou áudio; para a música
+  e o disjuntor é falha), a que ainda está gerando, a falha de outro provedor (a regra dele será outra) e as de antes de
+  22/12/2026 17h35, que não têm resultado gravado (o ROI das quedas de 08/12 e da manhã de 22/12 fica um pouco acima do
+  real). FAILED, ERROR, CANCELED e TIMEOUT da Apiframe viram 'falhou'; só o FAILED foi visto devolvido — se a fatura
+  não bater na conferência mensal, olhar esses.
   Recusa do gerador não grava (não gasta crédito); erro ao gravar só vai para o log (nunca trava a música).
   Custo = créditos × `APIFRAME_USD_POR_CREDITO` × PTAX × (1 + `APIFRAME_IOF`/100).
 - **SMS:** `sms_envios` que saíram (`enviado_em` preenchido, a mesma regra de Admin → SMS enviados, inclusive o que a
@@ -247,7 +253,10 @@ Invoices), e SMS do ciclo × R$ 0,09 contra o extrato da Comtele (Financeiro →
 3.589 gerações ≈ US$ 391 × US$ 399 pagos (23/11 a 06/12). Fora da conta: as ferramentas `gerar_amostras`/`gerar_exemplos`.
 
 ```sql
-SELECT produto_id, COUNT(*) geracoes, SUM(creditos) creditos, ROUND(SUM(creditos) * 0.0099, 2) usd
+-- devolvida = (resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:'), como custos_variaveis.GERACAO_DEVOLVIDA
+SELECT produto_id, COUNT(*) geracoes,
+       SUM(IF(resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:', 0, creditos)) creditos,
+       ROUND(SUM(IF(resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:', 0, creditos)) * 0.0099, 2) usd
 FROM musica_geracoes WHERE criado_em >= '2026-11-20' AND criado_em < '2026-12-20' GROUP BY produto_id;
 SELECT produto_id, SUM(partes) sms, ROUND(SUM(partes) * 0.09, 2) reais FROM sms_envios
 WHERE enviado_em IS NOT NULL AND criado_em >= '2026-11-20' AND criado_em < '2026-12-20' GROUP BY produto_id;

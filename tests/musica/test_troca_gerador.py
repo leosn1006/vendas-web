@@ -11,7 +11,7 @@ from musica.adaptadores.gerador_apiframe import GeradorApiframe
 from musica.adaptadores.gerador_simulado import GeradorSimulado
 from musica.adaptadores.saude_gerador import SaudeGerador
 from musica.casos_de_uso import Recusa
-from musica.dominio.modelos import ErroGerador, PedidoGeracao
+from musica.dominio.modelos import GERACAO_FALHOU, ErroGerador, PedidoGeracao, ResultadoGeracao
 from tests.musica.test_casos_de_uso import _nova
 from tests.musica.test_refazer import _gerar, _paga
 
@@ -119,7 +119,7 @@ def test_falha_no_principal_a_nova_tentativa_vai_para_a_reserva(s, dois):
     mureka.falhar = True   # 22/12: todo job do Mureka termina em "Generation failed"
     musica = _consultar_ate_acabar(s, _criar(s)['id'])
     assert musica['status'] == 'previa_pronta' and musica['gerador'] == 'simulado:suno'
-    # custo certo: 6 do Mureka que falhou (até o reembolso ser confirmado) + 11 do Suno que fez
+    # as duas gerações ficam gravadas; o ROI tira os 6 do Mureka que falhou (a Apiframe devolve)
     assert _detalhe(s, musica['id']) == [('simulado:mureka', 6, 'primeira', 'falhou'),
                                          ('simulado:suno', 11, 'nova_tentativa', 'pronta')]
 
@@ -492,6 +492,27 @@ def test_painel_do_gerador_na_analytics(s, dois):
     assert linhas['simulado:mureka']['principal'] and linhas['simulado:mureka']['fora_desde'] is not None
     assert linhas['simulado:mureka']['falhas'] == 3 and linhas['simulado:suno']['prontas'] == 3
     assert linhas['simulado:suno']['com_previa'] == 3 and linhas['simulado:mureka']['com_previa'] == 0
+    # as gerações contam todas; os créditos só voltam nas falhas da Apiframe (GERACAO_DEVOLVIDA): no simulado, não
+    assert linhas['simulado:mureka']['geracoes'] == 3 and linhas['simulado:mureka']['creditos'] == 18
+    assert linhas['simulado:suno']['creditos'] == 33
+    # o mesmo painel com uma falha da Apiframe: os créditos dela voltam
+    s.repositorio.geracoes_detalhe.append({'musica_id': 0, 'produto_id': 17, 'job_id': 'j', 'motivo': 'primeira',
+                                           'creditos': 6, 'gerador': 'apiframe:mureka', 'resultado': 'falhou'})
+    linhas = {l['gerador']: l for l in uc.painel_geradores(s, 17, None, None)['geradores']}
+    assert linhas['apiframe:mureka']['falhas'] == 1 and linhas['apiframe:mureka']['creditos'] == 0
+
+
+def test_concluido_sem_audio_e_falha_mas_conta_custo(s, dois, monkeypatch):
+    """A Apiframe concluiu (cobrou) e não mandou áudio: para a música e o disjuntor é falha (troca de modelo), mas o
+    resultado é 'sem_audio', não 'falhou', para o crédito continuar no ROI."""
+    mureka, _ = dois
+    monkeypatch.setattr(mureka, 'consultar', lambda job_id: ResultadoGeracao(
+        GERACAO_FALHOU, erro='terminou sem nenhuma faixa com áudio', sem_audio=True))
+    musica = _consultar_ate_acabar(s, _criar(s)['id'])
+    assert musica['status'] == 'previa_pronta' and musica['gerador'] == 'simulado:suno'
+    assert _detalhe(s, musica['id'])[0] == ('simulado:mureka', 6, 'primeira', 'sem_audio')
+    linhas = {l['gerador']: l for l in uc.painel_geradores(s, 17, None, None)['geradores']}
+    assert linhas['simulado:mureka']['falhas'] == 1 and linhas['simulado:mureka']['creditos'] == 6
 
 
 def test_corpo_do_suno_nao_muda():

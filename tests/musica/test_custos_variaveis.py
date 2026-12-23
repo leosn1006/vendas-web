@@ -91,3 +91,19 @@ def test_geracoes_da_musica_e_do_clipe_em_consultas_separadas(banco):
     cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')
     sqls = [sql for sql, _ in banco.chamadas if 'musica_geracoes' in sql]
     assert any("etapa = 'musica'" in sql for sql in sqls) and any("etapa <> 'musica'" in sql for sql in sqls)
+
+
+def test_geracao_que_falhou_nao_conta_custo(banco):
+    """A Apiframe devolve os créditos da que falhou; sem resultado (antigas, gerando) e "travou" contam."""
+    cv.custos_variaveis_periodo('2026-12-01', '2026-12-31')
+    sql = next(sql for sql, _ in banco.chamadas if "etapa = 'musica'" in sql)
+    assert "SUM(IF((resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:'), 0, creditos))" in sql   # <=>: NULL não vira "desconhecido" (e some da soma)
+
+
+def test_custo_por_geracao_usa_as_cobradas(banco):
+    """geracoes = todas (volume); geracoes_cobradas = sem as devolvidas, para o custo por geração do ROI."""
+    banco.respostas['musica_geracoes'] = [{'produto_id': 17, 'geracoes': 4, 'cobradas': 2, 'creditos': 22}]
+    musica = cv.custos_variaveis_periodo('2026-12-01', '2026-12-06')[17]
+    assert (musica['geracoes'], musica['geracoes_cobradas'], musica['creditos']) == (4, 2, 22)
+    sql = next(sql for sql, _ in banco.chamadas if "etapa = 'musica'" in sql)
+    assert f"SUM(NOT {cv.GERACAO_DEVOLVIDA}) AS cobradas" in sql

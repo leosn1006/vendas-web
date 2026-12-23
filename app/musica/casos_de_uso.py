@@ -261,14 +261,16 @@ def _mandar_gerar(s, musica, motivo, evitar=None, no_request=True):
 
 
 def _anotar_resultado(s, musica, resultado):
-    """O resultado do job em musica_geracoes (pronta | falhou | travou: o ROI pode tirar as falhas que o provedor
-    reembolsa) e no disjuntor do gerador. Nunca trava a música."""
+    """O resultado do job em musica_geracoes e no disjuntor do gerador. Nunca trava a música. 'falhou' = o provedor
+    disse que falhou (a Apiframe devolve os créditos: sai do custo no ROI); 'travou' e 'sem_audio' (concluído sem
+    nenhuma faixa) também são falha para a música e o disjuntor, mas foram ou podem ser cobrados: contam custo."""
     chave = _chave_do_job(musica)
     falhou = resultado.status == m_.GERACAO_FALHOU
     try:
         if musica.get('job_id'):
             s.repositorio.resultado_geracao(musica['job_id'],
-                                            'travou' if resultado.travou else 'falhou' if falhou else 'pronta')
+                                            'travou' if resultado.travou else 'sem_audio' if resultado.sem_audio
+                                            else 'falhou' if falhou else 'pronta')
     except Exception:
         logger.exception(f"[MUSICA] Não gravou o resultado da geração da música #{musica['id']}")
     if s.saude and chave:

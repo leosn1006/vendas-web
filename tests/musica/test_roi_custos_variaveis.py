@@ -69,6 +69,7 @@ def test_funil_de_previas_por_faixa(monkeypatch):
     monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
     funil = views._funil_previas(17, 'ini', 'fim')
     assert 'rascunho_de IS NULL' in chamadas[0]       # ajuste pós-venda não é prévia
+    assert "SUM(IF((resultado <=> 'falhou' AND LEFT(gerador, 9) <=> 'apiframe:'), 0, creditos))" in chamadas[0]   # a Apiframe devolve os créditos da que falhou
     faixas = {f['faixa']: f for f in funil['faixas']}
     assert list(faixas) == ['1', '4+', 'sem identificação']
     # a nova tentativa automática não muda a faixa (ela viu 1 prévia), mas o custo dela conta
@@ -78,3 +79,16 @@ def test_funil_de_previas_por_faixa(monkeypatch):
     assert faixas['4+']['custo_por_venda'] is None
     assert funil['custo_geracao'] == pytest.approx(11 * 0.0099 * 5.0)
     assert funil['clientes'] == 13 and funil['compraram'] == 3
+
+
+def test_funil_custo_por_geracao_divide_so_pelas_cobradas(monkeypatch):
+    """A geração devolvida (falha da Apiframe) não tem custo e não entra na média por geração."""
+    from admin import views
+    linhas = [{'cliente': 'a@x', 'previas': 1, 'comprou': 1, 'geracoes': 3, 'cobradas': 1, 'creditos': 11},
+              {'cliente': 'b@x', 'previas': 1, 'comprou': 0, 'geracoes': 1, 'cobradas': 1, 'creditos': 11}]
+    monkeypatch.setattr(views, 'db', types.SimpleNamespace(execute_query=lambda sql, params, **k: linhas))
+    monkeypatch.setattr(views, 'cotacao_apiframe', lambda: {'fator': 5.0})
+    monkeypatch.delenv('APIFRAME_USD_POR_CREDITO', raising=False)
+    funil = views._funil_previas(17, 'ini', 'fim')
+    assert funil['faixas'][0]['geracoes'] == 4                          # o volume conta todas
+    assert funil['custo_geracao'] == pytest.approx(11 * 0.0099 * 5.0)   # 22 créditos / 2 cobradas (não / 4)

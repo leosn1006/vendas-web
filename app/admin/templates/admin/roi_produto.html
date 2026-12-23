@@ -258,11 +258,11 @@
         <div class="roi-summary-item">
             <div class="roi-summary-label">Gerações (ApiFrame)</div>
             <div class="roi-summary-value">{{ custo_var.geracoes }}</div>
-            <div class="roi-summary-nota" style="margin-top:4px;">{{ custo_var.creditos }} créditos · US$ {{ '%.2f'|format(custo_var.apiframe_usd) }}</div>
+            <div class="roi-summary-nota" style="margin-top:4px;">{% if custo_var.geracoes_cobradas != custo_var.geracoes %}{{ custo_var.geracoes_cobradas }} cobradas (falha da Apiframe é devolvida) · {% endif %}{{ custo_var.creditos }} créditos · US$ {{ '%.2f'|format(custo_var.apiframe_usd) }}</div>
         </div>
         <div class="roi-summary-item">
             <div class="roi-summary-label">Custo por geração</div>
-            <div class="roi-summary-value">{% if custo_var.geracoes %}R$ {{ '%.2f'|format(custo_var.apiframe_reais / custo_var.geracoes) }}{% else %}<span class="roi-muted">—</span>{% endif %}</div>
+            <div class="roi-summary-value">{% if custo_var.geracoes_cobradas %}R$ {{ '%.2f'|format(custo_var.apiframe_reais / custo_var.geracoes_cobradas) }}{% else %}<span class="roi-muted">—</span>{% endif %}</div>
         </div>
         <div class="roi-summary-item">
             <div class="roi-summary-label">SMS enviados</div>

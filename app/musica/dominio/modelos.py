@@ -41,6 +41,7 @@ class ResultadoGeracao:
     faixas: list[Faixa] = field(default_factory=list)
     erro: str = ''
     travou: bool = False                     # FALHOU por passar de MINUTOS_PARA_TRAVA (o job pode terminar e cobrar)
+    sem_audio: bool = False                  # FALHOU com o job concluído, mas sem áudio (o provedor cobrou)
 
 
 @dataclass(frozen=True)

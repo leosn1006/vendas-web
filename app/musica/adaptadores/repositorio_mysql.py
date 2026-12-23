@@ -158,16 +158,20 @@ class RepositorioMysql:
                          (musica_id, produto_id, motivo, etapa, quantidade, unidade, gerador))
 
     def resultado_geracao(self, job_id, resultado):
-        """pronta | falhou | travou, uma vez por job (a consulta repetida depois de um download que falhou não muda)."""
+        """pronta | falhou | travou | sem_audio, uma vez por job (a consulta repetida depois de um download que falhou não muda)."""
         db.execute_query("UPDATE musica_geracoes SET resultado = %s WHERE job_id = %s AND resultado IS NULL",
                          (resultado, job_id))
 
     def geracoes_por_gerador(self, produto_id, inicio, fim):
-        """Gerações do período por gerador: quantas, créditos, prontas e falhas (Analytics Web, "Gerador da música")."""
+        """Gerações do período por gerador: quantas, créditos cobrados (sem os devolvidos:
+        custos_variaveis.GERACAO_DEVOLVIDA), prontas e falhas (falhou, travou e sem_audio) (Analytics Web, "Gerador
+        da música")."""
+        from custos_variaveis import GERACAO_DEVOLVIDA
         return db.execute_query(
-            """SELECT COALESCE(gerador, '') AS gerador, COUNT(*) AS geracoes, SUM(creditos) AS creditos,
-                      SUM(resultado = 'pronta') AS prontas, SUM(resultado IN ('falhou', 'travou')) AS falhas,
-                      MAX(IF(resultado IN ('falhou', 'travou'), criado_em, NULL)) AS ultima_falha
+            f"""SELECT COALESCE(gerador, '') AS gerador, COUNT(*) AS geracoes,
+                      SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos,
+                      SUM(resultado = 'pronta') AS prontas, SUM(resultado IN ('falhou', 'travou', 'sem_audio')) AS falhas,
+                      MAX(IF(resultado IN ('falhou', 'travou', 'sem_audio'), criado_em, NULL)) AS ultima_falha
                FROM musica_geracoes WHERE etapa = 'musica' AND produto_id = %s AND criado_em BETWEEN %s AND %s
                GROUP BY COALESCE(gerador, '') ORDER BY geracoes DESC""", (produto_id, inicio, fim),
             fetch_all=True) or []

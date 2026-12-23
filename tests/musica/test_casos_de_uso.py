@@ -493,7 +493,9 @@ def test_consulta_que_quebra_cai_na_trava(s):
 def test_apiframe_concluido_sem_audio_e_falha():
     from musica.adaptadores.gerador_apiframe import interpretar_job
     r = interpretar_job({'status': 'COMPLETED', 'result': {'tracks': [{'duration': 10}]}})
-    assert r.status == GERACAO_FALHOU
+    assert r.status == GERACAO_FALHOU and r.sem_audio   # concluído = cobrado: o ROI mantém o custo
+    r = interpretar_job({'status': 'FAILED', 'error': 'Generation failed'})
+    assert r.status == GERACAO_FALHOU and not r.sem_audio   # falha da Apiframe: ela devolve os créditos
 
 
 def test_ajuste_perdido_volta_para_a_letra_anterior(s):
