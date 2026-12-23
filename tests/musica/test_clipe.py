@@ -325,3 +325,98 @@ def test_musica_refeita_sem_clipe_nao_mexe_no_clipe(s):
     _pagar(s, musica, recursos=('musica',))
     assert uc.usar_rascunho(s, _rascunho_pronto(s, musica)['id'], avisar=False)['clipe'] is None
     assert s.repositorio.por_id(musica['id'])['clipe_status'] is None
+
+
+# ------------------------------------------------------------------ correções da revisão (22/12)
+
+def test_retrato_bate_antes_de_cada_tentativa(s, tmp_path):
+    batidas = []
+    s.imagens[:] = [GeradorImagemSimulado(falhar_com='portrait'), GeradorImagemSimulado()]
+    destino = tmp_path / 'retrato.jpg'
+    feito = uc._imagem_com_reserva(s, 'portrait', [], destino, retrato=True, batimento=lambda: batidas.append(1))
+    assert feito and len(batidas) == config.CLIPE_TENTATIVAS + 1   # 2 falhas no principal + 1 na reserva
+
+
+def test_retomada_da_ao_clipe_o_prazo_da_fila(s):
+    musica = _pronta_para_clipe(s)
+    s.repositorio.atualizar(musica['id'], _parado=True, clipe_rodando_em=datetime_agora())
+    assert uc._retomar_clipes(s) == 1
+    m = s.repositorio.por_id(musica['id'])
+    assert m['clipe_erro'] == 'retomado' and m['clipe_rodando_em'] is None and m['clipe_status'] == 'fazendo'
+
+
+def datetime_agora():
+    from datetime import datetime
+    return datetime.now()
+
+
+def test_outra_versao_no_tentar_de_novo_refaz_o_roteiro_e_mantem_o_retrato(s):
+    import io
+    musica = _pronta_para_clipe(s)
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    s.repositorio.atualizar(musica['id'], faixas=[{'numero': 1}, {'numero': 2}], clipe_versao=1)
+    (pasta / 'retrato.jpg').write_bytes(b'r')
+    (pasta / 'roteiro.json').write_text('{}')
+    (pasta / 'cenas').mkdir()
+    import os
+    os.utime(pasta / 'fotos' / 'quem_recebe.jpg', (0, 0))   # fotos mais velhas que o retrato: "tentar de novo"
+    _clipe_falhou = uc._clipe_falhou
+    _clipe_falhou(s, s.repositorio.por_id(musica['id']), 'montagem: teste', alertar_equipe=False)
+    pedido = next(p for p in s.repositorio.pedidos.values() if s.repositorio.do_pedido(p['id']))
+    uc.iniciar_clipe(s, pedido['guid'], 2, True)
+    assert (pasta / 'retrato.jpg').exists()
+    assert not (pasta / 'roteiro.json').exists() and not (pasta / 'cenas').exists()
+    assert s.repositorio.por_id(musica['id'])['clipe_versao'] == 2
+
+
+def test_mesma_versao_no_tentar_de_novo_reaproveita_o_roteiro(s):
+    import os
+    musica = _pronta_para_clipe(s)
+    pasta = s.arquivos.pasta_clipe(musica['token'])
+    s.repositorio.atualizar(musica['id'], clipe_versao=1)
+    (pasta / 'retrato.jpg').write_bytes(b'r')
+    (pasta / 'roteiro.json').write_text('{}')
+    os.utime(pasta / 'fotos' / 'quem_recebe.jpg', (0, 0))
+    uc._clipe_falhou(s, s.repositorio.por_id(musica['id']), 'montagem: teste', alertar_equipe=False)
+    pedido = next(p for p in s.repositorio.pedidos.values() if s.repositorio.do_pedido(p['id']))
+    uc.iniciar_clipe(s, pedido['guid'], 1, True)
+    assert (pasta / 'roteiro.json').exists()
+
+
+def test_musica_refeita_no_instante_da_troca_de_fotos_nao_perde_o_clipe(s, monkeypatch):
+    musica = _pronta_para_clipe(s)
+    uc.fazer_clipe(s, musica['id'])
+    rascunho = _rascunho_pronto(s, musica)
+
+    def troca_ao_mesmo_tempo(s_, musica_id, manter_retrato=True):
+        s_.repositorio.atualizar(musica_id, clipe_status='fazendo')   # ela tocou em "trocar as fotos" agora
+        return False
+    monkeypatch.setattr(uc, 'refazer_clipe', troca_ao_mesmo_tempo)
+    assert uc.usar_rascunho(s, rascunho['id'], avisar=False)['clipe'] == 'refeito'
+    assert s.repositorio.por_id(musica['id'])['clipe_status'] == 'fazendo'
+
+
+FONTE = Path(clipe_ffmpeg.__file__).resolve().parent.parent / 'static' / 'fonts' / 'Figtree.ttf'
+
+
+def test_titulo_curto_fica_grande_numa_linha():
+    assert clipe_ffmpeg.linhas_do_titulo('Para Ana', FONTE) == (['Para Ana'], 140)
+
+
+def test_titulo_que_nao_cabe_encolhe_ou_quebra_em_duas_linhas():
+    from PIL import ImageFont
+    for titulo in ('Para Dona Lena', 'Para Maria Aparecida', 'Para Ana, Bia, Carla, Duda e Eduarda'):
+        linhas, tamanho = clipe_ffmpeg.linhas_do_titulo(titulo, FONTE)
+        fonte = ImageFont.truetype(str(FONTE), tamanho)
+        assert all(fonte.getlength(l) <= 1080 * 0.88 for l in linhas), (titulo, tamanho)
+        assert ' '.join(linhas) == titulo
+    assert len(clipe_ffmpeg.linhas_do_titulo('Para Ana, Bia, Carla, Duda e Eduarda', FONTE)[0]) == 2
+
+
+def test_comando_com_duas_linhas_de_titulo():
+    cenas = [(Path('/c/00.jpg'), 0.0), (Path('/c/01.jpg'), 8.0)]
+    cmd = clipe_ffmpeg.comando(cenas, Path('/m.mp3'), 30.0, Path('/s.mp4'), [Path('/t0.txt'), Path('/t1.txt')],
+                               Path('/f.ttf'), ffmpeg='ffmpeg', tamanho_fonte=92)
+    filtro = cmd[cmd.index('-filter_complex') + 1]
+    assert "textfile='/t0.txt'" in filtro and "textfile='/t1.txt'" in filtro
+    assert 'fontsize=92' in filtro and 'y=h*0.13+110' in filtro

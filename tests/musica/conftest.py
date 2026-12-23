@@ -149,8 +149,10 @@ class RepositorioMemoria:
         return [{'id': m['id'], 'video_erro': m['video_erro']} for m in self.musicas.values()
                 if m['video_status'] == 'fazendo' and m.get('_parado')]
 
-    def vincular_pedido(self, musica_id, pedido_id):
+    def vincular_pedido(self, musica_id, pedido_id, herdar_campanha=True):
         self.vinculos[pedido_id] = musica_id
+        if not herdar_campanha:
+            self.sem_campanha = getattr(self, 'sem_campanha', set()) | {pedido_id}
         self.vinculos_em.setdefault(pedido_id, self.agora or datetime.now())
 
     def pedido_pago(self, pedido_id):
@@ -208,7 +210,7 @@ class RepositorioMemoria:
         return [copy.deepcopy(m) for m in self.musicas.values()
                 if m.get('clipe_status') == 'pronto' and not m.get('clipe_avisado_em') and m.get('clipe_pronto_em')]
 
-    def clipes_parados(self, minutos):
+    def clipes_parados(self, minutos, horas_na_fila):
         return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro')} for m in self.musicas.values()
                 if m.get('clipe_status') == 'fazendo' and m.get('_parado')]
 

@@ -430,7 +430,7 @@ def musica_para_complemento(s, token, produto_id):
 def vincular_complemento(s, token, pedido_id, produto_id):
     """Liga o pedido do clipe à música já comprada (musica_pedidos: uma música pode ter vários pedidos)."""
     musica = musica_para_complemento(s, token, produto_id)
-    s.repositorio.vincular_pedido(musica['id'], pedido_id)
+    s.repositorio.vincular_pedido(musica['id'], pedido_id, herdar_campanha=False)
     return musica
 
 
@@ -475,8 +475,8 @@ def liberar_do_pedido(s, pedido_id) -> bool:
     Idempotente. Devolve True se liberou agora."""
     recursos = s.repositorio.recursos_do_pedido(pedido_id)
     musica = s.repositorio.do_pedido(pedido_id)
-    if MUSICA not in recursos and not musica:
-        return False   # pedido de e-book
+    if not recursos & {MUSICA, ANIMACAO, VIDEOCLIPE} and not musica:
+        return False   # pedido de e-book (o pedido do clipe comprado depois só tem 'animacao')
     pedido = s.repositorio.pedido_pago(pedido_id)
     if not pedido:
         return False
@@ -1081,7 +1081,9 @@ def lembrar_fotos_do_video(s) -> int:
 # Retomada sem pagar de novo: o retrato, o roteiro e cada cena ficam no disco até o clipe ficar pronto; a tarefa pula
 # o que já existe.
 
-CLIPE_PARADO_MINUTOS = 30   # sem batimento há 30 min (o retrato sozinho pode esperar ~16 min num fal lento)
+CLIPE_PARADO_MINUTOS = 30   # tarefa que começou e está sem batimento há 30 min (o retrato bate entre as tentativas)
+CLIPE_NA_FILA_HORAS = 6     # tarefa que nunca começou: a fila baixa (2 por vez, ~6–9 min cada) pode demorar; depois
+                            # disso ela sumiu da fila (worker reiniciado) e é agendada de novo
 
 
 def _batimento(s, musica_id):
@@ -1101,11 +1103,15 @@ def _custo_clipe(s, musica, motivo, etapa, gerador, quantidade, unidade):
         logger.exception(f"[MUSICA] Custo do clipe #{musica['id']} ({etapa}) não foi gravado")
 
 
-def _imagem_com_reserva(s, prompt, referencias, destino, retrato=False):
+def _imagem_com_reserva(s, prompt, referencias, destino, retrato=False, batimento=None):
     """Cada gerador em ordem (principal, reserva), config.CLIPE_TENTATIVAS vezes cada. Devolve o nome do gerador que
-    fez a imagem, ou None se nenhum conseguiu (fora do ar, conteúdo recusado). Nunca levanta (roda em threads)."""
+    fez a imagem, ou None se nenhum conseguiu (fora do ar, conteúdo recusado). Nunca levanta (roda em threads).
+    `batimento`: chamado antes de cada tentativa (só na thread principal — o retrato: 4 tentativas lentas passam
+    dos CLIPE_PARADO_MINUTOS)."""
     for gerador in s.imagens:
         for tentativa in range(1, config.CLIPE_TENTATIVAS + 1):
+            if batimento:
+                batimento()
             try:
                 gerador.imagem(prompt, referencias, destino, retrato=retrato)
                 return gerador.nome
@@ -1198,7 +1204,7 @@ def fazer_clipe(s, musica_id):
             return
         quem = clipe.personagens([papel for papel, _ in fotos], para, respostas.get('de') or '')
         feito = _imagem_com_reserva(s, clipe.prompt_do_retrato(quem), [foto for _, foto in fotos], retrato,
-                                    retrato=True)
+                                    retrato=True, batimento=lambda: _batimento(s, musica_id))
         if not feito:
             _clipe_falhou(s, musica, 'o retrato não saiu em nenhum gerador (fora do ar ou foto recusada)')
             return
@@ -1402,6 +1408,10 @@ def iniciar_clipe(s, guid, versao, consentimento):
         for nome in ('retrato.jpg', 'personagens.txt', 'roteiro.json'):
             (pasta / nome).unlink(missing_ok=True)
         shutil.rmtree(pasta / 'cenas', ignore_errors=True)
+    elif campos['clipe_versao'] != (musica.get('clipe_versao') or 1):
+        # Outra versão da música: outros tempos e outra duração — o retrato serve, o roteiro e as cenas não
+        (pasta / 'roteiro.json').unlink(missing_ok=True)
+        shutil.rmtree(pasta / 'cenas', ignore_errors=True)
     s.agenda.fazer_clipe(musica['id'])
 
 
@@ -1476,8 +1486,11 @@ def _retomar_clipes(s) -> int:
     """Manutenção: clipe em 'fazendo' parado (worker reiniciado no meio) — retoma uma vez, do ponto em que parou; se
     parar de novo, erro e aviso à equipe."""
     retomados = 0
-    for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS):
+    for musica in s.repositorio.clipes_parados(CLIPE_PARADO_MINUTOS, CLIPE_NA_FILA_HORAS):
         if musica.get('clipe_erro') != 'retomado':
+            # Sem batimento = a tarefa nova ganha o prazo da fila (CLIPE_NA_FILA_HORAS), não 5 min. Uma tarefa antiga
+            # ainda viva (só lenta) é rara: toda etapa bate (o retrato entre as tentativas, cada cena) — e o batimento
+            # dela impede a nova de reivindicar o clipe enquanto bater.
             s.repositorio.atualizar(musica['id'], clipe_erro='retomado', clipe_rodando_em=None)
             s.agenda.fazer_clipe(musica['id'])
         else:
@@ -2294,6 +2307,9 @@ def _clipe_com_a_musica_nova(s, original, numeros) -> str | None:
         s.repositorio.atualizar(original['id'], clipe_versao=numeros[0])
     if refazer_clipe(s, original['id'], manter_retrato=True):
         return 'refeito'
+    agora = s.repositorio.por_id(original['id'])
+    if agora.get('clipe_status') == 'fazendo':
+        return 'refeito'   # ela trocou as fotos neste instante: esse clipe já sai com a música nova
     s.repositorio.atualizar(original['id'], clipe_status=None, clipe_erro=None)
     return 'fotos'
 

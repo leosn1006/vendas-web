@@ -93,12 +93,13 @@ class RepositorioMysql:
                                 "AND (clipe_status IS NULL OR clipe_status <> 'fazendo')",
                                 (*campos.values(), musica_id), return_rowcount=True) == 1
 
-    def clipes_parados(self, minutos):
-        """Clipes animados em 'fazendo' sem batimento há mais de `minutos`: a tarefa que rodava parou
-        (clipe_rodando_em velho) ou nunca começou (sumiu da fila; conta desde o início, atualizado_em)."""
+    def clipes_parados(self, minutos, horas_na_fila):
+        """Clipes animados em 'fazendo' parados: a tarefa começou e está sem batimento há mais de `minutos`, ou
+        nunca começou há mais de `horas_na_fila` (sumiu da fila; esperar na fila baixa não é estar parado)."""
         linhas = db.execute_query("SELECT id, clipe_erro FROM musicas WHERE clipe_status = 'fazendo' "
-                                  "AND COALESCE(clipe_rodando_em, atualizado_em) < NOW() - INTERVAL %s MINUTE LIMIT 50",
-                                  (minutos,), fetch_all=True) or []
+                                  "AND ((clipe_rodando_em IS NOT NULL AND clipe_rodando_em < NOW() - INTERVAL %s MINUTE) "
+                                  "  OR (clipe_rodando_em IS NULL AND atualizado_em < NOW() - INTERVAL %s HOUR)) LIMIT 50",
+                                  (minutos, horas_na_fila), fetch_all=True) or []
         return [dict(l) for l in linhas]
 
     def reivindicar_clipe(self, musica_id, minutos):
@@ -224,11 +225,14 @@ class RepositorioMysql:
                                   "AND atualizado_em < NOW() - INTERVAL %s MINUTE LIMIT 50", (minutos,), fetch_all=True) or []
         return [dict(l) for l in linhas]
 
-    def vincular_pedido(self, musica_id, pedido_id):
+    def vincular_pedido(self, musica_id, pedido_id, herdar_campanha=True):
         """Uma música por pedido (o mesmo rascunho reaproveitado para outra música troca o vínculo); uma música
-        pode estar em vários pedidos (mais de um PIX gerado) — o primeiro pago libera."""
+        pode estar em vários pedidos (mais de um PIX gerado) — o primeiro pago libera. `herdar_campanha=False`: o
+        pedido do clipe comprado depois (o clique do anúncio já virou a conversão da música; não conta 2x)."""
         db.execute_query("INSERT INTO musica_pedidos (pedido_id, musica_id) VALUES (%s, %s) "
                          "ON DUPLICATE KEY UPDATE musica_id = VALUES(musica_id)", (pedido_id, musica_id))
+        if not herdar_campanha:
+            return
         # Atribuição do Google Ads e da Meta: a campanha (gclid/wbraid/gbraid ou fbc) ficou no rascunho da landing em que
         # a música nasceu.
         # O fbclid é opcional, então um anúncio da Meta sem fbc se reconhece pela campanha.

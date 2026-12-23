@@ -292,7 +292,8 @@ quando fica pronto e um lembrete se não mandou as fotos.
 
 Estados (`clipe_status`): NULL (esperando as fotos) → `fazendo` → `pronto` | `erro`. A tarefa reivindica o clipe
 (`clipe_rodando_em`, batimento a cada etapa e cena): duas tarefas do mesmo clipe nunca rodam juntas. A `manutencao`
-retoma uma vez o clipe parado há 30 min e depois marca erro. Retomar **não paga de novo**: o retrato, o roteiro e as
+retoma uma vez o clipe cuja tarefa começou e está sem batimento há 30 min (ou que nunca começou há 6 h: esperar na
+fila baixa não é estar parado) e depois marca erro. Retomar **não paga de novo**: o retrato, o roteiro e as
 cenas ficam no disco até o fim. Falha numa troca de fotos: o clipe de antes continua (volta a `pronto`).
 
 **Música refeita ou ajustada** (`usar_rascunho`): o clipe é refeito sozinho, sem cobrar, com o retrato guardado; passados

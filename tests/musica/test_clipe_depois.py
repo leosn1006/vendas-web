@@ -199,3 +199,18 @@ def test_area_da_compra_mostra_e_esconde_o_botao(s, planos, cliente):  # noqa: F
     uc.liberar_do_pedido(s, 701)
     html = cliente.get('/musica/compra/g-musica').get_data(as_text=True)
     assert 'id="clipe-oferta"' not in html and 'id="clipe"' in html
+
+
+# ------------------------------------------------------------------ correções da revisão (22/12)
+
+def test_pedido_do_clipe_sem_musica_ligada_avisa_a_equipe(s):
+    s.repositorio.pedidos[705] = {'id': 705, 'guid': 'g-705', 'email': 'a@b.c', 'estado_id': 1000}
+    s.repositorio.itens[705] = ['animacao']
+    assert not uc.liberar_do_pedido(s, 705)
+    assert any('#705' in a and 'sem música ligada' in a for a in s.notificador.alertas)
+
+
+def test_pedido_do_clipe_nao_herda_o_clique_do_anuncio(s):
+    musica = _so_musica(s)
+    _pedido_do_clipe(s, musica, 706)
+    assert 706 in s.repositorio.sem_campanha   # a conversão do anúncio já foi a da música
