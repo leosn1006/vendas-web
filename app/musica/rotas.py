@@ -176,7 +176,7 @@ def _empresa():
 
 def _planos_a_venda():
     """Os planos da Música à venda (vitrine, sem renovação) do produto do idioma, do mais barato ao mais caro:
-    [{slug, nome, descricao, preco, videoclipe, plano}]."""
+    [{slug, nome, descricao, preco, videoclipe, clipe, plano}] (clipe = o clipe animado 3D)."""
     from database import get_plano_venda, listar_planos_produto, preco_cobrado_plano
     from musica.dominio.recursos import plano_vende_musica
     planos = []
@@ -190,6 +190,7 @@ def _planos_a_venda():
         planos.append({'slug': plano['slug'], 'nome': plano['nome'], 'descricao': plano.get('descricao') or '',
                        'preco': preco_cobrado_plano(produto_id, plano),
                        'videoclipe': any(i.get('recurso') == VIDEOCLIPE for i in plano['principais']),
+                       'clipe': any(i.get('recurso') == ANIMACAO for i in plano['principais']),
                        'plano': plano})
     return sorted(planos, key=lambda x: x['preco'])
 
@@ -232,7 +233,8 @@ def _oferta_ultima_chance(planos, token):
         for alvo in reversed([p for p in planos if not p['plano'].get('padrao')]):   # do mais caro ao mais barato
             o = oferta_do_plano(alvo['plano'], alvo['preco'], musica=token)
             if o and o['preco_promocional'] > padrao['preco']:
-                return {'nome': alvo['nome'], 'videoclipe': alvo['videoclipe'], 'preco_cheio': reais(o['preco_cheio']),
+                return {'nome': alvo['nome'], 'videoclipe': alvo['videoclipe'], 'clipe': alvo.get('clipe', False),
+                        'preco_cheio': reais(o['preco_cheio']),
                         'preco': reais(o['preco_promocional']), 'economia': reais(o['economia']), 'link': o['href'],
                         'expira': o['expira']}
     except Exception:
@@ -757,7 +759,22 @@ def api_ver(token):
     elif musica['status'] == 'previa_pronta':
         resposta['previas'] = [_rota('previa', token=token, numero=f['numero']) for f in musica['faixas'] or []]
         resposta['planos'], resposta['oferta'] = _planos_e_oferta_da_previa(token)
+        if any(pl.get('clipe') for pl in resposta['planos']):
+            resposta['vitrine_clipe'] = _vitrine_clipe()
     return jsonify(resposta)
+
+
+def _vitrine_clipe():
+    """{video, capa} do exemplo do clipe animado para o cartão do plano com clipe; None = sem vídeo (flag desligada
+    ou o arquivo ainda não está no servidor)."""
+    if not config.VITRINE_CLIPE:
+        return None
+    pasta = Path(bp.static_folder)
+    base = config.VITRINE_CLIPE_ARQUIVO
+    if not ((pasta / f'{base}.mp4').is_file() and (pasta / f'{base}.jpg').is_file()):
+        return None
+    return {'video': url_for('musica.static', filename=f'{base}.mp4'),
+            'capa': url_for('musica.static', filename=f'{base}.jpg')}
 
 
 def _planos_e_oferta_da_previa(token):
@@ -772,7 +789,7 @@ def _planos_e_oferta_da_previa(token):
     from web.links import link_checkout
     planos = _planos_a_venda()
     return ([{'nome': p['nome'], 'descricao': p['descricao'], 'preco': reais(p['preco']),
-              'videoclipe': p['videoclipe'], 'padrao': bool(p['plano'].get('padrao')),
+              'videoclipe': p['videoclipe'], 'clipe': p.get('clipe', False), 'padrao': bool(p['plano'].get('padrao')),
               'link': link_checkout(_pid(), p['plano'], musica=token)} for p in planos],
             _oferta_ultima_chance(planos, token))
 
@@ -789,6 +806,7 @@ def _planos_e_oferta_hotmart(token):
             o = ofertas['botao'].get(p['plano']['id'])
             if o and (o['moeda'] or '').upper() == moeda:
                 planos.append({'nome': p['nome'], 'descricao': p['descricao'], 'videoclipe': p['videoclipe'],
+                               'clipe': p.get('clipe', False),
                                'padrao': bool(p['plano'].get('padrao')), 'valor': o['preco'],
                                'preco': hotmart_checkout.preco_texto(o['preco'], o['moeda']),
                                'link': _rota('comprar_hotmart', token=token, codigo=o['codigo'])})
@@ -804,7 +822,7 @@ def _planos_e_oferta_hotmart(token):
             # que /comprar confere: sem ele, o código da oferta com desconto sozinho não vende.
             from web.oferta import gerar_token
             assinatura = gerar_token(_pid(), popup['plano_id'])
-            oferta = {'nome': cheia['nome'], 'videoclipe': cheia['videoclipe'], 'preco_cheio': cheia['preco'],
+            oferta = {'nome': cheia['nome'], 'videoclipe': cheia['videoclipe'], 'clipe': cheia.get('clipe', False), 'preco_cheio': cheia['preco'],
                       'preco': hotmart_checkout.preco_texto(popup['preco'], popup['moeda']),
                       'economia': hotmart_checkout.preco_texto(cheia['valor'] - popup['preco'], popup['moeda']),
                       'link': _rota('comprar_hotmart', token=token, codigo=popup['codigo'], oferta=assinatura),

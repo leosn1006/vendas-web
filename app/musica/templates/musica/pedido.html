@@ -35,6 +35,9 @@
 .etapas li{display:flex;align-items:center;gap:12px;color:var(--suave);font-weight:500;transition:color .3s}
 .etapas li i{font-size:1.3rem}
 .etapas li.feita{color:var(--ok)} .etapas li.agora{color:var(--texto);font-weight:700}
+.vitrine-clipe{margin:4px auto 14px;max-width:240px}
+.vitrine-clipe video{display:block;width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:var(--raio);background:#1C1917;box-shadow:var(--sombra)}
+.vitrine-clipe small{display:block;margin-top:6px;color:var(--suave)}
 .previa-lista{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:26px 0}
 .oferta{background:var(--cartao);border:1px solid var(--linha);border-radius:var(--raio);padding:30px 26px;box-shadow:var(--sombra);text-align:center}
 .ultima{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -178,21 +181,24 @@ function desenhar(p){
       <div class="previa-lista">${p.previas.map((u, i) => `<div class="player" data-src="${u}" data-titulo="${esc(T.versao)} ${i + 1}"></div>`).join("")}</div>
       ${(p.planos || []).map(pl => `<div class="oferta" style="margin-bottom:14px">
         <p class="suave" style="margin:0">${esc(pl.nome)}</p>
+        ${pl.clipe && p.vitrine_clipe ? `<div class="vitrine-clipe"><video muted playsinline loop preload="none" poster="${p.vitrine_clipe.capa}" data-src="${p.vitrine_clipe.video}" aria-label="${esc(T.vitrine_clipe)}"></video><small>${T.vitrine_clipe}</small></div>` : ""}
         <p class="preco">${esc(pl.preco)}</p>
         <p class="suave" style="margin:0">${T.pagamento}</p>
         <ul class="inclui">
           <li><i class="ti ti-check" aria-hidden="true"></i>${T.inclui_versoes}</li>
           <li><i class="ti ti-check" aria-hidden="true"></i>${fmt(T.inclui_letra, {titulo: esc(p.titulo)})}</li>
           ${pl.videoclipe ? `<li><i class="ti ti-check" aria-hidden="true"></i>${T.inclui_video}</li>` : ""}
+          ${pl.clipe ? `<li><i class="ti ti-check" aria-hidden="true"></i>${T.inclui_clipe}</li>` : ""}
           <li><i class="ti ti-check" aria-hidden="true"></i>${!p.whatsapp_ativo ? T.chega_email : p.tem_whatsapp ? T.chega_email_whatsapp : T.chega_email_whatsapp_se}</li>
         </ul>
         ${pl.descricao ? `<p class="suave" style="margin:0 0 14px">${esc(pl.descricao)}</p>` : ""}
-        <a class="botao ${pl.videoclipe || p.planos.length === 1 ? "" : "secundario"}" href="${pl.link}"${pl.padrao ? " data-padrao" : ""}>${pl.videoclipe ? T.quero_video : T.quero_musica}</a>
+        <a class="botao ${pl.videoclipe || pl.clipe || p.planos.length === 1 ? "" : "secundario"}" href="${pl.link}"${pl.padrao ? " data-padrao" : ""}>${pl.clipe ? T.quero_clipe : pl.videoclipe ? T.quero_video : T.quero_musica}</a>
         <div class="selos"><span><i class="ti ti-shield-check" aria-hidden="true"></i>${T.pagamento_seguro}</span><span><i class="ti ti-bolt" aria-hidden="true"></i>${T.liberacao}</span></div>
       </div>`).join("") || `<p class="suave">${T.venda_fechada}</p>`}
       <details class="letra-dobra"><summary>${T.ver_letra}</summary><div class="versos" style="margin-top:14px">${versos(p.letra)}</div></details>
       ${p.outras_versoes_restantes ? `<button class="link-simples" id="outra">${T.outra_versao}</button>` : ""}`;
     window.Player && Player.montar(tela);
+    vitrineClipe(tela);
     tela.querySelectorAll(".oferta a.botao").forEach(a => a.addEventListener("click", ev => {
       // Só a música + oferta ainda não vista e com o link valendo (pelo menos 1 h antes de vencer): abre o popup
       if (p.oferta && a.dataset.padrao !== undefined && !ultimaChanceVista() && Date.now() / 1000 < p.oferta.expira - 3600) {
@@ -220,6 +226,18 @@ function desenhar(p){
   }
 }
 
+// Exemplo do clipe animado no cartão do plano: o vídeo (sem som, em loop) só baixa quando o cartão aparece na tela e
+// pausa quando sai — a prévia continua leve para quem não rola até ele.
+function vitrineClipe(raiz){
+  const videos = [...raiz.querySelectorAll(".vitrine-clipe video[data-src]")];
+  if (!videos.length) return;
+  const tocar = v => { if (!v.src) v.src = v.dataset.src; const t = v.play(); t && t.catch(() => {}); };
+  if (!("IntersectionObserver" in window)) { videos.forEach(tocar); return; }
+  const olho = new IntersectionObserver(itens => itens.forEach(i => i.isIntersecting ? tocar(i.target) : i.target.pause()),
+                                        {threshold: 0.25});
+  videos.forEach(v => olho.observe(v));
+}
+
 // Popup "última chance": ao escolher só a música, oferece uma vez o plano mais caro com o desconto de oferta.
 // Funil (guarda a etapa mais avançada): comprar 40 (foi direto), popup 41 (viu e saiu), recusou 42 (foi ao checkout
 // só com a música), aceitou 43, foi ao checkout depois de fechar o popup 44.
@@ -228,8 +246,8 @@ function ultimaChanceVista(){ try { return sessionStorage.getItem(CHAVE_ULTIMA) 
 function ultimaChance(o, linkSoMusica, origem){
   try { sessionStorage.setItem(CHAVE_ULTIMA, "1"); } catch (e) {}
   etapaFunil(41, "ultima_chance");
-  const titulo = o.videoclipe ? T.ultima_titulo_video : fmt(T.ultima_titulo_plano, {nome: esc(o.nome)});
-  const botao = o.videoclipe ? T.quero_video : fmt(T.ultima_botao_plano, {nome: esc(o.nome)});
+  const titulo = o.clipe ? T.ultima_titulo_clipe : o.videoclipe ? T.ultima_titulo_video : fmt(T.ultima_titulo_plano, {nome: esc(o.nome)});
+  const botao = o.clipe ? T.quero_clipe : o.videoclipe ? T.quero_video : fmt(T.ultima_botao_plano, {nome: esc(o.nome)});
   const caixa = document.createElement("div");
   caixa.className = "ultima"; caixa.setAttribute("role", "dialog"); caixa.setAttribute("aria-modal", "true");
   caixa.setAttribute("aria-label", T.oferta_especial);
@@ -240,8 +258,8 @@ function ultimaChance(o, linkSoMusica, origem){
     <p class="suave" style="margin:0">${fmt(T.de_por, {nome: esc(o.nome), cheio: esc(o.preco_cheio)})}</p>
     <p class="preco">${esc(o.preco)}</p>
     <p class="suave" style="margin:0 0 18px">${fmt(T.economiza, {economia: esc(o.economia)})}</p>
-    ${o.videoclipe ? `<ul class="inclui"><li><i class="ti ti-check" aria-hidden="true"></i>${T.ultima_inclui_musica}</li>
-      <li><i class="ti ti-check" aria-hidden="true"></i>${T.inclui_video}</li></ul>` : ""}
+    ${o.clipe || o.videoclipe ? `<ul class="inclui"><li><i class="ti ti-check" aria-hidden="true"></i>${T.ultima_inclui_musica}</li>
+      <li><i class="ti ti-check" aria-hidden="true"></i>${o.clipe ? T.inclui_clipe : T.inclui_video}</li></ul>` : ""}
     <a class="botao" id="ultimaSim" href="${o.link}">${botao}</a>
     <a class="botao secundario" id="ultimaNao" style="margin-top:12px" href="${linkSoMusica}">${T.so_a_musica}</a>
   </div>`;

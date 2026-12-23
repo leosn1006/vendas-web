@@ -164,6 +164,10 @@ MODELO_ROTEIRO = os.getenv('MUSICA_MODELO_ROTEIRO', 'gpt-5.4-mini')
 CLIPE_PARALELO = _int('MUSICA_CLIPE_PARALELO', 25)        # cenas pedidas ao mesmo tempo
 CLIPE_TENTATIVAS = 2                                       # por cena em cada gerador, antes da reserva
 DIAS_TROCAR_FOTOS_CLIPE = _int('MUSICA_DIAS_TROCAR_FOTOS_CLIPE', 7)   # troca grátis e retrato guardado
+# Vitrine da prévia: o trecho de exemplo do clipe animado (static/vitrine/, autorizado) no cartão do plano com clipe.
+# MUSICA_VITRINE_CLIPE=0 tira o vídeo sem deploy (se atrapalhar a venda); sem o arquivo, o cartão fica sem vídeo.
+VITRINE_CLIPE = os.getenv('MUSICA_VITRINE_CLIPE', '1') == '1'
+VITRINE_CLIPE_ARQUIVO = 'vitrine/clipe-exemplo'   # + .mp4 (10–15 s, ~1,5 MB, sem som) e .jpg (a capa)
 
 # Anti-robô (Cloudflare Turnstile, opcional).
 TURNSTILE_SITE_KEY = os.getenv('TURNSTILE_SITE_KEY', '')
