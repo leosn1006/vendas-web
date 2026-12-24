@@ -370,8 +370,17 @@ das pagas e 6,2% das não pagas pediram para reescrever a letra**.
 Em vez de uma segunda chamada de IA (mais espera na tela e risco de estragar a métrica), as instruções ganharam regras
 (frase obrigatória corrigida e cantada no refrão/ponte, refrão com gancho, sentido antes da rima, expressões figuradas,
 clichês proibidos, só a ocasião escolhida, pedido de casamento, "ex" sem frieza e um exemplo de refrão bom × fraco).
-Elas ficam em `conteudo/<idioma>/instrucoes_letra_proposta.md` **até passarem na comparação** — o site continua lendo
-`instrucoes_letra.md`:
+
+**Resultado (24/12/2026): virou a versão 3 oficial**, nos dois idiomas. Comparação às cegas com 56 histórias (as 20 da
+amostra + 2 por ocasião): na minha leitura, proposta 43 × hoje 0 (13 empates); numa segunda leitura independente,
+45 × 6 (5 empates). Todas as 5 piores letras e as 19 com a frase colada crua no `[Outro]` eram da versão de hoje. As
+6 em que a de hoje ganhou viraram três regras antes da troca: a lembrança mais específica (data, lugar, cena única)
+nunca fica de fora; letra pronta nas lembranças = manter os versos dela; "aceita…" para marido/esposa = renovar os
+votos, nunca um primeiro pedido. Tempo médio: 37 s × 34 s por letra. O espanhol recebeu as mesmas regras sem rodada
+própria (o México vende pouco).
+
+Para testar uma próxima mudança, o mesmo caminho: criar `conteudo/<idioma>/instrucoes_letra_proposta.md` (cópia da
+oficial + mudanças; sem ele a ferramenta não roda) e:
 1. no servidor: `docker compose exec app python -m musica.ferramentas.comparar_letras --ids <ids> --por-ocasiao 2`
    (duas letras da OpenAI por música, escritas na hora com o mesmo modelo: uma com as instruções de hoje e outra com
    as propostas; não grava nada no banco). Sai em `storage/musica/comparacao_letras/` o arquivo às cegas (A/B

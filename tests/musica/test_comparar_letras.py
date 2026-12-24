@@ -73,15 +73,53 @@ def test_nao_roda_com_a_letra_simulada(monkeypatch):
         cl.main()
 
 
+@pytest.mark.parametrize('propostas,idioma_da_musica,para', [
+    ({'pt-BR'}, 'es-MX', True),    # só a proposta do Brasil e música do México: para antes de pagar a letra de hoje
+    ({'es-MX'}, 'es-MX', False),   # a proposta do idioma da música existe: segue (mesmo sem --idioma)
+    (set(), 'pt-BR', True),
+])
+def test_sem_a_proposta_do_idioma_da_musica_nao_chama_a_ia(monkeypatch, tmp_path, propostas, idioma_da_musica, para):
+    import musica.adaptadores.letra_openai as letra_openai
+    import musica.adaptadores.repositorio_mysql as repositorio_mysql
+    for idioma in propostas:
+        (tmp_path / idioma).mkdir()
+        (tmp_path / idioma / cl.ARQUIVO_PROPOSTA).write_text('PROPOSTA', encoding='utf-8')
+    monkeypatch.setattr(config, 'LETRA_SIMULADA', False)
+    monkeypatch.setattr(config, 'PASTA_ARQUIVOS', tmp_path)
+    monkeypatch.setattr(cl, 'arquivo_proposta', lambda idioma: tmp_path / idioma / cl.ARQUIVO_PROPOSTA)
+
+    class _Repo:
+        def por_id(self, mid):
+            return _musica(mid, 'Ana', idioma_da_musica)
+    escritor = _Escritor()
+    monkeypatch.setattr(repositorio_mysql, 'RepositorioMysql', _Repo)
+    monkeypatch.setattr(letra_openai, 'LetraOpenAI', lambda *a, **k: escritor)
+    monkeypatch.setattr(sys, 'argv', ['comparar_letras', '--ids', '1'])
+    if para:
+        with pytest.raises(SystemExit, match='Não há proposta para comparar em ' + idioma_da_musica):
+            cl.main()
+        assert escritor.chamadas == []
+    else:
+        cl.main()
+        assert len(escritor.chamadas) == 2
+
+
 @pytest.mark.parametrize('idioma,regras', [
     ('pt-BR', ('corrija só os erros óbvios', 'O refrão é o coração da música', 'O sentido vem antes da rima',
-               'manteiga derretida', 'Cite só a ocasião escolhida', 'Pedido de casamento', 'Respeito não é frieza')),
+               'manteiga derretida', 'Cite só a ocasião escolhida', 'Pedido de casamento', 'Respeito não é frieza',
+               'A lembrança mais específica nunca fica de fora', 'Letra pronta', 'já é marido ou esposa',
+               'a ocasião é "Pedido de casamento"', 'vale a regra 24',
+               '"Aceita" sozinho não é pedido', 'vale mais que as regras abaixo', 'nunca como a ocasião da música')),
     ('es-MX', ('corrige solo los errores obvios', 'El coro es el corazón de la canción', 'El sentido va antes que la rima',
-               'pan de Dios', 'Menciona solo la ocasión elegida', 'Propuesta de matrimonio', 'Respeto no es frialdad')),
+               'pan de Dios', 'Menciona solo la ocasión elegida', 'Propuesta de matrimonio', 'Respeto no es frialdad',
+               'El recuerdo más específico nunca se queda fuera', 'Letra ya escrita', 'ya es su esposo o esposa',
+               'aplica la regla 27',
+               '"Aceptas" solo no es propuesta', 'vale más que las reglas de abajo', 'nunca como la ocasión de la canción')),
 ])
-def test_as_instrucoes_propostas_existem_nos_dois_idiomas(idioma, regras):
-    proposta = cl.instrucoes_propostas(idioma)
-    assert proposta != idiomas.instrucoes_letra(idioma)   # o site continua com a oficial
+def test_as_instrucoes_oficiais_tem_as_regras_da_versao_3(idioma, regras):
+    """A proposta ganhou a comparação às cegas (24/12/2026) e virou a oficial."""
+    oficial = idiomas.instrucoes_letra(idioma)
     for regra in regras:
-        assert regra in proposta, regra
-    assert '"titulo"' in proposta and '"letra_suno"' in proposta   # o formato da resposta não mudou
+        assert regra in oficial, regra
+    assert 'PROPOSTA' not in oficial and 'PROPUESTA' not in oficial
+    assert '"titulo"' in oficial and '"letra_suno"' in oficial   # o formato da resposta não mudou

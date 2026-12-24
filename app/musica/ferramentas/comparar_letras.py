@@ -1,5 +1,7 @@
 """Compara a letra de hoje com a das instruções PROPOSTAS (conteudo/<idioma>/instrucoes_letra_proposta.md), com
 histórias reais de clientes, antes de trocar as instruções do site (docs/MUSICA.md "Qualidade da letra").
+Só roda quando existe uma proposta: crie o arquivo (cópia da oficial + mudanças), compare e, se ganhar, ela vira o
+instrucoes_letra.md e o arquivo da proposta sai (foi assim com a versão 3, em 24/12/2026).
 
 Uso (no servidor, dentro do container; custa duas letras da OpenAI por música):
     docker compose exec app python -m musica.ferramentas.comparar_letras --ids 10960,12311
@@ -25,8 +27,12 @@ ARQUIVO_PROPOSTA = 'instrucoes_letra_proposta.md'
 FORA_DO_QUIZ = ('email', 'whatsapp', 'telefone', 'ajuste')   # nada de contato no arquivo; a comparação é sem ajuste
 
 
+def arquivo_proposta(idioma: str):
+    return idiomas.pasta(idioma) / ARQUIVO_PROPOSTA
+
+
 def instrucoes_propostas(idioma: str) -> str:
-    return (idiomas.pasta(idioma) / ARQUIVO_PROPOSTA).read_text(encoding='utf-8')
+    return arquivo_proposta(idioma).read_text(encoding='utf-8')
 
 
 def quiz_sem_contato(respostas: dict) -> dict:
@@ -96,6 +102,11 @@ def main():
     from musica.adaptadores.repositorio_mysql import RepositorioMysql
     repositorio = RepositorioMysql()
     musicas = [m for m in (repositorio.por_id(i) for i in ids) if m and m.get('respostas')]
+    sem_proposta = sorted({idiomas.valido(m.get('idioma')) for m in musicas}
+                          - {i for i in idiomas.IDIOMAS if arquivo_proposta(i).exists()})
+    if sem_proposta:   # antes de qualquer chamada paga: cada música usa a proposta do próprio idioma
+        sys.exit('Não há proposta para comparar em ' + ', '.join(sem_proposta) + ': crie '
+                 + ', '.join(str(arquivo_proposta(i)) for i in sem_proposta) + ' (cópia da oficial + mudanças).')
     print(f'Comparando {len(musicas)} história(s): duas letras da OpenAI cada, modelo {config.MODELO_LETRA}.', flush=True)
     texto, chave = comparar(musicas, LetraOpenAI(config.MODELO_LETRA, config.ESFORCO_LETRA), idiomas.instrucoes_letra,
                             instrucoes_propostas)
