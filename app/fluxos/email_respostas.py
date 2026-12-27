@@ -19,6 +19,13 @@ Música (docs/ATENDIMENTO_EMAIL.md "Música"; textos em musica/conteudo/<idioma>
   musica_ajuste           comprou e quer mudar algo, dentro do prazo → página de ajuste
   musica_previa           fez a prévia e não pagou → a prévia dela (o botão de comprar está lá)
   musica_quiz             sem compra nem prévia (quer comprar, ou e-mail em branco) → o quiz
+  Com a ficha dela (musica.integracao.ficha_atendimento: só o que é do e-mail de quem escreveu):
+  musica_clipe_fotos      uma música paga, com o clipe animado esperando as fotos → o clipe e os 3 passos
+  musica_clipe_trocar     o clipe saiu errado (ou quer trocar as fotos) e a troca grátis está livre → como trocar
+  musica_varias           mais de uma música paga → uma linha por música, com o link e o estado do clipe
+  musica_whatsapp         quer a música no WhatsApp → mandar o link ou o arquivo baixado
+  musica_fora             pediu algo que não fazemos → RASCUNHO para uma pessoa (estado a_responder)
+  Nenhum destes sai sozinho: nenhum está em EMAIL_ATENDIMENTO_AUTO_TIPOS (docs/ATENDIMENTO_EMAIL.md "Música").
 """
 
 import html
@@ -37,9 +44,16 @@ CATEGORIAS_IA = {'duvida_uso', 'quer_comprar', 'outros'}
 TIPOS_AGUARDAM_CLIENTE = {'pedir_dados', 'chave_pix'}
 
 # Música: respostas com o link da compra/prévia DELA (só saem sozinhas se o pedido/prévia é dela sem dúvida)
-TIPOS_MUSICA_COM_LINK_DELA = {'musica_compra', 'musica_ajuste', 'musica_previa'}
+TIPOS_MUSICA_DA_FICHA = {'musica_clipe_fotos', 'musica_clipe_trocar', 'musica_varias', 'musica_whatsapp', 'musica_fora'}
+TIPOS_MUSICA_COM_LINK_DELA = {'musica_compra', 'musica_ajuste', 'musica_previa'} | TIPOS_MUSICA_DA_FICHA
 TIPOS_MUSICA = TIPOS_MUSICA_COM_LINK_DELA | {'musica_quiz'}
 _PODE_AJUSTAR = ('pode', 'andamento')   # musica.casos_de_uso.PODE / ANDAMENTO
+# A ficha: os estados do clipe animado e da troca de fotos (musica.integracao CLIPE_* / TROCA_*)
+_CLIPE_ESPERANDO, _CLIPE_PRONTO, _TROCA_LIVRE = 'esperando_fotos', 'pronto', 'livre'
+# Sobre a compra (não é comprar outra, pagar nem reclamar): a ficha pode responder com o clipe ou as várias músicas
+# ("já paguei" e a chave Pix ficam de fora: pode ser de um pedido novo, ainda esperando o Pix)
+_CATEGORIAS_DA_COMPRA = {'acesso_estante', 'duvida_uso', 'outros', 'clipe_fotos', 'clipe_problema'}
+MAX_MUSICAS_VARIAS = 8   # mais que isso: uma pessoa responde (uma lista longa confunde)
 
 
 def _entregue_whatsapp(pedido: dict) -> bool:
@@ -55,17 +69,20 @@ class Decisao:
 
 
 def decidir(tipo: str, categoria: str, vinculo: Vinculo, produto: dict | None,
-            escreveu_para_chave_pix: bool, tem_comprovante: bool = False, musica: dict | None = None) -> Decisao:
+            escreveu_para_chave_pix: bool, tem_comprovante: bool = False, musica: dict | None = None,
+            ficha: dict | None = None, fora_do_que_fazemos: bool = False) -> Decisao:
     """tem_comprovante: o e-mail trouxe imagem/PDF anexado. Com pedido não pago, é quase sempre
     o comprovante — responder "faça o Pix e mande o comprovante" seria errado; vai para o humano
     conferir o pagamento. `musica`: o contexto da Música (musica.integracao.contexto_atendimento) quando o e-mail é
-    dela — nunca recebe as respostas dos e-books (Estante, chave PIX, agente de IA)."""
+    dela — nunca recebe as respostas dos e-books (Estante, chave PIX, agente de IA). `ficha` (Música): a situação
+    inteira de quem escreveu (musica.integracao.ficha_atendimento); `fora_do_que_fazemos`: a triagem viu um pedido
+    que não fazemos."""
     if tipo == 'ruido' or categoria in ('ruido', 'agradecimento'):
         return Decisao('sem_acao')
     if tipo == 'administrativo' or categoria in CATEGORIAS_HUMANO:
         return Decisao('a_responder')
     if musica is not None:
-        return _decidir_musica(categoria, musica, tem_comprovante)
+        return _decidir_musica(categoria, musica, tem_comprovante, ficha, fora_do_que_fazemos)
     if not vinculo.pedido and vinculo.candidatos:
         return Decisao('a_responder')  # nome ambíguo: humano escolhe entre os candidatos
 
@@ -92,18 +109,33 @@ def decidir(tipo: str, categoria: str, vinculo: Vinculo, produto: dict | None,
     return Decisao('a_responder')
 
 
-def _decidir_musica(categoria: str, musica: dict, tem_comprovante: bool) -> Decisao:
-    """Compra → área da compra (ou o ajuste); prévia → a prévia; nada → o quiz. Quem recebeu o presente, comprovante
-    anexado, "já paguei" sem compra achada e pedido de ajuste sem compra ficam com uma pessoa."""
+def _decidir_musica(categoria: str, musica: dict, tem_comprovante: bool, ficha: dict | None = None,
+                    fora: bool = False) -> Decisao:
+    """Compra → área da compra (ou o ajuste); prévia → a prévia; nada → o quiz. Quem recebeu o presente, anexo
+    (comprovante ou a foto do clipe), "já paguei" sem compra achada e pedido de ajuste sem compra ficam com uma pessoa.
+    Antes, a ficha dela: pedido que não fazemos (rascunho para uma pessoa), várias músicas, o clipe e o WhatsApp."""
     situacao = musica.get('situacao')
     if situacao in ('presente', 'pedido') or tem_comprovante:
         return Decisao('a_responder')
-    if situacao == 'compra' and not musica.get('caminho'):
+    if fora:   # rascunho "isso não conseguimos; o que dá é…": uma pessoa revisa, nunca sai sozinho
+        if situacao == 'compra' and musica.get('caminho') and not musica.get('link_bloqueado'):
+            return Decisao('a_responder', 'musica_fora')
+        return Decisao('a_responder')
+    # O pedido vinculado é de outro e-mail (escolhido à mão, por nome...): a resposta é sobre ele, não as músicas dela
+    pela_ficha = None if (ficha or {}).get('pedido_de_outro') else _decidir_pela_ficha(
+        categoria, (ficha or {}).get('musicas') or [], bool((ficha or {}).get('aguardando_pix')))
+    if pela_ficha:
+        return pela_ficha
+    if situacao == 'compra' and (not musica.get('caminho') or musica.get('link_bloqueado')):
         return Decisao('a_responder')   # pagou, mas sem o link da área da compra: nunca o quiz para quem já comprou
     if situacao == 'compra':
         if categoria == 'ajuste_musica':
             return (Decisao('aguardando_aprovacao', 'musica_ajuste') if musica.get('ajuste') in _PODE_AJUSTAR
                     else Decisao('a_responder'))   # fora do prazo, já usou ou a equipe já está refazendo
+        if categoria in ('clipe_fotos', 'clipe_problema'):
+            return Decisao('a_responder')   # o clipe sem a ficha dela (pedido de outro e-mail): uma pessoa olha
+        if categoria == 'audio_whatsapp':
+            return Decisao('aguardando_aprovacao', 'musica_whatsapp')
         return Decisao('aguardando_aprovacao', 'musica_compra')
     if situacao == 'previa' and musica.get('caminho'):
         if categoria in ('quer_comprar', 'outros', 'duvida_uso', 'chave_pix'):
@@ -112,6 +144,34 @@ def _decidir_musica(categoria: str, musica: dict, tem_comprovante: bool) -> Deci
     if categoria in ('quer_comprar', 'outros', 'chave_pix'):
         return Decisao('aguardando_aprovacao', 'musica_quiz')
     return Decisao('a_responder')
+
+
+def _decidir_pela_ficha(categoria: str, pagas: list, pix_esperando: bool = False) -> Decisao | None:
+    """As músicas pagas DELA (o e-mail de quem escreveu). None = a ficha não decide (segue a regra de sempre).
+    Com um pedido esperando o Pix, "não recebi" pode ser dele: uma pessoa confere."""
+    if not pagas:
+        return None
+    if pix_esperando and categoria in _CATEGORIAS_DA_COMPRA:
+        return Decisao('a_responder')
+    if len(pagas) > 1:
+        if categoria not in _CATEGORIAS_DA_COMPRA:
+            return None if categoria == 'quer_comprar' else Decisao('a_responder')   # ajuste, clipe: de qual música?
+        if (categoria == 'clipe_problema' or len(pagas) > MAX_MUSICAS_VARIAS
+                or len({m.get('idioma') for m in pagas}) > 1   # Brasil e México juntos: em qual idioma?
+                or any(not m.get('link') or m.get('link_bloqueado') for m in pagas)):
+            return Decisao('a_responder')
+        return Decisao('aguardando_aprovacao', 'musica_varias')
+    m = pagas[0]
+    sem_link = not m.get('link') or m.get('link_bloqueado')
+    if categoria in _CATEGORIAS_DA_COMPRA and m.get('clipe') == _CLIPE_ESPERANDO:
+        return Decisao('a_responder') if sem_link else Decisao('aguardando_aprovacao', 'musica_clipe_fotos')
+    if categoria in ('clipe_fotos', 'clipe_problema'):
+        if m.get('clipe') == _CLIPE_PRONTO and m.get('troca_clipe') == _TROCA_LIVRE and not sem_link:
+            return Decisao('aguardando_aprovacao', 'musica_clipe_trocar')
+        return Decisao('a_responder')   # troca usada ou fora do prazo, erro, sem clipe: uma pessoa decide
+    if categoria == 'audio_whatsapp':
+        return Decisao('a_responder') if sem_link else Decisao('aguardando_aprovacao', 'musica_whatsapp')
+    return None
 
 
 # ─── Links ───────────────────────────────────────────────────────────────────
@@ -188,11 +248,11 @@ def e_atrasada(recebido_em) -> bool:
 
 def montar_resposta(resposta_tipo: str, pedido: dict | None, produto: dict | None,
                     nome_cliente: str, destinatario: str = '', atrasada: bool = False, musica: dict | None = None,
-                    vazio: bool = False, categoria: str = '') -> str:
+                    vazio: bool = False, categoria: str = '', ficha: dict | None = None) -> str:
     """Corpo interno (HTML) da resposta — a moldura da marca é aplicada no envio."""
     if resposta_tipo in TIPOS_MUSICA:
         return montar_resposta_musica(resposta_tipo, musica or {}, pedido, produto, nome_cliente, atrasada, vazio,
-                                      categoria)
+                                      categoria, ficha)
     nome = html.escape(nome_cliente)
     ola = f'<p>Olá{", " + nome if nome else ""}! Tudo bem?</p>'
     if atrasada:
@@ -259,12 +319,33 @@ def _link_quiz(musica: dict, pedido: dict | None) -> str:
     return f"{_base_musica(musica, pedido)}{idiomas.cfg(musica.get('idioma'))['prefixo']}/"
 
 
+def _botao_pequeno(link: str, texto: str, cor: str) -> str:
+    return (f'<a href="{html.escape(link)}" style="background:{cor}; color:#ffffff; text-decoration:none; '
+            f'font-size:17px; font-weight:bold; padding:10px 22px; border-radius:8px; display:inline-block; '
+            f'margin-top:6px;">{texto}</a>')
+
+
+def _da_ficha(ficha: dict | None) -> list:
+    musicas = (ficha or {}).get('musicas') or []
+    if not musicas or any(not m.get('link') or m.get('link_bloqueado') for m in musicas):
+        raise ValueError('Ficha sem o link de alguma música')
+    return musicas
+
+
 def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None, produto: dict | None,
-                           nome_cliente: str, atrasada: bool = False, vazio: bool = False, categoria: str = '') -> str:
+                           nome_cliente: str, atrasada: bool = False, vazio: bool = False, categoria: str = '',
+                           ficha: dict | None = None) -> str:
     """A resposta da Música no idioma dela, com os textos de musica/conteudo/<idioma>/textos.json
-    ("atendimento_email") — nunca o texto dos e-books (Estante, livros, chave PIX)."""
+    ("atendimento_email") — nunca o texto dos e-books (Estante, livros, chave PIX). Os tipos da ficha
+    (TIPOS_MUSICA_DA_FICHA, menos musica_fora) usam os links que a ficha já montou, das músicas do e-mail dela."""
     from musica import idiomas
-    idioma = idiomas.valido(musica.get('idioma'))
+    # O WhatsApp usa a música da ficha só quando foi a ficha que decidiu (o pedido vinculado é dela); com pedido de
+    # outro e-mail, é o link do pedido vinculado
+    da_ficha = (resposta_tipo in ('musica_clipe_fotos', 'musica_clipe_trocar', 'musica_varias')
+                or (resposta_tipo == 'musica_whatsapp' and (ficha or {}).get('musicas')
+                    and not (ficha or {}).get('pedido_de_outro')))
+    pagas = _da_ficha(ficha) if da_ficha else []
+    idioma = idiomas.valido(pagas[0]['idioma'] if pagas else musica.get('idioma'))
 
     def t(chave, **valores):
         return idiomas.texto(idioma, f'atendimento_email.{chave}', **valores)
@@ -276,16 +357,22 @@ def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None
         partes.append(f"<p>{t('demora')}</p>")
     if vazio:
         partes.append(f"<p>{t('em_branco')}</p>")
-    para = html.escape(musica.get('para') or t('alguem'))
+    para = html.escape((pagas[0]['para'] if pagas else musica.get('para')) or t('alguem'))
 
-    if resposta_tipo in ('musica_compra', 'musica_ajuste', 'musica_previa'):
+    if resposta_tipo in ('musica_compra', 'musica_ajuste', 'musica_previa', 'musica_fora') or (
+            resposta_tipo == 'musica_whatsapp' and not pagas):
         if not musica.get('caminho'):
             raise ValueError('Música sem o caminho da compra/prévia')
     if resposta_tipo == 'musica_compra':
         link = _link_musica(musica, pedido)
         partes += [f"<p>{t('compra', para=para)}</p>", _botao(link, t('compra_botao'), cor)]
-        if musica.get('video_pendente'):
+        if musica.get('clipe_animado'):   # o clipe animado esperando as fotos dela
+            partes += [f"<p>{t('compra_clipe')}</p>",
+                       _botao(_link_musica(musica, pedido, '#clipe'), t('compra_clipe_botao'), cor)]
+        elif musica.get('video_pendente'):   # o videoclipe de fotos (o antigo)
             partes += [f"<p>{t('compra_video')}</p>", _botao(_link_musica(musica, pedido, '#video'), t('compra_video_botao'), cor)]
+        elif musica.get('clipe') == _CLIPE_PRONTO:
+            partes.append(f"<p>{t('compra_clipe_pronto')}</p>")
         if categoria == 'quer_comprar':
             outra = _link_quiz(musica, pedido)
             partes.append(f"<p>{t('compra_outra', link=html.escape(outra))}</p>")
@@ -296,6 +383,15 @@ def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None
         else:
             partes += [f"<p>{t('ajuste')}</p>", _botao(link, t('ajuste_botao'), cor),
                        f"<p>{t('ajuste_uma_vez', prazo=html.escape(musica.get('prazo') or ''))}</p>"]
+    elif resposta_tipo == 'musica_fora':
+        partes.append(f"<p>{t('fora')}</p>")
+        if musica.get('ajuste') in _PODE_AJUSTAR:
+            link = _link_musica(musica, pedido, '/ajustar')
+            partes += [f"<p>{t('fora_o_que_da', prazo=html.escape(musica.get('prazo') or ''))}</p>",
+                       _botao(link, t('ajuste_botao'), cor)]
+        else:
+            link = _link_musica(musica, pedido)
+            partes += [f"<p>{t('fora_sem_ajuste')}</p>", _botao(link, t('compra_botao'), cor)]
     elif resposta_tipo == 'musica_previa':
         link = _link_musica(musica, pedido)
         partes += [f"<p>{t('previa', para=para)}</p>", _botao(link, t('previa_botao'), cor),
@@ -303,9 +399,35 @@ def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None
     elif resposta_tipo == 'musica_quiz':
         link = _link_quiz(musica, pedido)
         partes += [f"<p>{t('quiz')}</p>", _botao(link, t('quiz_botao'), cor)]
+    elif resposta_tipo == 'musica_clipe_fotos':
+        link = f"{pagas[0]['link']}#clipe"
+        partes += [f"<p>{t('clipe_fotos', para=para)}</p>",
+                   f"<p>{idiomas.texto(idioma, 'emails.clipe_passos')}</p>", _botao(link, t('clipe_fotos_botao'), cor)]
+    elif resposta_tipo == 'musica_clipe_trocar':
+        m = pagas[0]
+        link = f"{m['link']}#clipe"
+        papeis = t('clipe_trocar_papeis_mim') if m.get('so_uma_foto') else t('clipe_trocar_papeis', para=para)
+        partes += [f"<p>{t('clipe_trocar', para=para, prazo=html.escape(m.get('prazo_troca_clipe') or ''))}</p>",
+                   f'<p>{papeis}</p>', f"<p>{t('clipe_trocar_fim')}</p>", _botao(link, t('clipe_trocar_botao'), cor)]
+    elif resposta_tipo == 'musica_varias':
+        link = None   # um link por música: sem o "copie e cole" (seria uma lista de endereços)
+        partes.append(f"<p>{t('varias')}</p>")
+        estados = {'esperando_fotos': 'varias_clipe_esperando', 'fazendo': 'varias_clipe_fazendo',
+                   'pronto': 'varias_clipe_pronto', 'erro': 'varias_clipe_erro'}
+        for m in pagas:
+            linha = f"<strong>{t('varias_linha', para=html.escape(m['para'] or t('alguem')))}</strong>"
+            if m.get('clipe') in estados:
+                linha += f" ({t(estados[m['clipe']])})"
+            botao = _botao_pequeno(m['link'], t('varias_abrir'), cor)
+            partes.append(f'<p style="margin:18px 0;">{linha}<br>{botao}</p>')
+    elif resposta_tipo == 'musica_whatsapp':
+        link = pagas[0]['link'] if pagas else _link_musica(musica, pedido)
+        partes += [f"<p>{t('whatsapp', para=para)}</p>", f"<p>{t('whatsapp_passos')}</p>",
+                   _botao(link, t('compra_botao'), cor)]
     else:
         raise ValueError(f'Tipo de resposta da Música sem modelo: {resposta_tipo}')
-    partes += [f"<p style=\"font-size:14px; color:#666;\">{t('copiar')}<br>{html.escape(link)}</p>",
-               f"<p>{t('duvidas')}</p>",
+    if link:
+        partes.append(f"<p style=\"font-size:14px; color:#666;\">{t('copiar')}<br>{html.escape(link)}</p>")
+    partes += [f"<p>{t('duvidas')}</p>",
                f"<p>{t('fim')}<br>{html.escape(assinatura(produto))}</p>"]
     return ''.join(partes)

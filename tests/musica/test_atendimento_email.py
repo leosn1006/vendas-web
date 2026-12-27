@@ -367,7 +367,8 @@ def test_so_o_alias_nao_diz_a_ia_que_e_cliente(ctx, links, monkeypatch):
     chamadas.clear()
     _com_previa(ctx)
     _analisar_email(monkeypatch, ctx, 'Quero ouvir completa', remetente='patricia@exemplo.com')
-    assert chamadas == [{'da_musica': True}]
+    assert [c['da_musica'] for c in chamadas] == [True]
+    assert 'NÃO PAGA: prévia de' in chamadas[0]['ficha'] and '"Dona Lena"' in chamadas[0]['ficha']
 
 
 @pytest.mark.parametrize('assunto', ['RV: Tu canción está lista', 'R: Pedido', 'TR: Votre chanson', 'AW: x'])

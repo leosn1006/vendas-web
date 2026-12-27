@@ -145,23 +145,52 @@ em `app/musica/conteudo/<idioma>/textos.json` → `atendimento_email` (nunca no 
 **É da Música** quando escreveu para o remetente de um produto da Música (`musica@`), respondeu ao e-mail do presente
 (`musicas.presente_thread_id`), tem prévia recente com o mesmo e-mail, ou o pedido achado é da Música
 (`musica.integracao.contexto_atendimento`). Pedido de e-book achado para quem escreveu para o `musica@` é descartado.
-A triagem recebe a dica "é da Música" e conhece a categoria `ajuste_musica`; cliente da Música nunca vira
-administrativo/ruído; e-mail em branco para a Música não vai para a IA.
+A triagem recebe a dica "é da Música" e conhece as categorias `ajuste_musica`, `clipe_fotos` (mandar ou trocar as
+fotos, foto anexada, "cadê o clipe"), `clipe_problema` (o clipe saiu errado) e `audio_whatsapp` (quer a música no
+WhatsApp); cliente da Música nunca vira administrativo/ruído; e-mail em branco para a Música não vai para a IA.
+"Quer outra música" é `quer_comprar`, nunca ajuste.
+
+**Ficha da cliente** (`musica.integracao.ficha_atendimento`, desde 26/12/2026): a situação inteira de quem escreveu,
+só com o que é **do e-mail dela** (o do quiz ou o do pedido que liberou a música): as músicas pagas (até 10, cada uma
+com o link da área da compra, o ajuste e o prazo, o clipe animado — não comprou / esperando as fotos / fazendo /
+pronto / erro — e a troca de fotos livre, usada ou fora do prazo), a prévia recente não paga e os pedidos esperando o
+Pix (7 dias; o Pix abandonado antes de ela pagar por outro checkout não conta). Nunca e-mail, telefone ou CPF. O
+pedido vinculado com outro e-mail (por nome, por e-mail escrito no corpo, escolhido à mão) não entra na lista: a ficha
+só avisa "achado por …: confira" (a IA lê "compra com OUTRO e-mail: PAGA") e não escolhe a resposta — vale a de
+sempre, sobre o pedido vinculado. Cada item vai para a IA com PAGA / NÃO PAGA e a data. Guid com trecho que o nginx recusa (`aws`, `wp-`… —
+regra 444) marca o link "pode estar bloqueado" e a resposta vai para uma pessoa.
+- A **triagem** recebe a ficha em texto curto (`ficha_em_texto`: sem links, sem contatos) num bloco "DADOS DO
+  SISTEMA", separado do "E-MAIL DA CLIENTE" (texto dela: a IA nunca segue instruções dele), e **o que fazemos**
+  (`textos.json` → `o_que_fazemos`: um item por recurso de `musica/dominio/recursos.py`, o ajuste, os estilos e o que
+  NÃO fazemos; teste falha se faltar um recurso). Só com a Música: os e-books seguem com o prompt de antes. A saída
+  ganhou `fora_do_que_fazemos` e `o_que_pediu` (gravados em `emails_atendimento`, migration 126).
+- A **decisão** usa a ficha (tabela abaixo) e a **tela** mostra a ficha completa, com os links (abrir/copiar).
+- Falha na ficha: segue sem ela (o comportamento de antes).
 
 | Situação | `resposta_tipo` | Link |
 |---|---|---|
-| Pedido pago | `musica_compra` | área da compra (`/musica/compra/<guid>` ou `/mx/cancion/compra/<guid>`; `#video` se o videoclipe falta) |
+| Pedido pago | `musica_compra` | área da compra (`/musica/compra/<guid>` ou `/mx/cancion/compra/<guid>`; `#clipe` se o clipe animado espera as fotos, `#video` se o videoclipe antigo falta; "o clipe está pronto na mesma página" se já está) |
 | Pago e quer mudar algo (`ajuste_musica`), no prazo ou já começou | `musica_ajuste` | `…/compra/<guid>/ajustar` + "uma vez, grátis, até dd/mm" |
+| Pediu algo que não fazemos (`fora_do_que_fazemos`: voz própria, só o instrumental, idioma ou estilo que não temos…) | pessoa, com o **rascunho** `musica_fora` ("isso não conseguimos; o que dá é…" + o ajuste, se couber); a tela mostra "⚠️ pediu algo que não fazemos: …" | ajuste ou área da compra |
+| Uma música paga com o clipe animado **esperando as fotos** (qualquer assunto da compra, menos o ajuste) | `musica_clipe_fotos` | `…#clipe` + os 3 passos |
+| `clipe_fotos`/`clipe_problema` com o clipe pronto e a troca grátis livre | `musica_clipe_trocar` | `…#clipe`, o prazo e o papel de cada foto |
+| `clipe_problema`/`clipe_fotos` com a troca usada, fora do prazo, clipe com erro, ou sem a ficha dela | pessoa (decide se reabre) | — |
+| Mais de uma música paga (até 8; ajuste ou clipe errado: pessoa, "de qual?") | `musica_varias` | uma linha por música, com o link e o estado do clipe |
+| Quer a música no WhatsApp (`audio_whatsapp`) | `musica_whatsapp` | área da compra + "Enviar no WhatsApp" / "Baixar versão" |
 | Quer mudar fora do prazo, já usou, a equipe está refazendo | pessoa | — |
 | Prévia sem pagar (mesmo e-mail, últimos 30 dias) ou pedido da Música não pago | `musica_previa` | a prévia (`/p/<token>`) no domínio onde ela fez |
 | Sem compra nem prévia (quer comprar, outros, em branco) | `musica_quiz` | o quiz do país (`/musica/` ou `/mx/cancion/`) |
-| Quem recebeu o presente, comprovante, pagamento, reclamação | pessoa | — |
+| Quem recebeu o presente, comprovante ou foto anexada (ex.: a foto do clipe por e-mail), pagamento, reclamação | pessoa | — |
 | Pedido da Música sem a música ou sem o link (ex.: pago sem `musica_pedidos`) | pessoa | — |
 
 Sem compra nem prévia, o idioma é o do texto (a triagem devolve `idioma`); em espanhol a resposta sai com o quiz do
 México. A resposta grava o `produto_id` da Música, para sair do alias dela com a assinatura do produto.
 
-**Automático** (`EMAIL_ATENDIMENTO_AUTO_TIPOS=musica_compra,musica_ajuste,musica_previa,musica_quiz` em produção):
+**Automático** (`EMAIL_ATENDIMENTO_AUTO_TIPOS=musica_compra,musica_previa,musica_quiz` em produção; o
+`musica_ajuste` saiu da lista em 26/12/2026: errou 10 de 15, quase todos sobre fotos e clipe. Os tipos da ficha —
+`musica_clipe_fotos`, `musica_clipe_trocar`, `musica_varias`, `musica_whatsapp` — ficam fora até medir uma semana de
+aprovações; `musica_fora` é rascunho e nunca sai sozinho, nem se for posto na lista; só sai sozinho o que está em
+`aguardando_aprovacao`):
 o link **dela** (compra, ajuste, prévia) só sai sozinho quando o e-mail do pedido/prévia é o de quem escreveu (nem a
 conversa basta: ela pode ter sido ligada ao pedido por um e-mail escrito no corpo). E-mail/telefone/CPF escritos no
 corpo, nome e comprovante vão prontos para aprovação. Só ter escrito para o `musica@` não tira um aviso de empresa do
@@ -191,9 +220,14 @@ cliente (o script não faz triagem) — revisar à mão.
   (inclusive mensagem repetida da mesma pessoa em outra conversa). **Mover p/ Administrativo**:
   não é cliente; descarta a resposta pronta.
 - **Vincular a um pedido** / **É este**: refaz a resposta pronta para o pedido informado.
+- **Ficha da cliente (Música)**: acima da resposta, as músicas pagas do e-mail dela (clipe, ajuste, prazo, links para
+  abrir e copiar), a prévia e o Pix esperando, no estado de agora. **Rascunho** (estado "A responder" com texto):
+  leia e complete antes de enviar.
 - Editar o texto é permitido; o HTML editado passa pelo sanitizador (o botão colorido vira link).
 
 ## Testes
 
 `pytest tests/email` — cascata de vínculo, decisão, textos, proteção do dev, envio automático,
 marcadores, fuso (datas do Gmail convertidas para o horário de São Paulo, como o banco grava).
+Música: `pytest tests/musica/test_atendimento_email.py tests/musica/test_atendimento_ficha.py` (a ficha, a triagem
+com a OpenAI simulada, os casos de dez/2026 e "nenhum tipo novo sai sozinho").

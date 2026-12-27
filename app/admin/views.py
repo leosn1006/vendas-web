@@ -4400,7 +4400,8 @@ _ROTULOS_CATEGORIA_ATENDIMENTO = {
     'pagou_e_cobrado': 'Já pagou', 'pagamento': 'Dúvida de pagamento', 'reclamacao': 'Reclamação',
     'quer_comprar': 'Quer comprar', 'duvida_uso': 'Dúvida de uso', 'agradecimento': 'Agradecimento',
     'administrativo': 'Administrativo', 'ruido': 'Ruído', 'outros': 'Outros',
-    'ajuste_musica': 'Quer mudar a música',
+    'ajuste_musica': 'Quer mudar a música', 'clipe_fotos': 'Fotos do clipe', 'clipe_problema': 'Clipe saiu errado',
+    'audio_whatsapp': 'Música no WhatsApp',
 }
 _ROTULOS_RESPOSTA_ATENDIMENTO = {
     'estante_pago': 'Link da Estante', 'estante_nao_pago_wpp': 'Estante + como pagar (WhatsApp)',
@@ -4408,7 +4409,26 @@ _ROTULOS_RESPOSTA_ATENDIMENTO = {
     'pedir_dados': 'Pede dados para achar o pedido', 'ia': 'Sugestão da IA',
     'musica_compra': 'Música: link da compra', 'musica_ajuste': 'Música: link do ajuste',
     'musica_previa': 'Música: link da prévia', 'musica_quiz': 'Música: link do quiz',
+    'musica_clipe_fotos': 'Música: clipe esperando as fotos', 'musica_clipe_trocar': 'Música: como trocar as fotos',
+    'musica_varias': 'Música: as músicas dela', 'musica_whatsapp': 'Música: mandar pelo WhatsApp',
+    'musica_fora': 'Música: rascunho (pedido que não fazemos)',
 }
+
+
+def _ficha_do_atendimento(atendimento: dict, pedido: dict | None = None) -> dict | None:
+    """A ficha da Música de quem escreveu (musica.integracao.ficha_atendimento), na hora: o estado de agora. None se
+    não há nada da Música para o e-mail dela, ou se falhar (a tela abre sem o bloco)."""
+    if atendimento.get('tipo') != 'vendas' or not atendimento.get('remetente_email'):
+        return None
+    try:
+        from musica.integracao import ficha_atendimento
+        if pedido is None and atendimento.get('pedido_id'):
+            pedido = get_pedido(atendimento['pedido_id'])
+        ficha = ficha_atendimento(atendimento['remetente_email'], pedido, atendimento.get('metodo_vinculo'))
+        return None if ficha['vazia'] else ficha
+    except Exception as e:
+        logger.warning(f"[ADMIN] ⚠️ Ficha da Música do atendimento #{atendimento.get('id')} falhou: {e}")
+        return None
 
 
 @admin_bp.route('/atendimento-email')
@@ -4443,8 +4463,13 @@ def atendimento_email_detalhe(atendimento_id):
     for msg in mensagens:
         msg['html'] = _sanitizar_html_email(msg['html']) if msg.get('html') else ''
     nomes_produtos = {p['id']: p['nome'] for p in (db.execute_query("SELECT id, nome FROM produtos", fetch_all=True) or [])}
+    ficha = _ficha_do_atendimento(atendimento)
+    rotulos_ficha = {}
+    if ficha:
+        from musica import integracao as _mi
+        rotulos_ficha = {'ajuste': _mi.TEXTO_AJUSTE, 'clipe': _mi.TEXTO_CLIPE, 'troca': _mi.TEXTO_TROCA}
     return render_template('admin/atendimento_email_detalhe.html', atendimento=atendimento, mensagens=mensagens,
-                           nomes_produtos=nomes_produtos,
+                           nomes_produtos=nomes_produtos, ficha=ficha, rotulos_ficha=rotulos_ficha,
                            rotulos_estado=_ROTULOS_ESTADO_ATENDIMENTO,
                            rotulos_categoria=_ROTULOS_CATEGORIA_ATENDIMENTO,
                            rotulos_resposta=_ROTULOS_RESPOSTA_ATENDIMENTO)
@@ -4519,18 +4544,21 @@ def atendimento_email_vincular(atendimento_id):
     else:
         # Vincular à mão é pedir a resposta com a Estante: categoria fora do grupo da Estante vira acesso_estante
         categoria = atendimento['categoria'] if atendimento['categoria'] in CATEGORIAS_ESTANTE else 'acesso_estante'
-    decisao = decidir('vendas', categoria, Vinculo(pedido=pedido, metodo='humano'), produto, False, musica=musica)
+    ficha = _ficha_do_atendimento(atendimento, pedido) if musica else None
+    decisao = decidir('vendas', categoria, Vinculo(pedido=pedido, metodo='humano'), produto, False, musica=musica,
+                      ficha=ficha, fora_do_que_fazemos=bool(musica and atendimento.get('fora_do_que_fazemos')))
     resposta_html = None
     if decisao.resposta_tipo and decisao.resposta_tipo != 'ia':
         try:
             resposta_html = montar_resposta(decisao.resposta_tipo, pedido, produto,
                                             primeiro_nome(atendimento.get('remetente_nome'), pedido.get('contact_name')),
                                             atrasada=e_atrasada(atendimento.get('recebido_em')), musica=musica,
-                                            categoria=categoria)
+                                            categoria=categoria, ficha=ficha)
         except ValueError as e:
             flash(f'Resposta pronta não montada: {e}', 'warning')
     from fluxos.fluxo_resposta_atendimento import mudar_estado
-    mudar_estado(atendimento_id, 'aguardando_aprovacao' if resposta_html else 'a_responder', por=current_user.email,
+    pronta = resposta_html and decisao.estado == 'aguardando_aprovacao'   # musica_fora é rascunho: a_responder
+    mudar_estado(atendimento_id, 'aguardando_aprovacao' if pronta else 'a_responder', por=current_user.email,
                  pedido_id=pedido['id'], produto_id=pedido['produto_id'], metodo_vinculo='humano', tipo='vendas',
                  resposta_tipo=decisao.resposta_tipo if resposta_html else None, resposta_html=resposta_html)
     flash(f"Vinculado ao pedido #{pedido['id']}.", 'success')

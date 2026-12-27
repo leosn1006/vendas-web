@@ -295,10 +295,10 @@ def _em_branco(texto: str, assunto: str, anexos: list) -> bool:
 
 
 def _triar(texto: str, assunto: str, destinatario: str, anexos: list, escreveu_para_chave_pix: bool,
-           da_musica: bool = False, cliente_musica: bool | None = None):
+           da_musica: bool = False, cliente_musica: bool | None = None, ficha: str = ''):
     """Atalhos sem IA para os casos mais comuns e óbvios; o resto vai para o agente. `da_musica`: o e-mail foi para a
     Música (musica@) ou a pessoa tem música/prévia com a gente. `cliente_musica` (padrão = da_musica): a dica para a
-    IA de que é cliente — só com compra/prévia/presente achada."""
+    IA de que é cliente — só com compra/prévia/presente achada; só então vai a `ficha` (ficha_em_texto)."""
     from agente_triagem_email import TriagemEmail, triar_email
     curto = (texto or '').strip()
     if not anexos and len(curto) <= 60 and _REGEX_AGRADECIMENTO.match(curto):
@@ -315,8 +315,9 @@ def _triar(texto: str, assunto: str, destinatario: str, anexos: list, escreveu_p
             and not re.search(r'\bn[aã]o\b|consig', curto, re.IGNORECASE)):
         return TriagemEmail(tipo='vendas', categoria='chave_pix',
                             motivo='E-mail vazio/quase vazio para o endereço da chave PIX')
-    return triar_email(assunto, texto, destinatario, len(anexos),
-                       da_musica=da_musica if cliente_musica is None else cliente_musica)
+    cliente = da_musica if cliente_musica is None else cliente_musica
+    extra = {'ficha': ficha} if cliente and ficha else {}
+    return triar_email(assunto, texto, destinatario, len(anexos), da_musica=cliente, **extra)
 
 
 def _ler_comprovantes(service, message_id: str, anexos: list) -> list:
@@ -353,7 +354,7 @@ def _pode_enviar_sozinho(resposta_tipo: str, metodo_vinculo: str | None, thread_
     from fluxos.email_respostas import TIPOS_MUSICA_COM_LINK_DELA
     from fluxos.email_vinculo import METODOS_FORTES
     liberados = {t.strip() for t in os.getenv('EMAIL_ATENDIMENTO_AUTO_TIPOS', '').split(',') if t.strip()}
-    if resposta_tipo not in liberados or resposta_tipo == 'ia':
+    if resposta_tipo not in liberados or resposta_tipo in ('ia', 'musica_fora'):   # musica_fora é rascunho
         return False
     if resposta_tipo in TIPOS_MUSICA_COM_LINK_DELA:
         if not confere:
@@ -410,6 +411,25 @@ def _contexto_musica(remetente_email, pedido, metodo, thread_id, alias_musica, d
     except Exception as exc:
         logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Contexto da Música falhou ({remetente_email}): {exc}")
         return None
+
+
+def _ficha_musica(remetente_email, pedido=None, metodo=None) -> dict | None:
+    """musica.integracao.ficha_atendimento; uma falha aqui nunca derruba o atendimento (segue sem a ficha)."""
+    try:
+        from musica.integracao import ficha_atendimento
+        return ficha_atendimento(remetente_email, pedido, metodo)
+    except Exception as exc:
+        logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Ficha da Música falhou ({remetente_email}): {exc}")
+        return None
+
+
+def _ficha_texto(ficha) -> str:
+    try:
+        from musica.integracao import ficha_em_texto
+        return ficha_em_texto(ficha)
+    except Exception as exc:
+        logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Ficha da Música em texto falhou: {exc}")
+        return ''
 
 
 def _pedido_da_musica(pedido: dict) -> bool | None:
@@ -542,10 +562,20 @@ def _processar_mensagem(service, db, message_id: str, envio_automatico: bool = T
                 f"pedido {registro['pedido_id'] or '-'} ({vinculo.metodo or 'sem vínculo'}), "
                 f"{registro['estado']} {registro['resposta_tipo'] or ''}")
 
-    if envio_automatico and registro['resposta_tipo'] and _pode_enviar_sozinho(
-            registro['resposta_tipo'], vinculo.metodo, thread_id, remetente_email, confere=analise['confere']):
+    # Só resposta pronta (aguardando_aprovacao): o rascunho para uma pessoa (a_responder, ex.: musica_fora) nunca sai
+    if (envio_automatico and registro['resposta_tipo'] and registro['estado'] == 'aguardando_aprovacao'
+            and _pode_enviar_sozinho(registro['resposta_tipo'], vinculo.metodo, thread_id, remetente_email,
+                                     confere=analise['confere'])):
         tentar('envio automático', lambda: enviar_resposta(atendimento_id, registro['resposta_html'],
                                                            por='sistema', automatica=True))
+
+
+def _cliente_da_musica_e_vendas(triagem) -> None:
+    """Quem tem compra/prévia nunca é administrativo nem ruído (a triagem de 03/12 jogou fora "quero ouvir
+    completa"). Só ter escrito para o musica@ não basta: aviso da Hotmart, banco ou fornecedor segue a triagem."""
+    if triagem.tipo != 'vendas' and triagem.categoria != 'agradecimento':
+        triagem.motivo = f'{triagem.motivo} (cliente da Música: vendas)'
+        triagem.tipo, triagem.categoria = 'vendas', 'outros'
 
 
 def _analisar(service, db, full: dict, message_id: str, registro: dict, remetente_nome: str,
@@ -570,16 +600,17 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
     # achado no vínculo muda isso)
     musica = (None if escreveu_para_chave_pix
               else _contexto_musica(remetente_email, None, None, thread_id, alias_musica, destinatarios))
-    # A dica "cliente da Música" para a IA só com compra/prévia/presente: só ter escrito para o musica@ não faz de um
-    # aviso da Hotmart ou de um fornecedor um cliente (o atalho do e-mail em branco vale para o alias também)
+    # A ficha dela (as músicas pagas, a prévia, o Pix esperando), só com o que é do e-mail de quem escreveu
+    ficha = _ficha_musica(remetente_email) if musica is not None else None
+    # A dica "cliente da Música" para a IA só com compra/prévia/presente (ou algo na ficha dela): só ter escrito
+    # para o musica@ não faz de um aviso da Hotmart ou de um fornecedor um cliente (o atalho do e-mail em branco vale
+    # para o alias também)
+    cliente_musica = bool(musica and (musica['situacao'] or (ficha and not ficha['vazia'])))
     triagem = _triar(texto, assunto, registro['destinatario'], anexos, escreveu_para_chave_pix,
-                     da_musica=musica is not None, cliente_musica=bool(musica and musica['situacao']))
-    if (musica and musica['situacao'] and triagem.tipo != 'vendas'
-            and triagem.categoria != 'agradecimento'):
-        # Quem tem compra/prévia nunca é administrativo nem ruído (a triagem de 03/12 jogou fora "quero ouvir
-        # completa"). Só ter escrito para o musica@ não basta: aviso da Hotmart, banco ou fornecedor segue a triagem.
-        triagem.motivo = f'{triagem.motivo} (cliente da Música: vendas)'
-        triagem.tipo, triagem.categoria = 'vendas', 'outros'
+                     da_musica=musica is not None, cliente_musica=cliente_musica,
+                     ficha=_ficha_texto(ficha) if cliente_musica else '')
+    if cliente_musica:
+        _cliente_da_musica_e_vendas(triagem)
     registro.update(tipo=triagem.tipo, categoria=triagem.categoria, motivo_triagem=triagem.motivo[:255])
 
     if triagem.tipo == 'vendas' and triagem.categoria not in _CATEGORIAS_SEM_VINCULO:
@@ -603,13 +634,25 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
     pedido = vinculo.pedido
     produto_id = (pedido or {}).get('produto_id') or produto_da_chave
     if musica:
+        # Com o pedido do vínculo: a ficha avisa (e a IA sabe) quando ele é de outro e-mail, achado por nome etc.
+        ficha = _ficha_musica(remetente_email, pedido, vinculo.metodo) if (ficha is None or pedido) else ficha
+        if not cliente_musica and musica.get('situacao') in ('compra', 'previa'):
+            # A triagem rodou sem saber que era da Música (escreveu para o admin@, sem prévia recente): de novo, com o
+            # que fazemos e a ficha — senão "quero com a minha voz" viraria o link da compra
+            triagem = _triar(texto, assunto, registro['destinatario'], anexos, escreveu_para_chave_pix,
+                             da_musica=True, cliente_musica=True, ficha=_ficha_texto(ficha))
+            _cliente_da_musica_e_vendas(triagem)
+            registro.update(tipo=triagem.tipo, categoria=triagem.categoria, motivo_triagem=triagem.motivo[:255])
         musica = _idioma_da_musica(musica, triagem)
         produto_id = musica['produto_id'] or produto_id   # a resposta sai do musica@ como "Canção de Presente"
+    else:
+        ficha = None   # é dos e-books: a ficha da Música não decide nada
+    fora = bool(musica and getattr(triagem, 'fora_do_que_fazemos', False))
     produto = db.get_produto_by_id(produto_id) if produto_id else None
 
     tem_comprovante = any(a['mime_type'] in _EXTENSOES_COMPROVANTE for a in anexos)
     decisao = decidir(triagem.tipo, triagem.categoria, vinculo, produto, escreveu_para_chave_pix, tem_comprovante,
-                      musica=musica)
+                      musica=musica, ficha=ficha, fora_do_que_fazemos=fora)
     resposta_html = None
     if decisao.resposta_tipo == 'ia':
         resposta_html = _resposta_ia(db, pedido, texto)
@@ -620,11 +663,13 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
                                             destinatario=_endereco_da_chave(destinatarios),
                                             atrasada=e_atrasada(registro['recebido_em']), musica=musica,
                                             vazio=_em_branco(texto, assunto, anexos),
-                                            categoria=triagem.categoria)
+                                            categoria=triagem.categoria, ficha=ficha)
         except ValueError as exc:
             logger.warning(f"[EMAIL-CONVERSAS] ⚠️ Resposta pronta não montada ({exc}) — vai pro humano")
     if decisao.resposta_tipo and not resposta_html:
         decisao.estado, decisao.resposta_tipo = 'a_responder', None
+    if fora:   # o aviso da tela ("pediu algo que não fazemos: …") e a medição da semana
+        registro.update(fora_do_que_fazemos=1, o_que_pediu=(getattr(triagem, 'o_que_pediu', '') or '')[:255] or None)
 
     registro.update(
         pedido_id=(pedido or {}).get('id'), produto_id=produto_id, metodo_vinculo=vinculo.metodo,
@@ -633,8 +678,11 @@ def _analisar(service, db, full: dict, message_id: str, registro: dict, remetent
                     for c in vinculo.candidatos] or None,
         estado=decisao.estado, resposta_tipo=decisao.resposta_tipo, resposta_html=resposta_html,
     )
+    # Texto novo (o clipe animado na área da compra) não sai sozinho enquanto não medirmos as aprovações
+    texto_novo = decisao.resposta_tipo == 'musica_compra' and bool(
+        musica and (musica.get('clipe_animado') or musica.get('clipe') == 'pronto'))
     return {'texto': texto, 'html': html, 'anexos': anexos, 'pedido': pedido, 'vinculo': vinculo,
-            'confere': bool(musica and musica['confere'])}
+            'confere': bool(musica and musica['confere']) and not texto_novo}
 
 
 def _conferir_respondidos_no_gmail(service, db) -> None:

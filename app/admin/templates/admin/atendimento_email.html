@@ -99,7 +99,7 @@
                     {% if a.estado == 'aguardando_aprovacao' %}
                         <span class="tag tag-aprovar">✋ Aprovar: {{ rotulos_resposta.get(a.resposta_tipo, a.resposta_tipo) }}</span>
                     {% elif a.estado == 'a_responder' %}
-                        <span class="tag tag-humano">👤 Responder</span>
+                        <span class="tag tag-humano">👤 Responder{% if a.fora_do_que_fazemos %} ⚠️ não fazemos{% elif a.resposta_tipo %} (rascunho){% endif %}</span>
                     {% else %}
                         <span class="tag">{{ rotulos_estado.get(a.estado, a.estado) }}</span>
                     {% endif %}

@@ -668,6 +668,35 @@ class RepositorioMysql:
                  AND status = 'previa_pronta' AND criado_em >= NOW() - INTERVAL %s DAY
                ORDER BY id DESC LIMIT 1""", (email, dias), fetch_one=True))
 
+    def musicas_pagas_do_email(self, email, limite):
+        """Para a ficha do atendimento por e-mail: as músicas pagas desta pessoa (e-mail do quiz ou de quem pagou o
+        pedido que liberou), mais recentes primeiro; `pedido_guid`/`pedido_dns` = o pedido da área da compra. O
+        e-mail do quiz já é gravado em minúsculas; o do pedido compara pela collation (sem diferença de maiúsculas).
+        UNION, e não OR: cada metade usa o seu índice (pedidos.email tem ~263 mil linhas)."""
+        sql = """SELECT m.*, p.guid AS pedido_guid, p.dns_origem AS pedido_dns FROM musicas m
+                 JOIN pedidos p ON p.id = m.pedido_id AND p.estado_id = %s
+                 WHERE m.liberada_em IS NOT NULL AND m.rascunho_de IS NULL AND {}"""
+        linhas = db.execute_query(
+            f"({sql.format('m.email = %s')}) UNION ({sql.format('p.email = %s')}) ORDER BY liberada_em DESC LIMIT %s",
+            (_ESTADO_PAGO, email, _ESTADO_PAGO, email, limite), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
+    def pedidos_aguardando_pix_do_email(self, email, dias):
+        """Para a ficha do atendimento: os pedidos da Música deste e-mail esperando o Pix (1002), dos últimos `dias`.
+        O 1002 fica para sempre quando ela desiste do Pix e paga por outro checkout: só conta o de música ainda não
+        liberada, ou mais novo que a liberação (o clipe comprado depois) enquanto o clipe não foi pago (clipe_pedido_id:
+        um clipe por música)."""
+        linhas = db.execute_query(
+            """SELECT p.id, p.data_pedido, m.respostas, m.idioma FROM pedidos p
+               JOIN musica_pedidos mp ON mp.pedido_id = p.id JOIN musicas m ON m.id = mp.musica_id
+               WHERE p.estado_id = 1002 AND p.email = %s AND p.data_pedido >= NOW() - INTERVAL %s DAY
+                 AND (m.liberada_em IS NULL OR (p.data_pedido > m.liberada_em AND m.clipe_pedido_id IS NULL))
+               ORDER BY p.id DESC LIMIT 5""", (email, dias), fetch_all=True) or []
+        for linha in linhas:
+            if isinstance(linha.get('respostas'), (str, bytes)):
+                linha['respostas'] = json.loads(linha['respostas'])
+        return linhas
+
     def do_presente_thread(self, thread_id):
         """A música cujo e-mail de presente está nesta conversa do Gmail: quem escreve nela recebeu o presente."""
         return _musica(db.execute_query(

@@ -311,6 +311,27 @@ class RepositorioMemoria:
                    and agora - m['criado_em'] <= timedelta(days=dias)]
         return self.por_id(max(achadas, key=lambda m: m['id'])['id']) if achadas else None
 
+    def musicas_pagas_do_email(self, email, limite):
+        """Simplificado: liberada, com o pedido que liberou pago e o e-mail do quiz ou do pedido igual."""
+        achadas = [m for m in self.musicas.values() if m['liberada_em'] and not m['rascunho_de']
+                   and self.pedido_pago(m['pedido_id'])
+                   and email in (m['email'], (self.pedidos[m['pedido_id']].get('email') or '').lower())]
+        achadas.sort(key=lambda m: (m['liberada_em'], m['id']), reverse=True)
+        return [{**self.por_id(m['id']), 'pedido_guid': self.pedidos[m['pedido_id']]['guid'],
+                 'pedido_dns': self.pedidos[m['pedido_id']].get('dns_origem')} for m in achadas[:limite]]
+
+    def pedidos_aguardando_pix_do_email(self, email, dias):
+        saida = []
+        for pid, p in sorted(self.pedidos.items(), reverse=True):
+            if p['estado_id'] == 1002 and (p.get('email') or '').lower() == email and pid in self.vinculos:
+                m = self.musicas[self.vinculos[pid]]
+                quando = p.get('data_pedido') or datetime.now()
+                if m['liberada_em'] and (quando <= m['liberada_em'] or m.get('clipe_pedido_id')):
+                    continue   # Pix abandonado: a música (ou o clipe) foi paga por outro checkout
+                saida.append({'id': pid, 'data_pedido': quando,
+                              'respostas': m['respostas'], 'idioma': m['idioma']})
+        return saida[:5]
+
     def do_presente_thread(self, thread_id):
         return next((self.por_id(m['id']) for m in self.musicas.values()
                      if thread_id and m['presente_thread_id'] == thread_id and not m['rascunho_de']), None)

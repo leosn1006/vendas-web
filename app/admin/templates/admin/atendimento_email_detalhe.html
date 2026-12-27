@@ -27,6 +27,13 @@
     .muted { color:var(--muted); font-size:13px; }
     .ajuda { color:var(--muted); font-size:12.5px; margin:4px 0 10px; line-height:1.5; }
     .ajuda strong { color:var(--text); font-weight:600; }
+    .aviso-forte { background:#fde2e1; border:1px solid #e8a09c; border-radius:8px; padding:10px 14px; font-size:14px; margin:10px 0; }
+    .ficha-musica { border:1px solid var(--border); border-radius:8px; padding:10px 14px; margin-bottom:8px; font-size:14px; line-height:1.6; }
+    .ficha-musica .linha-link { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px; }
+    .ficha-musica code { font-size:12px; word-break:break-all; }
+    .ficha-titulo { font-size:13px; font-weight:600; margin:14px 0 6px; }
+    .selo { font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px; margin-right:6px; }
+    .selo.pago { background:#d8f0d2; color:#2d6a1f; } .selo.nao-pago { background:#fde2e1; color:#a33; }
 </style>
 {% endblock %}
 
@@ -53,6 +60,10 @@
         <span><span class="label">Situação</span>{{ rotulos_estado.get(atendimento.estado, atendimento.estado) }}</span>
     </div>
     {% if atendimento.motivo_triagem %}<p class="muted">Triagem: {{ atendimento.motivo_triagem }}</p>{% endif %}
+    {% if atendimento.fora_do_que_fazemos %}
+    <div class="aviso-forte">⚠️ Pediu algo que não fazemos{% if atendimento.o_que_pediu %}: <strong>{{ atendimento.o_que_pediu }}</strong>{% endif %}.
+        Confira o e-mail: a resposta abaixo é só um rascunho.</div>
+    {% endif %}
 
     <div class="toolbar">
         <a href="{{ url_for('admin.atendimento_email') }}" class="btn btn-ghost btn-sm" title="Volta para a lista, sem mudar nada">← Fila</a>
@@ -134,12 +145,63 @@
     </div>
     {% endif %}
 
+    {% if ficha %}
+    <div class="secao">
+        <h3>🎵 Ficha da cliente (Música)</h3>
+        <p class="ajuda">Só o que é do e-mail de quem escreveu ({{ atendimento.remetente_email }}), no estado de agora.</p>
+        {% if ficha.pedido_de_outro %}
+        <div class="aviso">⚠️ O pedido #{{ ficha.pedido_de_outro.pedido_id }} foi achado por
+            <strong>{{ ficha.pedido_de_outro.metodo or '?' }}</strong> e tem outro e-mail: confira se é dela antes de
+            mandar o link. Ele não aparece na lista abaixo.</div>
+        {% endif %}
+        <div class="ficha-titulo">Músicas pagas ({{ ficha.musicas|length }})</div>
+        {% for m in ficha.musicas %}
+        <div class="ficha-musica">
+            <span class="selo pago">✅ PAGO</span><strong>Para {{ m.para }}</strong>{% if m.titulo %} — “{{ m.titulo }}”{% endif %}
+            <span class="muted">(pedido #{{ m.pedido_id }}{% if m.liberada_em %}, pago em {{ m.liberada_em.strftime('%d/%m/%Y') }}{% endif %})</span><br>
+            Ajuste: {{ rotulos_ficha.ajuste.get(m.ajuste, m.ajuste)|replace('{prazo}', m.prazo_ajuste) }}<br>
+            Clipe animado: {{ rotulos_ficha.clipe.get(m.clipe, m.clipe) }}{% if m.clipe == 'esperando_fotos' and m.fotos_clipe %} ({{ m.fotos_clipe }} foto(s) já escolhida(s), sem criar){% endif %}{% if m.troca_clipe %}; {{ rotulos_ficha.troca.get(m.troca_clipe)|replace('{prazo}', m.prazo_troca_clipe or '') }}{% endif %}<br>
+            {% if m.video != 'nao_comprou' %}Videoclipe de fotos (antigo): {{ rotulos_ficha.clipe.get(m.video, m.video) }}<br>{% endif %}
+            {% if m.link %}
+            <div class="linha-link">
+                <a class="btn btn-sm btn-ghost" href="{{ m.link }}" target="_blank" rel="noopener noreferrer">Abrir a área da compra</a>
+                <button type="button" class="btn btn-sm btn-ghost copiar" data-link="{{ m.link }}">Copiar o link</button>
+                <code>{{ m.link }}</code>
+            </div>
+            {% if m.link_bloqueado %}<div class="aviso-forte">⚠️ O link pode estar bloqueado (o guid tem um trecho que o nginx recusa com 444). Não mande este link: troque o guid do pedido.</div>{% endif %}
+            {% else %}<span class="muted">Sem link da área da compra.</span>{% endif %}
+        </div>
+        {% else %}
+        <p class="muted">Nenhuma música paga com este e-mail.</p>
+        {% endfor %}
+        {% if ficha.previa or ficha.aguardando_pix %}<div class="ficha-titulo">Não pagos</div>{% endif %}
+        {% if ficha.previa %}
+        <div class="ficha-musica"><span class="selo nao-pago">NÃO PAGO</span>Prévia (ainda sem pedido pago): <strong>para {{ ficha.previa.para }}</strong>
+            {% if ficha.previa.criado_em %}<span class="muted">(de {{ ficha.previa.criado_em.strftime('%d/%m/%Y') }})</span>{% endif %}
+            {% if ficha.previa.link %}
+            <div class="linha-link">
+                <a class="btn btn-sm btn-ghost" href="{{ ficha.previa.link }}" target="_blank" rel="noopener noreferrer">Abrir a prévia</a>
+                <button type="button" class="btn btn-sm btn-ghost copiar" data-link="{{ ficha.previa.link }}">Copiar o link</button>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+        {% for p in ficha.aguardando_pix %}
+        <div class="ficha-musica"><span class="selo nao-pago">NÃO PAGO</span>💸 Pedido #{{ p.pedido_id }} esperando o Pix (música para {{ p.para }}{% if p.data_pedido %}, de {{ p.data_pedido.strftime('%d/%m %H:%M') }}{% endif %})</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     {% if atendimento.estado in ('a_responder', 'aguardando_aprovacao') %}
     <div class="secao">
         <h3>✉️ Resposta</h3>
         <p class="ajuda">A prévia abaixo é exatamente o que a cliente vai receber, no mesmo e-mail em que ela escreveu,
             pelo endereço e com o nome do produto. Se editar o texto, o link continua, mas o botão colorido vira
             um link simples.</p>
+        {% if atendimento.estado == 'a_responder' and atendimento.resposta_html %}
+        <div class="aviso">✍️ Rascunho ({{ rotulos_resposta.get(atendimento.resposta_tipo, atendimento.resposta_tipo) }}).
+            Leia e complete antes de enviar: ele não foi pensado para sair como está.</div>
+        {% endif %}
         {% if atendimento.estado == 'aguardando_aprovacao' %}
         <div class="aviso">✋ Resposta pronta ({{ rotulos_resposta.get(atendimento.resposta_tipo, atendimento.resposta_tipo) }}).
             Confira a prévia e aprove — ou edite antes de enviar.</div>
@@ -173,5 +235,9 @@
     const corpo = document.getElementById('corpo');
     const preview = document.getElementById('preview');
     if (corpo && preview) corpo.addEventListener('input', () => { preview.srcdoc = corpo.value; });
+    // Ficha da cliente: copiar o link da área da compra / da prévia
+    document.querySelectorAll('button.copiar').forEach(b => b.addEventListener('click', () => {
+        navigator.clipboard.writeText(b.dataset.link).then(() => { b.textContent = 'Copiado ✓'; });
+    }));
 </script>
 {% endblock %}

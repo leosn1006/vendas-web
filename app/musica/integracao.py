@@ -1,6 +1,8 @@
 """O que o resto do sistema (checkout, tasks, e-mail de entrega, Estante 2) usa da Música.
 Fachada fina sobre os casos de uso: quem está fora do módulo não conhece portas nem adaptadores."""
 
+import re
+
 from musica import casos_de_uso
 from musica.casos_de_uso import Recusa
 from musica.dominio import regras
@@ -9,7 +11,8 @@ from musica.fabrica import servicos
 
 __all__ = ['Recusa', 'plano_vende_musica', 'conferir_para_checkout', 'vincular_ao_pedido', 'liberar_do_pedido',
            'musica_do_pedido_pago', 'email_de_entrega', 'presente_devolvido', 'token_do_pedido', 'dados_para_checkout',
-           'webhook_whatsapp', 'produto_vende_musica', 'produto_da_musica', 'contexto_atendimento']
+           'webhook_whatsapp', 'produto_vende_musica', 'produto_da_musica', 'contexto_atendimento',
+           'ficha_atendimento', 'ficha_em_texto']
 
 
 def conferir_para_checkout(token: str, produto_id: int, plano: dict | None = None) -> None:
@@ -197,7 +200,8 @@ def contexto_atendimento(remetente_email: str, pedido: dict | None = None, metod
                          destinatarios: list | tuple = ()) -> dict | None:
     """O e-mail que chegou na caixa é da Música? None = não (segue o atendimento dos e-books). Senão:
     {situacao: compra | previa | presente | pedido | None, produto_id, idioma, confere, caminho, dominio, para, ajuste,
-     prazo, video_pendente}. `pedido`: pedido da Música sem música/prévia para mostrar (uma pessoa olha). `confere`: o
+     prazo, video_pendente (o clipe animado esperando as fotos, ou o videoclipe antigo), clipe_animado (é o clipe
+     animado), clipe (CLIPE_*), link_bloqueado (o guid cai na regra 444 do nginx)}. `pedido`: pedido da Música sem música/prévia para mostrar (uma pessoa olha). `confere`: o
     pedido/prévia é desta pessoa sem dúvida (o e-mail do pedido/prévia é o do remetente) — só assim a resposta com o link dela pode sair sozinha. `caminho` é relativo ao site; `dominio`
     só quando é o da prévia (onde ela fez o quiz). `produto_do_alias`: o produto da Música para onde ela escreveu
     (musica@), quando a chave é da Música; None se escreveu para outro endereço. `destinatarios`: para onde ela
@@ -250,7 +254,7 @@ def _contexto(situacao, produto_id, idioma, confere, **extra) -> dict:
     from musica import idiomas
     return {'situacao': situacao, 'produto_id': produto_id, 'idioma': idiomas.valido(idioma) if idioma else None,
             'confere': confere, 'caminho': None, 'dominio': None, 'para': None, 'ajuste': None, 'prazo': None,
-            'video_pendente': False, **extra}
+            'video_pendente': False, 'clipe_animado': False, 'clipe': None, 'link_bloqueado': False, **extra}
 
 
 def _contexto_compra(s, pedido, musica, confere) -> dict:
@@ -265,11 +269,16 @@ def _contexto_compra(s, pedido, musica, confere) -> dict:
         quando = regras.para_fuso(casos_de_uso.prazo_do_ajuste(musica), idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],
                                   idiomas.cfg(idioma)['fuso'])
         prazo = quando.strftime('%d/%m')
-    video_pendente = (VIDEOCLIPE in s.repositorio.recursos_do_pedido(pedido['id'])
-                      and musica.get('video_status') not in ('pronto', 'fazendo'))
+    # Os itens da música (não só os deste pedido): o clipe comprado depois vem em outro pedido
+    recursos = s.repositorio.recursos_da_musica(musica)
+    clipe = _estado_do_clipe(musica, recursos)
+    video_pendente = clipe == CLIPE_ESPERANDO or (VIDEOCLIPE in recursos
+                                                  and musica.get('video_status') not in ('pronto', 'fazendo'))
     return _contexto(COMPRA, pedido['produto_id'], idioma, confere, caminho=info.get('caminho'),
                      dominio=pedido.get('dns_origem') or musica.get('dominio'),   # como os outros links da compra
-                     para=info.get('para'), ajuste=ajuste, prazo=prazo, video_pendente=video_pendente)
+                     para=info.get('para'), ajuste=ajuste, prazo=prazo, video_pendente=video_pendente,
+                     clipe_animado=clipe == CLIPE_ESPERANDO, clipe=clipe,
+                     link_bloqueado=bool(_GUID_BLOQUEADO.search(pedido.get('guid') or '')))
 
 
 def _contexto_previa(musica, confere) -> dict:
@@ -279,3 +288,173 @@ def _contexto_previa(musica, confere) -> dict:
     return _contexto(PREVIA, musica['produto_id'], idioma, confere,
                      caminho=f"{idiomas.cfg(idioma)['prefixo']}/p/{musica['token']}", dominio=musica.get('dominio'),
                      para=para_quem(musica['respostas'], idiomas.texto(idioma, 'geral.sem_nome')))
+
+
+# ─── Ficha da cliente (atendimento por e-mail: a triagem, a decisão e a tela do admin) ─────────────────────────────
+# Só com os dados de QUEM ESCREVEU (achados pelo e-mail dela): nunca e-mail, telefone ou CPF de ninguém. A versão em
+# texto vai para a IA da triagem; a completa (com os links) para a decisão e para a tela do admin.
+
+CLIPE_NAO_COMPROU, CLIPE_ESPERANDO, CLIPE_FAZENDO, CLIPE_PRONTO, CLIPE_ERRO = (
+    'nao_comprou', 'esperando_fotos', 'fazendo', 'pronto', 'erro')
+TROCA_LIVRE, TROCA_USADA, TROCA_PRAZO = 'livre', 'usada', 'prazo'
+LIMITE_MUSICAS_FICHA = 10
+DIAS_PIX_FICHA = 7
+# A regra anti-robô do nginx derruba (444) o link cujo guid tem um destes trechos (infra/nginx/conf.d/default.conf):
+# a ficha avisa "o link pode estar bloqueado" até a correção do nginx
+_GUID_BLOQUEADO = re.compile(r'aws|wp-|backup|dump|config\.|credentials', re.IGNORECASE)
+
+
+def _estado_do_clipe(musica, recursos) -> str:
+    from musica.dominio.recursos import ANIMACAO
+    if ANIMACAO not in recursos:
+        return CLIPE_NAO_COMPROU
+    return {None: CLIPE_ESPERANDO, 'fazendo': CLIPE_FAZENDO, 'pronto': CLIPE_PRONTO, 'erro': CLIPE_ERRO}.get(
+        musica.get('clipe_status'), CLIPE_ERRO)
+
+
+def _troca_do_clipe(musica) -> str | None:
+    if musica.get('clipe_status') != 'pronto':
+        return None
+    if casos_de_uso.pode_trocar_fotos_clipe(musica):
+        return TROCA_LIVRE
+    return TROCA_USADA if musica.get('clipe_fotos_trocadas') else TROCA_PRAZO
+
+
+def _estado_do_video(musica, recursos) -> str:
+    """O videoclipe de fotos (legado, fora da vitrine): quem comprou antes do clipe animado."""
+    from musica.dominio.recursos import VIDEOCLIPE
+    if VIDEOCLIPE not in recursos:
+        return CLIPE_NAO_COMPROU
+    return {None: CLIPE_ESPERANDO, 'fazendo': CLIPE_FAZENDO, 'pronto': CLIPE_PRONTO, 'erro': CLIPE_ERRO}.get(
+        musica.get('video_status'), CLIPE_ERRO)
+
+
+def _base_do_site(dominio) -> str:
+    """O endereço do site como nos outros e-mails da Música; sem domínio, o de APP_BASE_URL."""
+    import os
+    from musica import links
+    return links.base(dominio) or (os.getenv('APP_BASE_URL') or '').rstrip('/')
+
+
+def _fuso(data, idioma):
+    from musica import idiomas
+    return regras.para_fuso(data, idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'], idiomas.cfg(idioma)['fuso'])
+
+
+def _musica_da_ficha(s, musica) -> dict:
+    from musica import idiomas
+    idioma = idiomas.valido(musica.get('idioma'))
+    recursos = s.repositorio.recursos_da_musica(musica)
+    guid = musica.get('pedido_guid') or ''
+    caminho = f"{idiomas.cfg(idioma)['prefixo']}/compra/{guid}" if guid else None
+    base = _base_do_site(musica.get('pedido_dns') or musica.get('dominio'))
+    ajuste, _ = casos_de_uso.situacao_do_ajuste(s, musica)
+    prazo_troca = casos_de_uso.prazo_troca_clipe(musica)
+    clipe = _estado_do_clipe(musica, recursos)
+    return {
+        'musica_id': musica['id'], 'pedido_id': musica.get('pedido_id'), 'idioma': idioma,
+        'para': regras.para_quem(musica['respostas'], idiomas.texto(idioma, 'geral.sem_nome')),
+        'titulo': musica.get('titulo') or '', 'liberada_em': musica.get('liberada_em'),
+        'caminho': caminho, 'dominio': musica.get('pedido_dns') or musica.get('dominio'),
+        'link': f'{base}{caminho}' if caminho and base else None,
+        'link_bloqueado': bool(_GUID_BLOQUEADO.search(guid)),
+        'ajuste': ajuste, 'prazo_ajuste': _fuso(casos_de_uso.prazo_do_ajuste(musica), idioma).strftime('%d/%m'),
+        'clipe': clipe, 'troca_clipe': _troca_do_clipe(musica),
+        'prazo_troca_clipe': _fuso(prazo_troca, idioma).strftime('%d/%m') if prazo_troca else None,
+        'fotos_clipe': casos_de_uso.fotos_guardadas_clipe(s, musica) if clipe == CLIPE_ESPERANDO else 0,
+        'so_uma_foto': len(casos_de_uso.papeis_do_clipe(musica)) == 1,   # "Para mim": só a foto dela
+        'video': _estado_do_video(musica, recursos),
+    }
+
+
+def ficha_atendimento(remetente_email: str, pedido: dict | None = None, metodo_vinculo: str | None = None) -> dict:
+    """A situação inteira de quem escreveu, só com o que é dela (achado pelo e-mail de quem escreveu):
+    {musicas: [as pagas, a mais recente primeiro, com o link da área da compra, o ajuste e o clipe], previa: a prévia
+    recente não paga (ou None), aguardando_pix: [pedidos esperando o Pix], pedido_de_outro: o pedido vinculado ao
+    atendimento quando ele NÃO é do e-mail de quem escreveu (vínculo por nome, por e-mail escrito no corpo…: uma
+    pessoa confere; nunca entra nas músicas nem dá link)}. `vazia` = nada da Música para este e-mail."""
+    from musica import idiomas
+    s = servicos()
+    repo = s.repositorio
+    email = regras.chave_email(remetente_email)
+    pagas = repo.musicas_pagas_do_email(email, LIMITE_MUSICAS_FICHA) if email else []
+    musicas = [_musica_da_ficha(s, m) for m in pagas]
+    previa = repo.previa_recente_do_email(email, DIAS_PREVIA_ATENDIMENTO) if email else None
+    if previa:
+        idioma = idiomas.valido(previa.get('idioma'))
+        caminho = f"{idiomas.cfg(idioma)['prefixo']}/p/{previa['token']}"
+        base = _base_do_site(previa.get('dominio'))
+        previa = {'para': regras.para_quem(previa['respostas'], idiomas.texto(idioma, 'geral.sem_nome')),
+                  'criado_em': previa.get('criado_em'), 'link': f'{base}{caminho}' if base else None}
+    pix = [{'pedido_id': p['id'], 'data_pedido': p.get('data_pedido'),
+            'para': regras.para_quem(p.get('respostas'),
+                                     idiomas.texto(idiomas.valido(p.get('idioma')), 'geral.sem_nome'))}
+           for p in (repo.pedidos_aguardando_pix_do_email(email, DIAS_PIX_FICHA) if email else [])]
+    pedido_de_outro = None
+    if (pedido and regras.chave_email(pedido.get('email')) != email
+            and repo.produto_vende_musica(pedido.get('produto_id'))):   # pedido de e-book não é assunto da ficha
+        da_lista = repo.do_pedido(pedido['id'])
+        if not (da_lista and da_lista['id'] in {m['musica_id'] for m in musicas}):   # quiz dela, pago por outro e-mail
+            pedido_de_outro = {'pedido_id': pedido['id'], 'metodo': metodo_vinculo,
+                               'pago': pedido.get('estado_id') == 1000}
+    return {'musicas': musicas, 'previa': previa, 'aguardando_pix': pix, 'pedido_de_outro': pedido_de_outro,
+            'vazia': not (musicas or previa or pix or pedido_de_outro)}
+
+
+TEXTO_AJUSTE = {casos_de_uso.PODE: 'pode ajustar (grátis, uma vez) até {prazo}',
+                 casos_de_uso.ANDAMENTO: 'começou o ajuste e não terminou',
+                 casos_de_uso.EQUIPE: 'a equipe está refazendo', casos_de_uso.USADO: 'já usou o ajuste',
+                 casos_de_uso.PRAZO: 'o prazo do ajuste acabou'}
+TEXTO_CLIPE = {CLIPE_NAO_COMPROU: 'não comprou', CLIPE_ESPERANDO: 'comprou e está esperando as fotos dela',
+                CLIPE_FAZENDO: 'sendo feito agora', CLIPE_PRONTO: 'pronto', CLIPE_ERRO: 'deu erro'}
+TEXTO_TROCA = {TROCA_LIVRE: 'pode trocar as fotos uma vez até {prazo}', TROCA_USADA: 'a troca de fotos já foi usada',
+                TROCA_PRAZO: 'o prazo da troca de fotos acabou'}
+
+
+def _nome(texto) -> str:
+    """Um nome que ela escreveu no quiz, para a IA: curto, numa linha e entre aspas (é texto dela, não do sistema)."""
+    limpo = ' '.join(str(texto or '').replace('"', "'").split())
+    return f'"{limpo[:40]}"'
+
+
+def _quando(data) -> str:
+    return data.strftime('%d/%m') if data else '?'
+
+
+def ficha_em_texto(ficha: dict | None) -> str:
+    """A ficha em poucas linhas para a IA da triagem, cada item com o estado de pagamento escrito por extenso (PAGA /
+    NÃO PAGA) e a data, para ela ligar "paguei e não chegou" ao pedido certo. Sem links, sem e-mail, sem números de
+    pedido."""
+    if not ficha:
+        return ''
+    musicas = ficha.get('musicas') or []
+    pix = ficha.get('aguardando_pix') or []
+    previa = ficha.get('previa')
+    resumo = [f'{len(musicas)} música(s) PAGA(S)' if musicas else 'nenhuma música paga']
+    if pix:
+        resumo.append(f'{len(pix)} pedido(s) NÃO PAGO(S), esperando o Pix')
+    if previa:
+        resumo.append('1 prévia NÃO PAGA (ouviu o trecho e não comprou)')
+    linhas = ['Resumo deste e-mail: ' + '; '.join(resumo) + '.']
+    for n, m in enumerate(musicas, 1):
+        partes = [f"{n}) PAGA em {_quando(m.get('liberada_em'))}, para {_nome(m['para'])}",
+                  'ajuste: ' + TEXTO_AJUSTE.get(m['ajuste'], m['ajuste'] or '-').format(prazo=m['prazo_ajuste'])]
+        clipe = 'clipe animado: ' + TEXTO_CLIPE[m['clipe']]
+        if m['troca_clipe']:
+            clipe += ', ' + TEXTO_TROCA[m['troca_clipe']].format(prazo=m['prazo_troca_clipe'])
+        partes.append(clipe)
+        if m['video'] != CLIPE_NAO_COMPROU:
+            partes.append('videoclipe de fotos: ' + TEXTO_CLIPE[m['video']])
+        linhas.append('; '.join(partes))
+    for p in pix:
+        linhas.append(f"- NÃO PAGO: pedido de {_quando(p.get('data_pedido'))} esperando o Pix (o pagamento ainda não "
+                      f"foi confirmado), música para {_nome(p['para'])}")
+    if previa:
+        linhas.append(f"- NÃO PAGA: prévia de {_quando(previa.get('criado_em'))}, para {_nome(previa['para'])} "
+                      "(sem pedido pago)")
+    outro = ficha.get('pedido_de_outro')
+    if outro:
+        por = f"por {outro['metodo']} " if outro.get('metodo') else ''
+        linhas.append(f"- Compra ligada a esta conversa {por}com OUTRO e-mail: "
+                      f"{'PAGA' if outro.get('pago') else 'NÃO PAGA'} (pode ser dela)")
+    return '\n'.join(linhas)

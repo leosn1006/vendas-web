@@ -4185,8 +4185,10 @@ def inserir_email_atendimento(dados: dict) -> int | None:
     import json as _json
     campos = ['gmail_message_id', 'gmail_thread_id', 'rfc_message_id', 'remetente_email', 'remetente_nome',
               'destinatario', 'assunto', 'recebido_em', 'tipo', 'categoria', 'motivo_triagem', 'pedido_id',
-              'produto_id', 'metodo_vinculo', 'candidatos', 'estado', 'resposta_tipo', 'resposta_html']
+              'produto_id', 'metodo_vinculo', 'candidatos', 'estado', 'resposta_tipo', 'resposta_html',
+              'fora_do_que_fazemos', 'o_que_pediu']
     valores = [dados.get(c) for c in campos]
+    valores[campos.index('fora_do_que_fazemos')] = 1 if dados.get('fora_do_que_fazemos') else 0
     i_candidatos = campos.index('candidatos')
     if valores[i_candidatos] is not None:
         valores[i_candidatos] = _json.dumps(valores[i_candidatos], ensure_ascii=False, default=str)
@@ -4264,7 +4266,7 @@ def listar_emails_atendimento(estado: str = None, tipo: str = None, categoria: s
         condicoes.append('a.produto_id = %s'); params.append(int(produto))
     return db.execute_query(
         f"""SELECT a.id, a.remetente_email, a.remetente_nome, a.assunto, a.recebido_em, a.tipo,
-                   a.categoria, a.estado, a.pedido_id, a.metodo_vinculo, a.resposta_tipo,
+                   a.categoria, a.estado, a.pedido_id, a.metodo_vinculo, a.resposta_tipo, a.fora_do_que_fazemos,
                    a.produto_id, pr.nome AS produto_nome
             FROM emails_atendimento a
             LEFT JOIN produtos pr ON pr.id = a.produto_id

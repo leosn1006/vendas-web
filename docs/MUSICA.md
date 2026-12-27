@@ -471,8 +471,10 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
 - **Conflitos:** se o admin já está refazendo, a página dela diz "Nossa equipe já está cuidando da sua música".
   Se o presente já foi enviado, a página avisa que o link é o mesmo: quem recebeu passa a ouvir a nova.
 - Admin: a música mostra "a cliente usou o ajuste grátis em …".
-- E-mail pedindo para mudar algo ("errei o nome") recebe sozinho o link do ajuste, se ainda pode: ver
-  `ATENDIMENTO_EMAIL.md`, seção "Música" (respostas da fila de atendimento em pt-BR e es-MX).
+- E-mail pedindo para mudar algo ("errei o nome") recebe pronto o link do ajuste, se ainda pode, para uma pessoa
+  aprovar (desde 26/12/2026 não sai mais sozinho: o "Dá sim" respondeu a quem pediu a própria voz). Pedido que não
+  fazemos (voz própria, só o instrumental...) vai para uma pessoa com um rascunho. Ver `ATENDIMENTO_EMAIL.md`, seção
+  "Música" (a ficha da cliente; o que fazemos fica em `textos.json` → `o_que_fazemos`, um item por recurso).
 
 ## Testes de preço (landing `inicio.html` e tela da letra `pedido.html`)
 
