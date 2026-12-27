@@ -306,18 +306,27 @@ def enviar_mensagem(pedido: Pedido, mensagem: str):
 
 
 def enviar_template(phone_number_id: str, destino: str, nome: str, parametros: list, payload_botao: str = None,
-                    idioma: str = 'pt_BR') -> str:
-    """Envia um template aprovado da Meta com parâmetros de texto no corpo (posicionais: {{1}}, {{2}}...) e, se houver,
-    a "etiqueta" (payload) do botão de resposta rápida 0 — a Meta a devolve no webhook quando a pessoa toca no botão.
+                    idioma: str = 'pt_BR', video_link: str = None, botao_url: str = None) -> str:
+    """Envia um template aprovado da Meta com parâmetros de texto no corpo (posicionais: {{1}}, {{2}}...) e, se houver:
+    - payload_botao: a "etiqueta" do botão de resposta rápida 0 — a Meta a devolve no webhook quando a pessoa toca nele;
+    - video_link: o vídeo do cabeçalho (template com cabeçalho de vídeo: o vídeo vai em todo envio — o da aprovação é
+      só exemplo). Endereço público https, mp4 até 16 MB; a Meta o baixa;
+    - botao_url: o final do endereço do botão de link 0 (o {{1}} da URL dinâmica cadastrada no template).
     Devolve o wamid. Mesmo endereço/token dos outros envios (no dev: endereço morto, nunca chega à Meta).
     Template só existe na API oficial: número do gateway (wpp_web) é recusado. Falha de rede = erro transitório."""
     if get_provedor_numero(phone_number_id) == 'wpp_web':
         raise ValueError(f"[TEMPLATE-ENVIAR] {nome}: o número {phone_number_id} é do gateway (wpp_web), sem templates")
     url = f"{get_whatsapp_api_url(phone_number_id)}{phone_number_id}/messages"
-    componentes = [{"type": "body", "parameters": [{"type": "text", "text": str(p)} for p in parametros]}]
+    componentes = []
+    if video_link:
+        componentes.append({"type": "header", "parameters": [{"type": "video", "video": {"link": video_link}}]})
+    componentes.append({"type": "body", "parameters": [{"type": "text", "text": str(p)} for p in parametros]})
     if payload_botao:
         componentes.append({"type": "button", "sub_type": "quick_reply", "index": "0",
                             "parameters": [{"type": "payload", "payload": payload_botao}]})
+    if botao_url:
+        componentes.append({"type": "button", "sub_type": "url", "index": "0",
+                            "parameters": [{"type": "text", "text": str(botao_url)}]})
     dados = {
         "messaging_product": "whatsapp", "recipient_type": "individual", "to": destino, "type": "template",
         "template": {"name": nome, "language": {"code": idioma}, "components": componentes},

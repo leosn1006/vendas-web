@@ -147,6 +147,19 @@ class Repositorio(Protocol):
     def numero_avisos(self, produto_id: int) -> str | None: ...
     def presente_wa_sem_wamid(self, telefone: str) -> bool:
         """Há presente_surpresa saindo agora (há poucos minutos) para este número, ainda sem wamid gravado?"""
+    def por_wamid_comprador(self, wamid: str) -> dict | None:
+        """A música cujo aviso de "música pronta" para quem comprou tem este id de mensagem da Meta."""
+    def marcar_comprador_wa(self, musica_id: int, wamid: str, status: str, erro: str | None = None) -> bool:
+        """Status do aviso de quem comprou (entregue | lido | falhou), só se o wamid ainda é o do último envio e o
+        status avança. True se mudou agora (a troca para o musica_pronta sai uma vez)."""
+    def comprador_wa_sem_wamid(self, telefone: str) -> bool:
+        """Há aviso de "música pronta" saindo agora (há poucos minutos) para este número, ainda sem wamid gravado?"""
+    def reservar_aviso_comprador(self, musica_id: int, reserva_lida: int, modelo: str, troca: bool) -> bool:
+        """Reserva o envio do aviso de quem comprou: só passa se `comprador_wa_reserva` ainda é o valor lido (duas
+        tarefas ao mesmo tempo: só uma envia). Grava o modelo e a hora, apaga o wamid (envio em andamento); fora da
+        troca, zera status e erro (na troca, o 'falhou' e o erro ficam até o musica_pronta sair)."""
+    def preco_clipe_avulso(self, produto_id: int) -> float | None:
+        """Preço cobrado do plano complemento ativo (o clipe comprado depois); None = o produto não o vende agora."""
     def candidatas_lembrete(self) -> list[dict]: ...
     def cobranca_liberada(self, produto_id: int) -> bool:
         """Pode mandar lembrete de pagamento (etapa checkout) deste produto? Não enquanto o BB da conta do Pix está
@@ -211,6 +224,7 @@ class Agenda(Protocol):
     def fazer_clipe(self, musica_id: int) -> None: ...
     def enviar_presentes(self) -> None: ...
     def whatsapp_comprador(self, musica_id: int) -> None: ...
+    def whatsapp_clipe(self, musica_id: int, pedido_id: int) -> None: ...
     def reler_status_whatsapp(self, statuses: list, depois_de_segundos: int) -> None: ...
 
 
@@ -221,9 +235,10 @@ class Notificador(Protocol):
         """Envia; devolve o thread do Gmail (None no dev, que não envia)."""
 
     def whatsapp(self, telefone: str, modelo: str, variaveis: list[str], payload_botao: str | None = None,
-                 produto_id: int | None = None) -> str | None:
+                 produto_id: int | None = None, botao_url: str | None = None) -> str | None:
         """Template aprovado pelo número só de avisos do produto da música; devolve o wamid (None = WhatsApp
-        desligado). Erro que vale tentar de novo: ErroPassageiro."""
+        desligado). `botao_url` = o final do endereço do botão de link (o guid da compra). O vídeo do cabeçalho, quando
+        o template tem, sai do próprio modelo. Erro que vale tentar de novo: ErroPassageiro."""
 
     def whatsapp_texto(self, telefone: str, texto: str, produto_id: int | None = None) -> str | None:
         """Texto livre (só dentro da janela de 24 h aberta pela pessoa, ex.: depois de tocar num botão)."""

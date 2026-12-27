@@ -289,6 +289,7 @@ celery_app.conf.update(
         "musica.consultar":                              {"queue": "normal"},
         "musica.enviar_presentes":                       {"queue": "normal"},
         "musica.whatsapp_comprador":                     {"queue": "normal"},
+        "musica.whatsapp_clipe":                         {"queue": "normal"},
         "musica.reler_status_whatsapp":                  {"queue": "normal"},
         "musica.manutencao":                             {"queue": "normal"},
         "musica.lembretes":                              {"queue": "normal"},

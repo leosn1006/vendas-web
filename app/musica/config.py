@@ -181,6 +181,9 @@ TURNSTILE_SECRET = os.getenv('TURNSTILE_SECRET', '')
 
 # WhatsApp: preparado, desligado até haver número para o produto.
 WHATSAPP_ATIVO = os.getenv('MUSICA_WHATSAPP_ATIVO', '0') == '1'
+# Aviso clipe_liberado para quem compra o clipe depois: ligar só com o template aprovado na Meta ({{1}} = quem
+# comprou; botão de link com o guid do pedido do clipe).
+WHATSAPP_CLIPE_LIBERADO = os.getenv('MUSICA_WA_CLIPE_LIBERADO', '0') == '1'
 
 # Dev: os e-mails da Música (presente, avisos, lembretes) só saem para estes endereços (vírgula; "leo@gmail.com" libera
 # também "leo+teste@gmail.com"). Vazio = nenhum sai, só vai para o log. Produção ignora.

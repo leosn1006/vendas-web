@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timedelta
 
 from musica.dominio.modelos import PedidoGeracao
+from musica.dominio.recursos import ANIMACAO, VIDEOCLIPE
 from musica.dominio import quiz as _quiz
 from musica.dominio.quiz import MAIS_DE_UMA, MAX_LETRAS_LEMBRANCAS, PARA_MIM, RELACOES, rotulo
 
@@ -428,3 +429,25 @@ def origem_valida(valor) -> str | None:
     """A origem, se for uma da lista; senão None."""
     valor = str(valor or '').strip().lower()
     return valor if valor in ORIGENS_RECOMPRA else None
+
+
+# WhatsApp de quem comprou: qual aviso de "música pronta" sai (docs/MUSICA.md, seção WhatsApp)
+MUSICA_PRONTA = 'musica_pronta'                     # só texto, com o link (utilidade; o reserva de todos)
+MUSICA_PRONTA_OFERTA = 'musica_pronta_oferta_v2'    # vídeo + oferta do clipe (marketing)
+MUSICA_PRONTA_CLIPE = 'musica_pronta_clipe_v2'      # vídeo + como criar o clipe já comprado (utilidade)
+PRECO_CLIPE_NO_WHATSAPP = 19.90   # escrito no texto aprovado do _oferta_v2: outro preço = sem a oferta
+
+
+def modelo_musica_pronta(recursos: set, ja_tem_clipe: bool, preco_clipe_avulso: float | None) -> str:
+    """O template para quem comprou, pelo que a música tem:
+    - clipe animado na compra → o de criar o clipe;
+    - videoclipe de fotos (plano antigo) ou clipe já pago → o só texto;
+    - só a música → a oferta, se a área da compra mostrar o botão do clipe pelo preço escrito no template
+      (`preco_clipe_avulso` None = o produto não vende o clipe agora); senão o só texto."""
+    if ANIMACAO in recursos:
+        return MUSICA_PRONTA_CLIPE
+    if VIDEOCLIPE in recursos or ja_tem_clipe:
+        return MUSICA_PRONTA
+    if preco_clipe_avulso is not None and round(float(preco_clipe_avulso), 2) == PRECO_CLIPE_NO_WHATSAPP:
+        return MUSICA_PRONTA_OFERTA
+    return MUSICA_PRONTA

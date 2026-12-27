@@ -15,14 +15,25 @@ from musica.portas import EmailNaoSaiu, ErroPassageiro
 
 logger = logging.getLogger(__name__)
 
-# Templates aprovados na conta "Canção de Presente" (WABA 1060756910314417), conferidos na Meta em 22/10/2026.
-# Parâmetros posicionais ({{1}}, {{2}}...) na ordem da lista `variaveis`; idioma pt_BR; rodapé fixo.
+# Templates aprovados na conta "Canção de Presente" (WABA 1060756910314417), conferidos na Meta em 22/10/2026 e os
+# com vídeo em 27/12/2026. Parâmetros posicionais ({{1}}, {{2}}...) na ordem da lista `variaveis`; idioma pt_BR;
+# rodapé fixo. `video` = arquivo de VIDEOS_WHATSAPP que vai no cabeçalho de todo envio; `botao_url` = o botão de link
+# "Ouvir minha música" (https://lsnlivros.com.br/musica/compra/{{1}}: o envio passa só o guid da compra).
+# Os _oferta e _clipe sem v2 (R$ 14,90) continuam aprovados na Meta, mas não se usam mais.
 MODELOS_WHATSAPP = {
     'musica_pronta': {'categoria': 'UTILITY', 'parametros': 3},       # quem comprou, para quem, link
+    'musica_pronta_oferta_v2': {'categoria': 'MARKETING', 'parametros': 2,   # quem comprou, para quem
+                                'video': 'whatsapp-oferta-clipe.mp4', 'botao_url': True},
+    'musica_pronta_clipe_v2': {'categoria': 'UTILITY', 'parametros': 2,      # quem comprou, para quem
+                               'video': 'whatsapp-com-clipe.mp4', 'botao_url': True},
+    'clipe_liberado': {'categoria': 'UTILITY', 'parametros': 1,       # quem comprou (o clipe comprado depois)
+                       'botao_url': True},
     'presente_surpresa': {'categoria': 'MARKETING', 'parametros': 2,  # quem ganha, quem mandou
                           'botao': 'Ouvir minha música'},             # resposta rápida (payload = token da música)
     'entrega_feita': {'categoria': 'MARKETING', 'parametros': 2},     # quem comprou, quem ganhou
 }
+# Os vídeos ficam em static/musica/ (nginx, location /static/). No domínio do botão: o mesmo endereço da compra.
+VIDEOS_WHATSAPP = 'https://lsnlivros.com.br/static/musica/'
 
 
 
@@ -80,7 +91,7 @@ class Notificador:
             raise RuntimeError('Produto Música sem número só de avisos cadastrado (telefones_produto, responde_mensagens = 0)')
         return numero
 
-    def whatsapp(self, telefone, modelo, variaveis, payload_botao=None, produto_id=None):
+    def whatsapp(self, telefone, modelo, variaveis, payload_botao=None, produto_id=None, botao_url=None):
         """Template aprovado; devolve o wamid. None = WhatsApp da Música desligado (MUSICA_WHATSAPP_ATIVO)."""
         if not self.whatsapp_ativo:
             logger.info(f'[MUSICA] WhatsApp desligado: {modelo} para ...{str(telefone)[-4:]} não enviado')
@@ -88,12 +99,16 @@ class Notificador:
         info = MODELOS_WHATSAPP[modelo]
         if len(variaveis) != info['parametros']:
             raise ValueError(f'{modelo} pede {info["parametros"]} parâmetros, vieram {len(variaveis)}')
+        if info.get('botao_url') and not botao_url:
+            raise ValueError(f'{modelo} pede o final do endereço do botão (botao_url)')
         from whatsapp import ErroTransienteWhatsApp, enviar_template
         # A Meta recusa parâmetro vazio ou com quebra de linha: garante texto curto de uma linha.
         parametros = [(' '.join(str(v or '-').split()) or '-')[:300] for v in variaveis]
         try:
             return enviar_template(self._numero(produto_id), telefone, modelo, parametros,
-                                   payload_botao=payload_botao if info.get('botao') else None)
+                                   payload_botao=payload_botao if info.get('botao') else None,
+                                   video_link=f"{VIDEOS_WHATSAPP}{info['video']}" if info.get('video') else None,
+                                   botao_url=botao_url if info.get('botao_url') else None)
         except ErroTransienteWhatsApp as e:
             raise ErroPassageiro(str(e)) from e
 

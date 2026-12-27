@@ -2,7 +2,7 @@
 horário do país dela; o Brasil igual a antes."""
 import io
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from flask import Flask
@@ -174,12 +174,13 @@ def cliente(s, monkeypatch):
 def test_presente_agendado_no_horario_do_mexico(cliente, s, wa_ligado):
     """9h na Cidade do México (o navegador manda o fuso) = 12h em Brasília no banco; a tela mostra 9h de novo."""
     musica = _paga(s)
+    dia = (datetime.now() + timedelta(days=10)).date()   # sempre no futuro (a tela recusa horário que já passou)
     r = cliente.post('/mx/cancion/api/compra/g-mx/presente',
-                     json={'nome': 'Lupita', 'email': 'l@x.com', 'quando': '2026-12-24T09:00:00-06:00'})
+                     json={'nome': 'Lupita', 'email': 'l@x.com', 'quando': f'{dia.isoformat()}T09:00:00-06:00'})
     assert r.status_code == 200, r.get_json()
-    assert s.repositorio.por_id(musica['id'])['presente_em'] == datetime(2026, 12, 24, 12, 0)
+    assert s.repositorio.por_id(musica['id'])['presente_em'] == datetime(dia.year, dia.month, dia.day, 12, 0)
     html = cliente.get('/mx/cancion/compra/g-mx').get_data(as_text=True)
-    assert '<b>24/12 a las 09:00</b>' in html and 'value="09:00"' in html and 'value="2026-12-24"' in html
+    assert f'<b>{dia:%d/%m} a las 09:00</b>' in html and 'value="09:00"' in html and f'value="{dia.isoformat()}"' in html
     assert 'en tu horario' in html and 'horário de Brasília)' not in html   # o texto visível; o JS tem um comentário
     assert 'id="pr-whats"' not in html                                          # sem campo de WhatsApp no México
     assert '"hora_com_fuso": true' in html

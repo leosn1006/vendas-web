@@ -1,5 +1,6 @@
 """Repositorio no MySQL do sistema (database.db). Todo o SQL do módulo Música fica aqui."""
 import json
+import logging
 import secrets
 
 from database import db
@@ -7,6 +8,8 @@ from musica import config
 from musica.dominio import quiz as _quiz
 from musica.dominio.regras import respostas_atuais
 from musica.idiomas import IDIOMA_PADRAO
+
+logger = logging.getLogger(__name__)
 
 _CAMPOS_JSON = ('respostas', 'faixas')
 _ESTADO_PAGO = 1000   # pedido web pago
@@ -386,6 +389,58 @@ class RepositorioMysql:
             """SELECT 1 FROM musicas WHERE presente_whatsapp IS NOT NULL AND presente_wa_msg_id IS NULL
                AND presente_enviado_em >= NOW() - INTERVAL 10 MINUTE AND RIGHT(presente_whatsapp, 8) = RIGHT(%s, 8)
                LIMIT 1""", (telefone,), fetch_one=True))
+
+    def por_wamid_comprador(self, wamid):
+        """A música cujo aviso de "música pronta" (o último enviado para quem comprou) tem este id de mensagem."""
+        if not wamid:
+            return None
+        return _musica(db.execute_query("SELECT * FROM musicas WHERE comprador_wa_msg_id = %s", (wamid,), fetch_one=True))
+
+    def marcar_comprador_wa(self, musica_id, wamid, status, erro=None):
+        """Só avança (enviado → entregue → lido; falhou só de enviado/sem status) e só no wamid do último envio: o aviso
+        atrasado de um envio trocado não mexe no novo. True se mudou agora."""
+        antes = {'entregue': ('enviado',), 'lido': ('enviado', 'entregue'), 'falhou': ('enviado',)}[status]
+        marcas = ', '.join(['%s'] * len(antes))
+        return db.execute_query(
+            f"""UPDATE musicas SET comprador_wa_status = %s,
+                       comprador_wa_erro = COALESCE(%s, comprador_wa_erro)
+                WHERE id = %s AND comprador_wa_msg_id = %s
+                  AND (comprador_wa_status IN ({marcas}) OR comprador_wa_status IS NULL)""",
+            (status, erro, musica_id, wamid, *antes), return_rowcount=True) == 1
+
+    def comprador_wa_sem_wamid(self, telefone):
+        """"Música pronta" saindo agora para este número (marcado há até 10 min, wamid ainda não gravado). Compara os 8
+        últimos dígitos: a Meta às vezes devolve o celular sem o 9."""
+        if len(telefone or '') < 8:
+            return False
+        return bool(db.execute_query(
+            """SELECT 1 FROM musicas WHERE comprador_wa_msg_id IS NULL AND comprador_wa_modelo IS NOT NULL
+               AND comprador_wa_em >= NOW() - INTERVAL 10 MINUTE AND RIGHT(whatsapp, 8) = RIGHT(%s, 8)
+               LIMIT 1""", (telefone,), fetch_one=True))
+
+    def reservar_aviso_comprador(self, musica_id, reserva_lida, modelo, troca):
+        zerar = '' if troca else ', comprador_wa_status = NULL, comprador_wa_erro = NULL'
+        return db.execute_query(
+            f"""UPDATE musicas SET comprador_wa_reserva = comprador_wa_reserva + 1, comprador_wa_msg_id = NULL,
+                       comprador_wa_em = NOW(), comprador_wa_modelo = %s{zerar}
+                WHERE id = %s AND comprador_wa_reserva = %s""",
+            (modelo, musica_id, reserva_lida), return_rowcount=True) == 1
+
+    def preco_clipe_avulso(self, produto_id):
+        """Preço cobrado do plano complemento ativo do produto (o do botão "Quero o clipe" da área da compra, como
+        rotas._oferta_clipe); None = não vende o clipe agora ou falhou a leitura (aí o aviso sai sem a oferta)."""
+        try:
+            from database import get_plano_venda, listar_planos_produto, preco_cobrado_plano
+            from musica.dominio.recursos import plano_vende_complemento
+            for p in listar_planos_produto(produto_id):
+                if not p['ativo']:
+                    continue
+                plano = get_plano_venda(produto_id, p['slug'])
+                if plano_vende_complemento(plano):
+                    return preco_cobrado_plano(produto_id, plano)
+        except Exception:
+            logger.exception(f'[MUSICA] Falha ao ler o preço do clipe avulso do produto {produto_id}')
+        return None
 
     def numero_avisos(self, produto_id):
         """O api_phone_number_id do número só de avisos do produto (telefones_produto.responde_mensagens = 0)."""

@@ -81,9 +81,22 @@ def whatsapp_comprador(self, musica_id):
         logger.exception(f'[MUSICA] musica_pronta da música #{musica_id} não saiu')
 
 
+@shared_task(name='musica.whatsapp_clipe', bind=True, max_retries=3)
+def whatsapp_clipe(self, musica_id, pedido_id):
+    """Template clipe_liberado para quem comprou o clipe depois. Erro passageiro da Meta: tenta de novo em 1, 2 e 4 min."""
+    from musica import casos_de_uso
+    from musica.portas import ErroPassageiro
+    try:
+        casos_de_uso.whatsapp_clipe(_s(), musica_id, pedido_id)
+    except ErroPassageiro as exc:
+        raise self.retry(exc=exc, countdown=60 * 2 ** self.request.retries)
+    except Exception:
+        logger.exception(f'[MUSICA] clipe_liberado da música #{musica_id} (pedido #{pedido_id}) não saiu')
+
+
 
 @shared_task(name='musica.reler_status_whatsapp')
 def reler_status_whatsapp(statuses):
-    """Segunda leitura dos avisos da Meta que chegaram antes de o wamid do presente ser gravado."""
+    """Segunda leitura dos avisos da Meta que chegaram antes de o wamid (do presente ou de quem comprou) ser gravado."""
     from musica import casos_de_uso
     casos_de_uso.webhook_whatsapp(_s(), {'statuses': statuses}, ultima_tentativa=True)

@@ -505,6 +505,8 @@ def _liberar_clipe_avulso(s, musica, pedido_id) -> bool:
         return False
     if s.repositorio.marcar_clipe_pago(musica['id'], pedido_id):
         logger.info(f"[MUSICA] Clipe animado da música #{musica['id']} liberado pelo pedido #{pedido_id}")
+        if config.WHATSAPP_CLIPE_LIBERADO and regras.telefone_whatsapp(musica['whatsapp']):
+            s.agenda.whatsapp_clipe(musica['id'], pedido_id)   # clipe_liberado, em tarefa própria
         return True
     if musica.get('clipe_pedido_id') and musica['clipe_pedido_id'] != pedido_id:
         s.notificador.equipe(f"Clipe da música #{musica['id']} pago de novo pelo pedido #{pedido_id} "
@@ -552,25 +554,92 @@ def liberar_do_pedido(s, pedido_id) -> bool:
     return True
 
 
+def _ja_mandou(musica) -> bool:
+    """O aviso de quem comprou saiu e não há troca a fazer: tem wamid e não é um com vídeo que a Meta disse que falhou
+    (o musica_pronta que falhou não tem troca: fica o e-mail)."""
+    return bool(musica['comprador_wa_msg_id']) and not (
+        musica.get('comprador_wa_status') == 'falhou'
+        and (musica.get('comprador_wa_modelo') or regras.MUSICA_PRONTA) != regras.MUSICA_PRONTA)
+
+
 def whatsapp_comprador(s, musica_id):
-    """Tarefa: template `musica_pronta` para quem comprou (o WhatsApp do checkout), assim que a música é liberada.
-    {{1}} primeiro nome de quem pagou, {{2}} para quem ("sua mãe Helena"), {{3}} link da área da compra.
-    Idempotente: não manda duas vezes. Erro transitório sobe para a tarefa tentar de novo."""
+    """Tarefa: o aviso de "música pronta" para quem comprou (o WhatsApp do checkout), assim que a música é liberada.
+    O template sai do que a música tem (regras.modelo_musica_pronta): com vídeo (oferta do clipe ou como criar o
+    clipe) e botão para a área da compra, ou o `musica_pronta` só texto ({{3}} = o link). {{1}} primeiro nome de quem
+    pagou, {{2}} para quem ("sua mãe Helena"). Se a Meta avisar que o com vídeo falhou (webhook_whatsapp), esta
+    mesma tarefa roda de novo e manda o `musica_pronta`: ela nunca fica sem o link.
+    Status 'falhou' = troca: ele fica até o musica_pronta sair (wamid gravado), então a nova tentativa da tarefa (erro
+    passageiro) continua na troca e nunca volta ao com vídeo.
+    Idempotente: não manda duas vezes (reservar_aviso_comprador barra duas tarefas ao mesmo tempo). Erro transitório
+    sobe para a tarefa tentar de novo."""
     musica = s.repositorio.por_id(musica_id)
     # Normaliza na leitura: músicas do quiz antigo gravaram o WhatsApp só com DDD (sem o 55)
     telefone = regras.telefone_whatsapp(musica['whatsapp']) if musica else ''
-    if not musica or not musica['liberada_em'] or not telefone or musica['comprador_wa_msg_id']:
+    if not musica or not musica['liberada_em'] or not telefone or _ja_mandou(musica):
         return
     if not idiomas.whatsapp_ativo(_idioma(musica)):
         return   # o template é em português: fora do Brasil, só quando houver o do idioma (Fase 2, passo 2)
+    troca = musica.get('comprador_wa_status') == 'falhou'
     pedido = s.repositorio.pedido_pago(musica['pedido_id']) or {}
     nome = regras.primeiro_nome(pedido.get('contact_name'), musica['respostas'].get('de')) or 'tudo bem'
-    link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], _idioma(musica))
-    wamid = s.notificador.whatsapp(telefone, 'musica_pronta',
-                                   [nome, regras.para_quem_com_relacao(musica['respostas']), link],
-                                   produto_id=musica['produto_id'])
+    para_quem = regras.para_quem_com_relacao(musica['respostas'])
+    if troca or not pedido.get('guid'):
+        modelo = regras.MUSICA_PRONTA
+    else:
+        recursos = s.repositorio.recursos_da_musica(musica)
+        preco = None if ANIMACAO in recursos else s.repositorio.preco_clipe_avulso(musica['produto_id'])
+        modelo = regras.modelo_musica_pronta(recursos, bool(musica.get('clipe_pedido_id')), preco)
+    if modelo == regras.MUSICA_PRONTA:
+        link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], _idioma(musica))
+        variaveis, botao_url = [nome, para_quem, link], None
+    else:
+        variaveis, botao_url = [nome, para_quem], pedido['guid']
+    # Antes do envio: reserva (só uma tarefa passa) e deixa o envio em andamento visível (sem wamid, com a hora) para o
+    # aviso da Meta que chegar antes de o wamid ser gravado (comprador_wa_sem_wamid → segunda leitura em 1 min).
+    if not s.repositorio.reservar_aviso_comprador(musica_id, musica.get('comprador_wa_reserva') or 0, modelo, troca):
+        logger.info(f"[MUSICA] Aviso de quem comprou da música #{musica_id} já está saindo por outra tarefa")
+        return
+    try:
+        wamid = s.notificador.whatsapp(telefone, modelo, variaveis, produto_id=musica['produto_id'],
+                                       botao_url=botao_url)
+    except ErroPassageiro:
+        raise   # a tarefa tenta de novo (o mesmo modelo; na troca, o 'falhou' ficou e continua na troca)
+    except Exception as erro:
+        if modelo == regras.MUSICA_PRONTA:
+            raise
+        # A Meta recusou o com vídeo já no envio (4xx: parâmetro, cabeçalho, template pausado...): o musica_pronta sai
+        # agora, nesta mesma execução — antes desta mudança ela sempre recebia o só texto; nunca fica sem nada.
+        logger.warning(f"[MUSICA] {modelo} da música #{musica_id} recusado no envio ({erro}); vai o musica_pronta")
+        s.repositorio.atualizar(musica_id, comprador_wa_status='falhou', comprador_wa_erro=f'envio: {erro}'[:255])
+        return whatsapp_comprador(s, musica_id)
     if wamid:
-        s.repositorio.atualizar(musica_id, comprador_wa_msg_id=wamid, comprador_wa_em=_agora())
+        s.repositorio.atualizar(musica_id, comprador_wa_msg_id=wamid, comprador_wa_status='enviado')
+        if troca:
+            logger.info(f"[MUSICA] musica_pronta da música #{musica_id} saiu no lugar do aviso com vídeo que falhou")
+
+
+def whatsapp_clipe(s, musica_id, pedido_id):
+    """Tarefa: o `clipe_liberado` para quem comprou o clipe depois (pedido do plano complemento, já pago e marcado em
+    _liberar_clipe_avulso). {{1}} primeiro nome; botão para a área da compra pelo guid do pedido do clipe (ela abre pelo
+    guid de qualquer pedido pago da música). Só com MUSICA_WA_CLIPE_LIBERADO=1 (template aprovado). Idempotente."""
+    if not config.WHATSAPP_CLIPE_LIBERADO:
+        return
+    musica = s.repositorio.por_id(musica_id)
+    telefone = regras.telefone_whatsapp(musica['whatsapp']) if musica else ''
+    if not musica or not telefone or musica.get('clipe_wa_msg_id') or musica.get('clipe_pedido_id') != pedido_id:
+        return
+    if not idiomas.whatsapp_ativo(_idioma(musica)):
+        return
+    pedido = s.repositorio.pedido_pago(pedido_id)
+    if not pedido or not pedido.get('guid'):
+        return
+    compra_musica = s.repositorio.pedido_pago(musica['pedido_id']) or {}
+    nome = regras.primeiro_nome(pedido.get('contact_name') or compra_musica.get('contact_name'),
+                                musica['respostas'].get('de')) or 'tudo bem'
+    wamid = s.notificador.whatsapp(telefone, 'clipe_liberado', [nome], produto_id=musica['produto_id'],
+                                   botao_url=pedido['guid'])
+    if wamid:
+        s.repositorio.atualizar(musica_id, clipe_wa_msg_id=wamid, clipe_wa_em=_agora())
 
 
 class Aguardando(Recusa):
@@ -816,6 +885,7 @@ def _presente_whatsapp_chegou(s, musica):
 def webhook_whatsapp(s, valor, ultima_tentativa=False) -> None:
     """O que chegou no número só de avisos da Música (o orquestrador desvia para cá; nunca vira lead):
     - status do presente_surpresa: entregue/lido → avisa quem comprou (uma vez); falhou → botão para ela mandar;
+    - status do "música pronta" de quem comprou: grava; o com vídeo que falhou dá lugar ao musica_pronta;
     - toque em "Ouvir minha música" (payload = token) vindo de quem ganhou → manda o link (no máximo 1 vez por hora);
     - qualquer outra mensagem é ignorada: o número não responde (o próprio template diz isso).
     O aviso da Meta pode chegar antes de o wamid ser gravado (o "failed" vem logo depois do envio): o que não achou
@@ -824,8 +894,17 @@ def webhook_whatsapp(s, valor, ultima_tentativa=False) -> None:
     for st in valor.get('statuses') or []:
         musica = s.repositorio.por_wamid_presente(st.get('id') or '')
         if not musica:
-            if (not ultima_tentativa and st.get('status') in ('delivered', 'read', 'failed')
-                    and s.repositorio.presente_wa_sem_wamid(st.get('recipient_id') or '')):
+            comprador = s.repositorio.por_wamid_comprador(st.get('id') or '')
+            if comprador:
+                _status_whatsapp_comprador(s, comprador, st)
+            elif (ultima_tentativa and st.get('status') == 'failed'
+                    and s.repositorio.comprador_wa_sem_wamid(st.get('recipient_id') or '')):
+                logger.warning(f"[MUSICA] Falha da Meta para ...{(st.get('recipient_id') or '')[-4:]} chegou antes do "
+                               "wamid do aviso de quem comprou, também na segunda leitura: a troca pelo musica_pronta "
+                               "não sai sozinha — conferir comprador_wa_* em musicas")
+            elif (not ultima_tentativa and st.get('status') in ('delivered', 'read', 'failed')
+                    and (s.repositorio.presente_wa_sem_wamid(st.get('recipient_id') or '')
+                         or s.repositorio.comprador_wa_sem_wamid(st.get('recipient_id') or ''))):
                 reler.append(st)
             continue
         if st.get('status') in ('delivered', 'read'):
@@ -853,6 +932,28 @@ def webhook_whatsapp(s, valor, ultima_tentativa=False) -> None:
             s.repositorio.atualizar(musica['id'], presente_wa_link_em=_agora())
         except Exception:
             logger.exception(f"[MUSICA] Falha ao mandar o link do presente da música #{musica['id']}")
+
+
+_STATUS_COMPRADOR = {'delivered': 'entregue', 'read': 'lido', 'failed': 'falhou'}
+
+
+def _status_whatsapp_comprador(s, musica, st):
+    """Aviso da Meta sobre o "música pronta" de quem comprou: grava o status; a falha de um aviso com vídeo (limite de
+    marketing, vídeo que a Meta não baixou, bloqueio...) manda o musica_pronta no lugar — uma vez (marcar_comprador_wa
+    só muda o status do wamid do último envio)."""
+    status = _STATUS_COMPRADOR.get(st.get('status'))
+    if not status:
+        return
+    erro = None
+    if status == 'falhou':
+        erro = '; '.join(f"{e.get('code')} {e.get('title') or ''}".strip() for e in st.get('errors') or [])[:255] or None
+    if not s.repositorio.marcar_comprador_wa(musica['id'], st.get('id'), status, erro):
+        return
+    if status == 'falhou':
+        modelo = musica.get('comprador_wa_modelo') or regras.MUSICA_PRONTA
+        logger.warning(f"[MUSICA] {modelo} da música #{musica['id']} não foi entregue pela Meta ({erro or 'sem detalhe'})")
+        if modelo != regras.MUSICA_PRONTA:
+            s.agenda.whatsapp_comprador(musica['id'])   # sai o musica_pronta (só texto, utilidade)
 
 
 def presente_devolvido(s, thread_id, recusados) -> bool:

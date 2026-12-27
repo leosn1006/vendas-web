@@ -501,9 +501,32 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
   "produto que vende pelo WhatsApp" da tela de planos; o orquestrador (`whatsapp_orquestrador._desviar_numeros_so_avisos`)
   entrega tudo o que chega dele à Música — nunca vira lead nem tem resposta da IA. Editável em Admin → Números.
 - **Templates aprovados** (pt_BR, parâmetros posicionais, rodapé "Canção de Presente"; conferidos em 22/10/2026):
-  - `musica_pronta` (Utilidade) — quem comprou, ao confirmar o pagamento (tarefa `musica.whatsapp_comprador`):
-    {{1}} primeiro nome de quem pagou, {{2}} para quem ("sua mãe Helena"), {{3}} link da área da compra. Vai para o
-    WhatsApp do **checkout** (que já abre com o do quiz, se ela informou lá — desde 26/10/2026).
+  - **"Música pronta" de quem comprou** (tarefa `musica.whatsapp_comprador`, ao confirmar o pagamento; vai para o
+    WhatsApp do **checkout**, que já abre com o do quiz, se ela informou lá — desde 26/10/2026). Um template só, pelo
+    que a música tem (`regras.modelo_musica_pronta`, desde 27/12/2026; templates com vídeo conferidos na Meta nessa data):
+
+    | Compra | Template | Cabeçalho |
+    |---|---|---|
+    | Só a música, com o botão do clipe avulso na área da compra pelo preço do texto (R$ 19,90) | `musica_pronta_oferta_v2` (Marketing) | vídeo `static/musica/whatsapp-oferta-clipe.mp4` |
+    | Música + clipe animado | `musica_pronta_clipe_v2` (Utilidade) | vídeo `static/musica/whatsapp-com-clipe.mp4` |
+    | Videoclipe de fotos, clipe já pago, clipe avulso com outro preço ou fora de venda, falha do com vídeo | `musica_pronta` (Utilidade) | — |
+
+    Nos com vídeo: {{1}} primeiro nome de quem pagou, {{2}} para quem ("sua mãe Helena") e o botão "Ouvir minha
+    música" (`https://lsnlivros.com.br/musica/compra/{{1}}`: o envio passa só o guid; domínio fixo para todas, decidido
+    em 27/12 — 9% das compras vêm de outro domínio e a área abre igual). O vídeo vai em **todo** envio (o da aprovação é
+    só exemplo): a Meta o baixa do link público (até 16 MB; um teste confere o tamanho). No `musica_pronta`: {{1}},
+    {{2}} e {{3}} link da área da compra. **O preço está escrito no `_oferta_v2`**: mudar o preço do clipe avulso tira a
+    oferta (sai o `musica_pronta`) até haver um template com o preço novo (`regras.PRECO_CLIPE_NO_WHATSAPP`).
+    **Falhou → `musica_pronta`:** o aviso de falha vem pelo webhook (ex.: 131049, limite de marketing; vídeo que a Meta
+    não baixou; bloqueio), não na resposta do envio. Qualquer `failed` de um com vídeo roda a tarefa de novo e sai o
+    `musica_pronta`, uma vez. Em `musicas`: `comprador_wa_modelo` (o último que saiu), `comprador_wa_status`
+    (enviado → entregue → lido, ou falhou) e `comprador_wa_erro` (o motivo; fica depois da troca: modelo
+    `musica_pronta` com erro preenchido = troca); `comprador_wa_reserva` sobe a cada envio e só a tarefa que leu o
+    valor atual envia (duas tarefas ao mesmo tempo não mandam duas vezes). Migration 127. Os `musica_pronta_oferta` e `musica_pronta_clipe`
+    sem v2 (R$ 14,90) seguem aprovados na Meta, mas sem uso.
+  - `clipe_liberado` (Utilidade, sem vídeo) — quem comprou o clipe depois (plano complemento), ao pagar (tarefa
+    `musica.whatsapp_clipe`): {{1}} primeiro nome; botão de link com o guid do pedido do clipe. **Desligado até a Meta
+    aprovar** (`MUSICA_WA_CLIPE_LIBERADO=1` liga; conferir antes se os parâmetros do aprovado são esses). `clipe_wa_msg_id`.
   - `presente_surpresa` (Marketing) — quem ganha, no mesmo agendamento do e-mail (`musica.manutencao`, 5 em 5 min):
     {{1}} quem ganha, {{2}} quem mandou; botão "Ouvir minha música" com a etiqueta (payload) = token da música.
     Ao tocar, a Música responde com o link da página do presente (texto livre, no máximo 1 vez por hora).
@@ -523,6 +546,15 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
   este WhatsApp é de quem vai receber".
 - **Liga/desliga:** `MUSICA_WHATSAPP_ATIVO` (desligado: o campo some da área da compra e nada é enviado). No dev, mesmo
   ligado, o endereço da Meta é o endereço morto do `config.py` (regra do projeto): o envio cai no caminho de falha.
+- **Medir a oferta do clipe** (quem recebeu o `_oferta_v2` × quem comprou o clipe depois):
+  ```sql
+  SELECT DATE(m.comprador_wa_em) dia, COUNT(*) ofertas,
+         SUM(m.comprador_wa_status IN ('entregue', 'lido')) chegaram, SUM(m.comprador_wa_status = 'lido') lidas,
+         SUM(m.clipe_pedido_id IS NOT NULL AND m.clipe_pedido_id <> m.pedido_id) compraram_clipe
+  FROM musicas m WHERE m.comprador_wa_modelo = 'musica_pronta_oferta_v2' AND m.comprador_wa_em >= '2026-12-27'
+  GROUP BY 1 ORDER BY 1;
+  ```
+  As trocas (falhou → `musica_pronta`): `WHERE comprador_wa_modelo = 'musica_pronta' AND comprador_wa_erro IS NOT NULL`.
 - **Dev:** o hook `.claude/hooks/bloquear_api_meta_dev.sh` libera só consultas de leitura (templates, números,
   debug_token, contas da empresa, objeto por ID) — nunca envio.
 

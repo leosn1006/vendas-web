@@ -84,16 +84,194 @@ def test_para_quem_com_relacao(respostas, texto):
 
 # ------------------------------------------------------------- comprador
 
-def test_musica_pronta_para_o_whatsapp_do_checkout(s):
+def test_so_a_musica_recebe_a_oferta_do_clipe_com_video(s):
     musica = _comprada(s)
     assert musica['whatsapp'] == '5561981112222'
     assert ('whatsapp_comprador', musica['id']) in s.agenda.chamadas
     uc.whatsapp_comprador(s, musica['id'])
     telefone, modelo, variaveis, _ = s.notificador.whatsapps[0]
-    assert (telefone, modelo) == ('5561981112222', 'musica_pronta')
-    assert variaveis[0] == 'Patrícia' and variaveis[1] == 'sua mãe Dona Lena' and variaveis[2].endswith('/musica/compra/g-500')
+    assert (telefone, modelo) == ('5561981112222', 'musica_pronta_oferta_v2')
+    assert variaveis == ['Patrícia', 'sua mãe Dona Lena']             # o link vai no botão, não no texto
+    assert s.notificador.botoes_url[0] == 'g-500'                      # só o guid: o template monta o endereço
+    m = s.repositorio.por_id(musica['id'])
+    assert (m['comprador_wa_msg_id'], m['comprador_wa_modelo'], m['comprador_wa_status']) == \
+        ('wamid-1', 'musica_pronta_oferta_v2', 'enviado')
     uc.whatsapp_comprador(s, musica['id'])                     # tarefa repetida: não manda de novo
     assert len(s.notificador.whatsapps) == 1
+
+
+def test_musica_com_clipe_recebe_o_de_criar_o_clipe(s):
+    musica = _comprada(s, recursos=('musica', 'animacao'))
+    uc.whatsapp_comprador(s, musica['id'])
+    _, modelo, variaveis, _ = s.notificador.whatsapps[0]
+    assert modelo == 'musica_pronta_clipe_v2' and len(variaveis) == 2 and s.notificador.botoes_url[0] == 'g-500'
+
+
+@pytest.mark.parametrize('recursos,preco', [
+    (('musica', 'videoclipe'), 19.90),   # videoclipe de fotos (plano antigo): sem template com vídeo
+    (('musica',), 24.90),                # o clipe avulso mudou de preço: o texto aprovado diz R$ 19,90
+    (('musica',), None),                 # o produto não vende o clipe avulso agora (sem o botão na área)
+])
+def test_sem_condicao_para_a_oferta_sai_o_musica_pronta(s, recursos, preco):
+    s.repositorio.preco_clipe = preco
+    musica = _comprada(s, recursos=recursos)
+    uc.whatsapp_comprador(s, musica['id'])
+    _, modelo, variaveis, _ = s.notificador.whatsapps[0]
+    assert modelo == 'musica_pronta' and variaveis[2].endswith('/musica/compra/g-500')
+    assert s.notificador.botoes_url[0] is None
+
+
+@pytest.mark.parametrize('recursos,ja_tem_clipe,preco,modelo', [
+    ({'musica'}, False, 19.90, 'musica_pronta_oferta_v2'),
+    ({'musica'}, False, 19.9000001, 'musica_pronta_oferta_v2'),
+    ({'musica', 'animacao'}, False, None, 'musica_pronta_clipe_v2'),
+    ({'musica', 'videoclipe'}, False, 19.90, 'musica_pronta'),
+    ({'musica'}, True, 19.90, 'musica_pronta'),                  # clipe já pago (antes do aviso sair)
+    ({'musica'}, False, 14.90, 'musica_pronta'),
+    ({'musica'}, False, None, 'musica_pronta'),
+])
+def test_regra_do_modelo(recursos, ja_tem_clipe, preco, modelo):
+    assert regras.modelo_musica_pronta(recursos, ja_tem_clipe, preco) == modelo
+
+
+def test_falha_do_aviso_com_video_manda_o_musica_pronta_uma_vez(s):
+    musica = _comprada(s)
+    uc.whatsapp_comprador(s, musica['id'])
+    erro = [{'code': 131049, 'title': 'This message was not delivered to maintain healthy ecosystem engagement.'}]
+    uc.webhook_whatsapp(s, _status('wamid-1', 'failed', erro, para='5561981112222'))
+    assert s.agenda.chamadas.count(('whatsapp_comprador', musica['id'])) == 2   # a da liberação + a da troca
+    assert s.repositorio.por_id(musica['id'])['comprador_wa_status'] == 'falhou'
+    uc.webhook_whatsapp(s, _status('wamid-1', 'failed', erro, para='5561981112222'))   # aviso repetido da Meta
+    assert s.agenda.chamadas.count(('whatsapp_comprador', musica['id'])) == 2
+    uc.whatsapp_comprador(s, musica['id'])                     # a tarefa da troca
+    _, modelo, variaveis, _ = s.notificador.whatsapps[1]
+    assert modelo == 'musica_pronta' and variaveis[2].endswith('/musica/compra/g-500')
+    m = s.repositorio.por_id(musica['id'])
+    assert (m['comprador_wa_msg_id'], m['comprador_wa_modelo'], m['comprador_wa_status']) == \
+        ('wamid-2', 'musica_pronta', 'enviado')
+    assert m['comprador_wa_erro'].startswith('131049')         # fica o motivo da troca (medição)
+    uc.whatsapp_comprador(s, musica['id'])                     # tarefa repetida: não manda de novo
+    uc.webhook_whatsapp(s, _status('wamid-1', 'delivered', para='5561981112222'))   # aviso atrasado do 1º envio
+    assert len(s.notificador.whatsapps) == 2 and s.repositorio.por_id(musica['id'])['comprador_wa_status'] == 'enviado'
+
+
+def test_erro_passageiro_na_troca_continua_na_troca(s, monkeypatch):
+    from musica.portas import ErroPassageiro
+    musica = _comprada(s)
+    uc.whatsapp_comprador(s, musica['id'])
+    uc.webhook_whatsapp(s, _status('wamid-1', 'failed', [{'code': 131049}], para='5561981112222'))
+    original = s.notificador.whatsapp
+
+    def cai(*a, **k):
+        raise ErroPassageiro('timeout da Meta')
+    monkeypatch.setattr(s.notificador, 'whatsapp', cai)
+    with pytest.raises(ErroPassageiro):
+        uc.whatsapp_comprador(s, musica['id'])                 # a troca bate num erro passageiro
+    monkeypatch.setattr(s.notificador, 'whatsapp', original)
+    uc.whatsapp_comprador(s, musica['id'])                     # a nova tentativa da tarefa
+    assert [w[1] for w in s.notificador.whatsapps] == ['musica_pronta_oferta_v2', 'musica_pronta']
+
+
+def test_recusa_no_envio_do_com_video_manda_o_musica_pronta_na_hora(s, monkeypatch):
+    musica = _comprada(s)
+    original = s.notificador.whatsapp
+
+    def recusa_o_com_video(telefone, modelo, *a, **k):
+        if modelo != 'musica_pronta':
+            raise ValueError('[TEMPLATE-ENVIAR] status=400 (#132012) Parameter format does not match')
+        return original(telefone, modelo, *a, **k)
+    monkeypatch.setattr(s.notificador, 'whatsapp', recusa_o_com_video)
+    uc.whatsapp_comprador(s, musica['id'])
+    assert [w[1] for w in s.notificador.whatsapps] == ['musica_pronta']
+    m = s.repositorio.por_id(musica['id'])
+    assert (m['comprador_wa_modelo'], m['comprador_wa_status']) == ('musica_pronta', 'enviado')
+    assert m['comprador_wa_erro'].startswith('envio:') and '132012' in m['comprador_wa_erro']
+
+
+def test_recusa_no_envio_do_proprio_musica_pronta_sobe(s, monkeypatch):
+    s.repositorio.preco_clipe = None
+    musica = _comprada(s)
+
+    def recusa(*a, **k):
+        raise ValueError('status=400')
+    monkeypatch.setattr(s.notificador, 'whatsapp', recusa)
+    with pytest.raises(ValueError):
+        uc.whatsapp_comprador(s, musica['id'])                 # a tarefa registra no log (como antes)
+
+
+def test_duas_tarefas_ao_mesmo_tempo_so_uma_envia(s):
+    musica = _comprada(s)
+    lida = s.repositorio.por_id(musica['id'])['comprador_wa_reserva']
+    assert s.repositorio.reservar_aviso_comprador(musica['id'], lida, 'musica_pronta_oferta_v2', False)
+    assert not s.repositorio.reservar_aviso_comprador(musica['id'], lida, 'musica_pronta_oferta_v2', False)
+    s.repositorio.reservar_aviso_comprador = lambda *a: False   # outra tarefa reservou antes desta
+    uc.whatsapp_comprador(s, musica['id'])
+    assert s.notificador.whatsapps == []
+
+
+def test_falha_que_perde_tambem_a_segunda_leitura_fica_no_log(s, caplog):
+    musica = _comprada(s)
+    s.repositorio.atualizar(musica['id'], comprador_wa_modelo='musica_pronta_oferta_v2', comprador_wa_em=datetime.now())
+    uc.webhook_whatsapp(s, _status('wamid-9', 'failed', [{'code': 131049}], para='5561981112222'),
+                        ultima_tentativa=True)
+    assert 'segunda leitura' in caplog.text and not any(c[0] == 'reler_status_whatsapp' for c in s.agenda.chamadas)
+
+
+def test_falha_do_proprio_musica_pronta_nao_reenvia(s):
+    s.repositorio.preco_clipe = None
+    musica = _comprada(s)
+    uc.whatsapp_comprador(s, musica['id'])
+    uc.webhook_whatsapp(s, _status('wamid-1', 'failed', [{'code': 131026}], para='5561981112222'))
+    assert s.agenda.chamadas.count(('whatsapp_comprador', musica['id'])) == 1
+    uc.whatsapp_comprador(s, musica['id'])
+    assert len(s.notificador.whatsapps) == 1
+    assert s.repositorio.por_id(musica['id'])['comprador_wa_status'] == 'falhou'
+
+
+def test_entregue_e_lido_gravam_o_status_sem_voltar(s):
+    musica = _comprada(s)
+    uc.whatsapp_comprador(s, musica['id'])
+    uc.webhook_whatsapp(s, _status('wamid-1', 'read', para='5561981112222'))
+    uc.webhook_whatsapp(s, _status('wamid-1', 'delivered', para='5561981112222'))   # fora de ordem
+    assert s.repositorio.por_id(musica['id'])['comprador_wa_status'] == 'lido'
+    assert s.notificador.alertas == [] and len(s.notificador.whatsapps) == 1
+
+
+def test_aviso_antes_do_wamid_gravado_e_lido_de_novo(s):
+    musica = _comprada(s)
+    s.repositorio.atualizar(musica['id'], comprador_wa_modelo='musica_pronta_oferta_v2', comprador_wa_em=datetime.now())
+    uc.webhook_whatsapp(s, _status('wamid-9', 'failed', [{'code': 131049}], para='5561981112222'))
+    assert any(c[0] == 'reler_status_whatsapp' for c in s.agenda.chamadas)
+
+
+def _pedido_do_clipe(s, musica, pedido_id=701):
+    s.repositorio.pedidos[pedido_id] = {'id': pedido_id, 'guid': f'g-{pedido_id}', 'email': 'patricia@exemplo.com',
+                                        'estado_id': 1000, 'dns_origem': 'site.com.br', 'contact_name': 'Patrícia Souza'}
+    s.repositorio.itens[pedido_id] = ['animacao']
+    uc.vincular_complemento(s, musica['token'], pedido_id, PRODUTO)
+
+
+def test_clipe_comprado_depois_so_avisa_com_a_flag(s):
+    musica = _comprada(s)
+    _pedido_do_clipe(s, musica)
+    assert uc.liberar_do_pedido(s, 701)
+    assert not any(c[0] == 'whatsapp_clipe' for c in s.agenda.chamadas)   # template ainda não aprovado
+    uc.whatsapp_clipe(s, musica['id'], 701)
+    assert not any(w[1] == 'clipe_liberado' for w in s.notificador.whatsapps)
+
+
+def test_clipe_comprado_depois_com_a_flag(s, monkeypatch):
+    monkeypatch.setattr(config, 'WHATSAPP_CLIPE_LIBERADO', True)
+    musica = _comprada(s)
+    _pedido_do_clipe(s, musica)
+    assert uc.liberar_do_pedido(s, 701)
+    assert ('whatsapp_clipe', musica['id'], 701) in s.agenda.chamadas
+    uc.whatsapp_clipe(s, musica['id'], 701)
+    uc.whatsapp_clipe(s, musica['id'], 701)                    # tarefa repetida
+    enviados = [(w, b) for w, b in zip(s.notificador.whatsapps, s.notificador.botoes_url) if w[1] == 'clipe_liberado']
+    assert len(enviados) == 1
+    (telefone, _, variaveis, _), botao = enviados[0]
+    assert telefone == '5561981112222' and variaveis == ['Patrícia'] and botao == 'g-701'
 
 
 def test_sem_whatsapp_no_checkout_nao_agenda(s):
@@ -427,3 +605,74 @@ def test_numero_gravado_no_checkout_volta_preenchido_numa_nova_tentativa(s, monk
     uc.vincular_ao_pedido(s, musica['token'], 501, PRODUTO, '(061) 98116-3324')
     monkeypatch.setattr(integracao, 'servicos', lambda: SimpleNamespace(repositorio=s.repositorio))
     assert integracao.dados_para_checkout(musica['token'])['whatsapp'] == '5561981163324'
+
+
+# ------------------------------------------------- o envio para a Meta
+
+class _Resposta:
+    status_code = 200
+
+    def json(self):
+        return {'messages': [{'id': 'wamid.X'}]}
+
+
+@pytest.fixture
+def meta(monkeypatch):
+    import whatsapp
+    enviados = []
+    monkeypatch.setattr(whatsapp, 'get_provedor_numero', lambda numero: 'meta')
+    monkeypatch.setattr(whatsapp, 'get_whatsapp_api_url', lambda numero: 'http://127.0.0.1:9/')
+    monkeypatch.setattr(whatsapp, 'get_whatsapp_token', lambda numero: 'token')
+    monkeypatch.setattr(whatsapp.requests, 'post', lambda url, json, **kw: enviados.append(json) or _Resposta())
+    return enviados
+
+
+def test_template_sem_video_nem_botao_de_link_sai_como_antes(meta):
+    from whatsapp import enviar_template
+    assert enviar_template('1', '5561981112222', 'musica_pronta', ['Ana', 'você', 'https://x/c/g']) == 'wamid.X'
+    assert meta[0]['template']['components'] == [
+        {'type': 'body', 'parameters': [{'type': 'text', 'text': 'Ana'}, {'type': 'text', 'text': 'você'},
+                                        {'type': 'text', 'text': 'https://x/c/g'}]}]
+
+
+def test_template_com_video_e_botao_de_link(meta):
+    from whatsapp import enviar_template
+    enviar_template('1', '5561981112222', 'musica_pronta_oferta_v2', ['Ana', 'você'],
+                    video_link='https://lsnlivros.com.br/static/musica/v.mp4', botao_url='g-500')
+    cabecalho, corpo, botao = meta[0]['template']['components']
+    assert cabecalho == {'type': 'header', 'parameters': [
+        {'type': 'video', 'video': {'link': 'https://lsnlivros.com.br/static/musica/v.mp4'}}]}
+    assert corpo['type'] == 'body' and len(corpo['parameters']) == 2
+    assert botao == {'type': 'button', 'sub_type': 'url', 'index': '0', 'parameters': [{'type': 'text', 'text': 'g-500'}]}
+
+
+@pytest.mark.parametrize('modelo,arquivo', [('musica_pronta_oferta_v2', 'whatsapp-oferta-clipe.mp4'),
+                                            ('musica_pronta_clipe_v2', 'whatsapp-com-clipe.mp4')])
+def test_notificador_poe_o_video_do_modelo(meta, monkeypatch, modelo, arquivo):
+    from musica.adaptadores.notificador import Notificador
+    n = Notificador(repositorio=None, whatsapp_ativo=True)
+    monkeypatch.setattr(n, '_numero', lambda produto_id=None: '1376511528883172')
+    n.whatsapp('5561981112222', modelo, ['Ana', 'você'], botao_url='g-500')
+    cabecalho, _, botao = meta[0]['template']['components']
+    assert cabecalho['parameters'][0]['video']['link'] == f'https://lsnlivros.com.br/static/musica/{arquivo}'
+    assert botao['parameters'][0]['text'] == 'g-500'
+
+
+def test_notificador_recusa_modelo_de_botao_sem_o_guid(meta, monkeypatch):
+    from musica.adaptadores.notificador import Notificador
+    n = Notificador(repositorio=None, whatsapp_ativo=True)
+    monkeypatch.setattr(n, '_numero', lambda produto_id=None: '1376511528883172')
+    with pytest.raises(ValueError, match='botao_url'):
+        n.whatsapp('5561981112222', 'musica_pronta_clipe_v2', ['Ana', 'você'])
+    assert meta == []
+
+
+def test_videos_do_whatsapp_existem_e_cabem_na_meta():
+    from pathlib import Path
+    from musica.adaptadores.notificador import MODELOS_WHATSAPP
+    pasta = Path(__file__).resolve().parents[2] / 'static' / 'musica'
+    for info in MODELOS_WHATSAPP.values():
+        if info.get('video'):
+            arquivo = pasta / info['video']
+            assert arquivo.exists(), f'falta {arquivo}'
+            assert arquivo.stat().st_size <= 16 * 1024 * 1024   # limite da Meta para vídeo

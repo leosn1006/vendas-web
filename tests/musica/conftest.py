@@ -36,6 +36,7 @@ class RepositorioMemoria:
         self.relatorio_primeiras, self.relatorio_links_recompra = {}, []   # recompra: {e-mail: 1ª compra}, links
         self.series, self.lembretes_saida = {}, {}   # lembretes por pessoa (musica_lembretes / _saida: chave -> quando)
         self.cobranca_bloqueada = set()   # produtos com o BB em falha (bb_saude): sem lembrete do checkout
+        self.preco_clipe = 19.90   # plano complemento (clipe comprado depois) ativo; None = não vende
         self.agora = None   # relógio dos testes (None = o de verdade): criado_em e a janela depois da compra
 
     def criar(self, produto_id, respostas, email, whatsapp, ip, pedido_origem_id, dominio, idioma='pt-BR',
@@ -56,7 +57,9 @@ class RepositorioMemoria:
             'em_checkout': 0, 'pedido_aberto_id': None, 'pedido_aberto_plano': None, 'lembrete_etapa': None,
             'presente_whatsapp': None, 'presente_wa_msg_id': None, 'presente_wa_status': None,
             'presente_wa_entregue_em': None, 'presente_wa_link_em': None, 'comprador_wa_msg_id': None,
-            'comprador_wa_em': None, 'criado_em': self.agora or datetime.now(),
+            'comprador_wa_em': None, 'comprador_wa_modelo': None, 'comprador_wa_status': None,
+            'comprador_wa_erro': None, 'comprador_wa_reserva': 0, 'clipe_wa_msg_id': None, 'clipe_wa_em': None,
+            'criado_em': self.agora or datetime.now(),
             'rascunho_de': None, 'rascunho_usado_em': None, 'refeita_em': None,
             'ajuste_cliente_em': None, 'rascunho_cliente': 0, 'ajustes_comecados_cliente': 0, 'origem': origem,
             'arquivos_apagados_em': None,
@@ -272,6 +275,35 @@ class RepositorioMemoria:
     def presente_wa_sem_wamid(self, telefone):
         return any(m['presente_whatsapp'] and not m['presente_wa_msg_id'] and m['presente_enviado_em']
                    and len(telefone) >= 8 and m['presente_whatsapp'][-8:] == telefone[-8:] for m in self.musicas.values())
+
+    def por_wamid_comprador(self, wamid):
+        return next((self.por_id(m['id']) for m in self.musicas.values() if wamid and m['comprador_wa_msg_id'] == wamid), None)
+
+    def marcar_comprador_wa(self, musica_id, wamid, status, erro=None):
+        m = self.musicas[musica_id]
+        antes = {'entregue': ('enviado',), 'lido': ('enviado', 'entregue'), 'falhou': ('enviado',)}[status]
+        if m['comprador_wa_msg_id'] != wamid or (m['comprador_wa_status'] not in antes and m['comprador_wa_status']):
+            return False
+        m['comprador_wa_status'] = status
+        m['comprador_wa_erro'] = erro or m['comprador_wa_erro']
+        return True
+
+    def comprador_wa_sem_wamid(self, telefone):
+        return any(not m['comprador_wa_msg_id'] and m['comprador_wa_modelo'] and m['comprador_wa_em'] and m['whatsapp']
+                   and len(telefone) >= 8 and m['whatsapp'][-8:] == telefone[-8:] for m in self.musicas.values())
+
+    def reservar_aviso_comprador(self, musica_id, reserva_lida, modelo, troca):
+        m = self.musicas[musica_id]
+        if m['comprador_wa_reserva'] != reserva_lida:
+            return False
+        m.update(comprador_wa_reserva=reserva_lida + 1, comprador_wa_msg_id=None, comprador_wa_em=datetime.now(),
+                 comprador_wa_modelo=modelo)
+        if not troca:
+            m.update(comprador_wa_status=None, comprador_wa_erro=None)
+        return True
+
+    def preco_clipe_avulso(self, produto_id):
+        return self.preco_clipe
 
     def marcar_presente_wa(self, musica_id, status):
         m = self.musicas[musica_id]
@@ -493,6 +525,9 @@ class AgendaMemoria:
     def whatsapp_comprador(self, musica_id):
         self.chamadas.append(('whatsapp_comprador', musica_id))
 
+    def whatsapp_clipe(self, musica_id, pedido_id):
+        self.chamadas.append(('whatsapp_clipe', musica_id, pedido_id))
+
     def reler_status_whatsapp(self, statuses, depois_de_segundos):
         self.chamadas.append(('reler_status_whatsapp', statuses, depois_de_segundos))
 
@@ -500,6 +535,7 @@ class AgendaMemoria:
 class NotificadorMemoria:
     def __init__(self):
         self.emails, self.whatsapps, self.alertas, self.smss = [], [], [], []
+        self.botoes_url = []   # o botao_url de cada whatsapp (None = sem botão de link)
         self.falhar_sms = self.falhar_link = self.falhar_email = False
         self.links = []   # links curtos dos lembretes por e-mail
         self.cota, self.lembretes_no_dia = True, 0   # cota do Gmail livre; lembretes contados no "dia"
@@ -519,12 +555,14 @@ class NotificadorMemoria:
         self.emails.append({'produto_id': produto_id, 'destino': destino, 'assunto': assunto, 'html': html, 'cc': cc})
         return f'thread-{len(self.emails)}'
 
-    def whatsapp(self, telefone, modelo, variaveis, payload_botao=None, produto_id=None):
+    def whatsapp(self, telefone, modelo, variaveis, payload_botao=None, produto_id=None, botao_url=None):
         self.whatsapps.append((telefone, modelo, variaveis, payload_botao))
+        self.botoes_url.append(botao_url)
         return f'wamid-{len(self.whatsapps)}'
 
     def whatsapp_texto(self, telefone, texto, produto_id=None):
         self.whatsapps.append((telefone, 'texto', [texto], None))
+        self.botoes_url.append(None)
         return f'wamid-{len(self.whatsapps)}'
 
     def link_lembrete(self, url_destino, dominio_base, etapa, musica_id):
