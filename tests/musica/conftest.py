@@ -214,6 +214,12 @@ class RepositorioMemoria:
         return [copy.deepcopy(m) for m in self.musicas.values()
                 if m.get('clipe_status') == 'pronto' and not m.get('clipe_avisado_em') and m.get('clipe_pronto_em')]
 
+    def trocas_sem_aviso(self, dias):
+        return [copy.deepcopy(m) for m in self.musicas.values()
+                if m.get('clipe_status') == 'pronto' and m.get('clipe_fotos_trocadas') and m.get('clipe_avisado_em')
+                and not m.get('clipe_troca_avisada_em') and not m.get('clipe_erro')
+                and m.get('clipe_consentimento_em') and m['clipe_consentimento_em'] >= datetime.now() - timedelta(days=dias)]
+
     def clipes_parados(self, minutos, minutos_na_fila):
         return [{'id': m['id'], 'clipe_erro': m.get('clipe_erro'), 'comecou': bool(m.get('clipe_rodando_em'))}
                 for m in self.musicas.values() if m.get('clipe_status') == 'fazendo' and m.get('_parado')]
@@ -579,6 +585,16 @@ class NotificadorMemoria:
         link = {'id': len(self.links) + 1, 'destino': url_destino, 'marca': f'recompra-{origem}', 'musica_id': musica_id}
         self.links.append(link)
         return {'id': link['id'], 'endereco': f"https://lsnlivros.com.br/m/R{link['id']}"}
+
+    def link_video(self, url_destino, dominio_base, marca, musica_id):
+        if self.falhar_link:
+            raise RuntimeError('banco fora')
+        link = next((l for l in self.links if (l['musica_id'], l['marca'], l['destino']) == (musica_id, marca, url_destino)),
+                    None)   # um por música e marca (o adaptador reaproveita)
+        if not link:
+            link = {'id': len(self.links) + 1, 'destino': url_destino, 'marca': marca, 'musica_id': musica_id}
+            self.links.append(link)
+        return {'id': link['id'], 'endereco': f"https://lsnlivros.com.br/m/V{link['id']}"}
 
     def apagar_link(self, link_id):
         self.links = [l for l in self.links if l['id'] != link_id]

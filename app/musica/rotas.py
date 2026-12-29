@@ -563,8 +563,14 @@ def pagina_compra(guid):
     tem_video = VIDEOCLIPE in recursos
     tem_clipe = ANIMACAO in recursos
     prazo_troca = uc.prazo_troca_clipe(musica) if tem_clipe else None
+    oferta_clipe = _oferta_clipe(musica, recursos)
     return render_template('musica/compra.html', guid=guid, musica=musica, recursos=recursos,
-                           tem_clipe=tem_clipe, oferta_clipe=_oferta_clipe(musica, recursos), clipe_visivel=tem_clipe and uc.tem_clipe_pronto(servicos(), musica),
+                           tem_clipe=tem_clipe, oferta_clipe=oferta_clipe, clipe_visivel=tem_clipe and uc.tem_clipe_pronto(servicos(), musica),
+                           # vídeos explicativos (docs/MUSICA.md "Vídeo explicativo do clipe"): None = idioma sem vídeo;
+                           # ?como=1 (o link dos e-mails) abre o de como fazer já na tela
+                           video_como=idiomas.video(_idioma(), 'como_fazer_clipe') if tem_clipe else None,
+                           video_oferta=idiomas.video(_idioma(), 'oferta_clipe') if oferta_clipe else None,
+                           como_aberto=request.args.get('como') == '1',
                            papeis_clipe=uc.papeis_do_clipe(musica) if tem_clipe else (),
                            clipe_trocar=tem_clipe and uc.pode_trocar_fotos_clipe(musica),
                            clipe_prazo_troca=regras.para_fuso(prazo_troca, idiomas.cfg(idiomas.IDIOMA_PADRAO)['fuso'],
@@ -1002,7 +1008,8 @@ def api_foto(guid):
 
 @bp.post('/api/compra/<guid>/video/evento')
 def api_evento_video(guid):
-    """Medição do vídeo: o que só o navegador dela vê ({"tipo": "abriu" | "escolheu" | "erro", "detalhe": "..."})."""
+    """Medição do que só o navegador dela vê ({"alvo": "video" | "clipe" | "oferta", "tipo": "abriu" | "escolheu" |
+    "como" | "erro", "detalhe": "..."}; sem alvo = o videoclipe, como antes) — uc.evento_do_video."""
     if not _origem_confiavel():
         return jsonify(erro=_texto('erros.recarregue')), 403
     if not request.content_length or request.content_length > 4096:   # sem tamanho (chunked) também não
@@ -1012,7 +1019,8 @@ def api_evento_video(guid):
     if _da_equipe():
         return jsonify(ok=True)
     try:
-        uc.evento_do_video(servicos(), guid, str(dados.get('tipo') or ''), dados.get('detalhe') or '')
+        uc.evento_do_video(servicos(), guid, str(dados.get('tipo') or ''), dados.get('detalhe') or '',
+                           str(dados.get('alvo') or 'video'))
     except Recusa as r:
         return _recusa(r)
     return jsonify(ok=True)

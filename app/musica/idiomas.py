@@ -25,6 +25,13 @@ IDIOMAS = {
         'pagina_analytics': 'musica-v2', 'telefone': 'br', 'moeda': 'BRL', 'bandeira': '🇧🇷', 'pais': 'Brasil',
         'pasta_amostras': '',            # static/estilos/<estilo>.mp3 (o Brasil veio primeiro)
         'whisper': 'pt',                 # idioma da transcrição (legenda do videoclipe)
+        # Vídeos explicativos (static/musica/, os mesmos do WhatsApp — docs/MUSICA.md "Vídeo explicativo do clipe"),
+        # cada um com capa-<nome>.jpg (e-mail, com ▶) e poster-<nome>.jpg (página). Idioma sem vídeo = sem o botão
+        # nem a capa. `inicio`: o segundo em que a parte do clipe começa (a área da compra pula a parte da música).
+        'videos': {
+            'como_fazer_clipe': {'arquivo': 'whatsapp-com-clipe.mp4', 'inicio': 32},
+            'oferta_clipe': {'arquivo': 'whatsapp-oferta-clipe.mp4', 'inicio': 32},
+        },
     },
     'es-MX': {
         'prefixo': '/mx/cancion', 'blueprint': 'musica_mx', 'html_lang': 'es-MX', 'fuso': 'America/Mexico_City',
@@ -65,6 +72,20 @@ def whatsapp_ativo(idioma) -> bool:
     """O WhatsApp da Música vale para este idioma? Liga/desliga geral (MUSICA_WHATSAPP_ATIVO) e o do idioma."""
     from musica import config
     return bool(config.WHATSAPP_ATIVO) and cfg(idioma).get('whatsapp', True)
+
+
+PASTA_VIDEOS = '/static/musica/'
+
+
+def video(idioma, qual) -> dict | None:
+    """O vídeo explicativo `qual` ('como_fazer_clipe' | 'oferta_clipe') do idioma: {'arquivo', 'inicio', 'video',
+    'capa', 'poster'} com os caminhos a partir da raiz do site (sem domínio); None se o idioma não tem."""
+    v = cfg(idioma).get('videos', {}).get(qual)
+    if not v:
+        return None
+    nome = v['arquivo'].rsplit('.', 1)[0]
+    return {**v, 'video': f"{PASTA_VIDEOS}{v['arquivo']}", 'capa': f'{PASTA_VIDEOS}capa-{nome}.jpg',
+            'poster': f'{PASTA_VIDEOS}poster-{nome}.jpg'}
 
 
 def pasta(idioma) -> Path:

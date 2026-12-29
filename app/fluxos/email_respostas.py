@@ -325,6 +325,13 @@ def _botao_pequeno(link: str, texto: str, cor: str) -> str:
             f'margin-top:6px;">{texto}</a>')
 
 
+def _video_clipe(m: dict, origem: str) -> str:
+    """O vídeo de como fazer o clipe (capa com ▶ e link curto marcado) para uma música da ficha; '' sem vídeo."""
+    from urllib.parse import urlsplit
+    from musica.integracao import video_clipe_atendimento
+    return video_clipe_atendimento(m['musica_id'], m['link'], m.get('dominio') or urlsplit(m['link']).netloc, origem)
+
+
 def _da_ficha(ficha: dict | None) -> list:
     musicas = (ficha or {}).get('musicas') or []
     if not musicas or any(not m.get('link') or m.get('link_bloqueado') for m in musicas):
@@ -402,13 +409,15 @@ def montar_resposta_musica(resposta_tipo: str, musica: dict, pedido: dict | None
     elif resposta_tipo == 'musica_clipe_fotos':
         link = f"{pagas[0]['link']}#clipe"
         partes += [f"<p>{t('clipe_fotos', para=para)}</p>",
-                   f"<p>{idiomas.texto(idioma, 'emails.clipe_passos')}</p>", _botao(link, t('clipe_fotos_botao'), cor)]
+                   f"<p>{idiomas.texto(idioma, 'emails.clipe_passos')}</p>",
+                   _video_clipe(pagas[0], 'atend-fotos'), _botao(link, t('clipe_fotos_botao'), cor)]
     elif resposta_tipo == 'musica_clipe_trocar':
         m = pagas[0]
         link = f"{m['link']}#clipe"
         papeis = t('clipe_trocar_papeis_mim') if m.get('so_uma_foto') else t('clipe_trocar_papeis', para=para)
         partes += [f"<p>{t('clipe_trocar', para=para, prazo=html.escape(m.get('prazo_troca_clipe') or ''))}</p>",
-                   f'<p>{papeis}</p>', f"<p>{t('clipe_trocar_fim')}</p>", _botao(link, t('clipe_trocar_botao'), cor)]
+                   f'<p>{papeis}</p>', f"<p>{t('clipe_trocar_fim')}</p>", _video_clipe(m, 'atend-trocar'),
+                   _botao(link, t('clipe_trocar_botao'), cor)]
     elif resposta_tipo == 'musica_varias':
         link = None   # um link por música: sem o "copie e cole" (seria uma lista de endereços)
         partes.append(f"<p>{t('varias')}</p>")

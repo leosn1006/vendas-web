@@ -338,12 +338,30 @@ def bloco_video_entrega(link_video, max_fotos, idioma=None):
             f'{_botao(botao, link_video)}</div>')
 
 
-def bloco_clipe_entrega(link, idioma=None):
-    """Bloco do e-mail de entrega quando a compra tem o clipe animado: ele é feito com as fotos dela."""
+def video_clipe(video, idioma=None):
+    """O vídeo de como fazer o clipe num e-mail (docs/MUSICA.md "Vídeo explicativo do clipe"): a capa com ▶ (imagem
+    pelo endereço, nunca anexo) e, embaixo, o mesmo link em texto (Outlook e alguns apps não mostram a imagem).
+    `video` = casos_de_uso.link_do_video_clipe ({'endereco', 'capa'}); sem ele, ''."""
+    if not video or not video.get('endereco') or not video.get('capa'):
+        return ''
+    url = html.escape(video['endereco'])
+    alt = html.escape(_txt(idioma, 'video_clipe_alt', escapar=False))
+    return ('<div style="text-align:center; margin:18px 0 8px;">'
+            f'<p style="font-size:16px; line-height:1.5; color:#333; margin:0 0 12px;">{_txt(idioma, "video_clipe_texto")}</p>'
+            f'<a href="{url}" style="text-decoration:none;"><img src="{html.escape(video["capa"])}" width="240" alt="{alt}" '
+            'style="display:block; margin:0 auto; width:240px; max-width:100%; height:auto; border:0; border-radius:14px;"></a>'
+            f'<p style="margin:10px 0 0;"><a href="{url}" style="font-size:16px; font-weight:bold; color:#E11D48;">'
+            f'{_txt(idioma, "video_clipe_link")}</a></p></div>')
+
+
+def bloco_clipe_entrega(link, idioma=None, video=None):
+    """Bloco do e-mail de entrega quando a compra tem o clipe animado: ele é feito com as fotos dela. `video`: o
+    vídeo de como fazer (video_clipe), antes do botão."""
     return ('<div style="background:#fff1f4; border-radius:14px; padding:18px 20px; margin:0 0 24px;">'
             f'<p style="font-size:17px; font-weight:bold; color:#1e1e1c; margin:0 0 10px;">{_txt(idioma, "clipe_bloco_titulo")}</p>'
             f'<p style="font-size:16px; line-height:1.5; color:#333; margin:0 0 10px;">{_txt(idioma, "clipe_bloco_texto")}</p>'
             f'<p style="font-size:16px; line-height:1.6; color:#333; margin:0;">{_txt(idioma, "clipe_passos")}</p>'
+            f'{video_clipe(video, idioma)}'
             f'{_botao(_txt(idioma, "clipe_botao_fazer", escapar=False), link)}</div>')
 
 
@@ -385,11 +403,21 @@ def clipe_pronto(nome_quem_comprou, para, link, idioma=None, link_outra=None):
     return _txt(idioma, 'clipe_pronto_assunto', escapar=False), corpo + outra_musica(link_outra, idioma)
 
 
-def clipe_esperando_fotos(nome_quem_comprou, para, link, idioma=None):
-    """Para quem comprou o clipe animado e ainda não mandou as fotos (uma vez)."""
+def clipe_trocado(nome_quem_comprou, para, link, idioma=None):
+    """Para quem trocou as fotos do clipe animado: o clipe novo ficou pronto (sai uma vez)."""
+    corpo = _p(_txt(idioma, 'clipe_trocado_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
+               else _txt(idioma, 'clipe_trocado_texto_sem_nome', para=para))
+    corpo += _p(_txt(idioma, 'clipe_pronto_texto2')) + _botao(_txt(idioma, 'clipe_botao_ver', escapar=False), link)
+    return _txt(idioma, 'clipe_trocado_assunto', escapar=False), corpo
+
+
+def clipe_esperando_fotos(nome_quem_comprou, para, link, idioma=None, video=None):
+    """Para quem comprou o clipe animado e ainda não mandou as fotos (uma vez). `video`: o vídeo de como fazer
+    (video_clipe), antes do botão."""
     corpo = _p(_txt(idioma, 'clipe_esperando_texto', nome=nome_quem_comprou, para=para) if nome_quem_comprou
                else _txt(idioma, 'clipe_esperando_texto_sem_nome', para=para))
-    corpo += _p(_txt(idioma, 'clipe_esperando_texto2')) + _botao(_txt(idioma, 'clipe_botao_fazer', escapar=False), link)
+    corpo += _p(_txt(idioma, 'clipe_esperando_texto2')) + video_clipe(video, idioma)
+    corpo += _botao(_txt(idioma, 'clipe_botao_fazer', escapar=False), link)
     return _txt(idioma, 'clipe_esperando_assunto', escapar=False), corpo
 
 

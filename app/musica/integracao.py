@@ -91,7 +91,12 @@ def bloco_video_da_entrega(pedido_id: int, link_compra: str, idioma: str | None 
             musica = s.repositorio.do_pedido(pedido_id)
             if musica and musica.get('clipe_status') in ('pronto', 'fazendo'):
                 return ''   # reenvio do e-mail depois de ela já ter feito o clipe
-            return mensagens.bloco_clipe_entrega(f'{link_compra}#clipe', idioma)
+            video = None
+            if musica:
+                from urllib.parse import urlsplit
+                video = casos_de_uso.link_do_video_clipe(s, musica, link_compra, urlsplit(link_compra).netloc,
+                                                         'entrega')
+            return mensagens.bloco_clipe_entrega(f'{link_compra}#clipe', idioma, video=video)
         if VIDEOCLIPE not in recursos:
             return ''
         musica = s.repositorio.do_pedido(pedido_id)
@@ -365,6 +370,24 @@ def _musica_da_ficha(s, musica) -> dict:
         'so_uma_foto': len(casos_de_uso.papeis_do_clipe(musica)) == 1,   # "Para mim": só a foto dela
         'video': _estado_do_video(musica, recursos),
     }
+
+
+def video_clipe_atendimento(musica_id: int, link_compra: str, dominio: str | None, origem: str) -> str:
+    """Para as respostas do atendimento sobre as fotos do clipe (fluxos/email_respostas.py): a capa com ▶ do vídeo de
+    como fazer, com o link curto marcado `video-como-clipe-<origem>`. '' se o idioma não tem o vídeo; uma falha aqui
+    nunca derruba a resposta. O link nasce quando a resposta é montada (a que for descartada fica sem clique)."""
+    try:
+        s = servicos()
+        musica = s.repositorio.por_id(musica_id)
+        if not musica:
+            return ''
+        from musica import mensagens
+        video = casos_de_uso.link_do_video_clipe(s, musica, link_compra, dominio, origem)
+        return mensagens.video_clipe(video, musica.get('idioma'))
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(f'[MUSICA] Vídeo do clipe na resposta do atendimento #{musica_id} falhou')
+        return ''
 
 
 def ficha_atendimento(remetente_email: str, pedido: dict | None = None, metodo_vinculo: str | None = None) -> dict:

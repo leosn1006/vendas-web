@@ -299,7 +299,10 @@ sempre "animação 3D" — **nunca citar estúdio** (Disney, Pixar...).
 (`POST /api/compra/<guid>/clipe/foto`, reduzida no navegador), guardada em `storage/musica/<token>/clipe/fotos/`. A
 caixa "Autorizo usar estas fotos só para fazer o meu clipe" é obrigatória e grava `clipe_consentimento_em` (LGPD).
 **Troca de fotos grátis: uma**, até `MUSICA_DIAS_TROCAR_FOTOS_CLIPE` (7) dias depois de pronto. Ela ganha um e-mail
-quando fica pronto e um lembrete se não mandou as fotos.
+quando fica pronto, um lembrete se não mandou as fotos e, depois da troca, "seu clipe novo ficou pronto" (uma vez,
+`clipe_troca_avisada_em`, desde 29/12/2026 — antes a troca não avisava, e a tela diz "pode fechar: avisamos por
+e-mail"). `clipe_pronto_em` continua sendo o do 1º clipe (o prazo da troca conta dele). O clipe refeito pela música
+ajustada não avisa: o e-mail da música atualizada já disse que ele estava sendo refeito.
 
 **A tarefa** `musica.fazer_clipe` (fila **baixa**, `casos_de_uso.fazer_clipe`), ~4–5 min:
 1. retrato (fal, as fotos como referência);
@@ -492,6 +495,54 @@ link "Quer mudar algo na sua música?" no fim (some quando não dá mais).
   es-MX).
 - **Marca no site e nos e-mails:** vem de `produtos.email_nome_remetente` ("Canção de Presente", migration 092); o
   nome interno do produto continua "Música de Presente".
+
+### Vídeo explicativo do clipe (desde 29/12/2026)
+
+No 1º dia do vídeo no WhatsApp, ~1/3 de quem compra o clipe nunca mandava as fotos e metade dos e-mails de cliente era
+"não consigo mandar as fotos". Os mesmos vídeos do WhatsApp agora aparecem fora dele:
+
+- **Quais:** `idiomas.py` → `videos` do idioma (`idiomas.video(idioma, qual)`): `como_fazer_clipe`
+  (`whatsapp-com-clipe.mp4`) e `oferta_clipe` (`whatsapp-oferta-clipe.mp4`), cada um com `capa-<nome>.jpg` (e-mail,
+  com ▶) e `poster-<nome>.jpg` (página), em `static/musica/`. `inicio` = 32 s: os vídeos começam explicando a música e
+  a área da compra pula essa parte (`#t=32`; precisa do Range do nginx). **México sem vídeo** (os vídeos são em
+  português): nada aparece lá.
+- **Área da compra:** "▶ Veja como fazer" no formulário do clipe (também na troca de fotos) e "▶ Veja como fica o
+  clipe" no bloco da oferta de quem comprou só a música, antes do "Quero o clipe". O `<video>` só nasce no toque e toca
+  na hora; a página nunca baixa os ~7 MB. Pelo link dos e-mails (`?como=1#clipe`) o player já aparece, parado, com a
+  capa (na troca, o formulário abre antes).
+- **E-mails** (`mensagens.video_clipe`): a capa com ▶ (imagem pelo endereço, nunca anexo) e o mesmo link em texto,
+  antes do botão, no lembrete "seu clipe está esperando as suas fotos", no bloco do clipe do e-mail de entrega e nas
+  respostas do atendimento `musica_clipe_fotos` e `musica_clipe_trocar`. O link é curto
+  (`casos_de_uso.link_do_video_clipe`, origem `musica_video`), com a marca `video-como-clipe-<lembrete | entrega |
+  atend-fotos | atend-trocar>` (fora dos relatórios dos lembretes e da recompra). **Um link por música e marca**
+  (reenvio do e-mail de entrega reaproveita): a conta é músicas que receberam × clicaram. Lembrete que não sai apaga o
+  link; no atendimento o link nasce quando a resposta é montada (a descartada deixa um link sem clique).
+  O vídeo da oferta **não** vai por e-mail (primeiro medimos a oferta no WhatsApp).
+- **Registro do que só o celular dela vê** (`POST /api/compra/<guid>/video/evento` com `alvo`; migration 128):
+  `compra_aberta_em` passa a valer para qualquer compra; `clipe_como_em` (tocou no vídeo de como fazer),
+  `clipe_escolheu_em`, `clipe_erro_navegador` (o último: etapa, se foi a internet ou o servidor com o status — 413 é o
+  nginx barrando pelo tamanho —, tipo, tamanho e extensão da foto, aparelho e navegador, a mensagem; também "faltou
+  marcar a autorização" e "faltou a foto de quem recebe"; no log como `[MUSICA] Clipe animado da música #…: erro no
+  celular dela`) e `oferta_video_em` (tocou no vídeo da oferta). A foto que o servidor não abre vai ao log com o motivo.
+
+Onde ela para, por dia de pagamento:
+```sql
+SELECT DATE(p.data_pagamento) dia, COUNT(*) compras,
+       SUM(m.compra_aberta_em IS NOT NULL) abriu, SUM(m.clipe_como_em IS NOT NULL) viu_video,
+       SUM(m.clipe_escolheu_em IS NOT NULL) escolheu, SUM(m.clipe_status IS NOT NULL) comecou,
+       SUM(m.clipe_status = 'pronto') pronto, SUM(m.clipe_erro_navegador IS NOT NULL) erro_no_celular
+  FROM pedidos p JOIN musica_pedidos mp ON mp.pedido_id = p.id JOIN musicas m ON m.id = mp.musica_id
+ WHERE p.estado_id = 1000 AND p.data_pagamento >= '2026-12-29'
+   AND EXISTS (SELECT 1 FROM pedido_itens i WHERE i.pedido_id = p.id AND i.recurso = 'animacao')
+ GROUP BY dia ORDER BY dia;
+-- os erros (o texto diz onde travou)
+SELECT id, clipe_status, clipe_erro_navegador FROM musicas WHERE clipe_erro_navegador IS NOT NULL ORDER BY id DESC LIMIT 50;
+-- cliques nos links dos e-mails, por marca
+SELECT marca, COUNT(*) musicas, SUM(cliques_humanos > 0) clicaram FROM links_curtos
+ WHERE marca LIKE 'video-%' GROUP BY marca;
+```
+A oferta na página e no WhatsApp se misturam: quem tocou no vídeo da página (`oferta_video_em`) pode ter recebido o
+`_oferta_v2` também — separar pelas duas colunas na hora de ler.
 
 ## WhatsApp (número "Canção de Presente", só avisos)
 

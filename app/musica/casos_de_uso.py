@@ -1048,29 +1048,47 @@ def fotos_guardadas(s, musica) -> int:
     return s.arquivos.quantas_fotos(musica['token'])
 
 
-EVENTOS_VIDEO = ('abriu', 'escolheu', 'erro')
-_MARCA_DO_EVENTO = {'abriu': 'compra_aberta_em', 'escolheu': 'video_escolheu_em'}
+# Medição do que só o navegador dela vê (docs/MUSICA.md "Videoclipe" e "Vídeo explicativo do clipe"), por alvo:
+# a 1ª vez de cada marca (DATETIME) e o último erro (VARCHAR 300). 'abriu' vale para qualquer compra.
+EVENTOS_DO_ALVO = {
+    'video': {'abriu': 'compra_aberta_em', 'escolheu': 'video_escolheu_em', 'erro': 'video_erro_navegador'},
+    'clipe': {'abriu': 'compra_aberta_em', 'escolheu': 'clipe_escolheu_em', 'como': 'clipe_como_em',
+              'erro': 'clipe_erro_navegador'},
+    'oferta': {'abriu': 'compra_aberta_em', 'como': 'oferta_video_em'},
+}
 
 
-def evento_do_video(s, guid, tipo, detalhe=''):
-    """Medição do vídeo, do que só o navegador dela vê: 'abriu' (a área da compra, no navegador — robô que só baixa o
-    link, como antivírus e prévia de link, não conta) e 'escolheu' (escolheu as fotos), cada um a 1ª vez; 'erro'
-    (foto que não deu para usar, internet que caiu; fica o último). Compra sem o videoclipe: ignora."""
-    if tipo not in EVENTOS_VIDEO:
+def evento_do_video(s, guid, tipo, detalhe='', alvo='video'):
+    """Medição do que só o navegador dela vê. `alvo`:
+    - 'video' (videoclipe de fotos) e 'clipe' (clipe animado): 'abriu' (a área da compra, no navegador — robô que só
+      baixa o link, como antivírus e prévia de link, não conta), 'escolheu' (escolheu as fotos), cada um a 1ª vez, e
+      'erro' (foto que não deu para usar, internet que caiu, autorização esquecida; fica o último); no clipe também
+      'como' (tocou no vídeo de como fazer);
+    - 'oferta' (comprou só a música): 'como' (tocou no vídeo da oferta do clipe).
+    Evento de um item que a compra não tem é ignorado ('abriu' vale para qualquer compra)."""
+    eventos = EVENTOS_DO_ALVO.get(alvo)
+    if not eventos or tipo not in eventos:
         raise Recusa('Evento inválido.')
     _, musica, recursos = compra(s, guid)
-    if VIDEOCLIPE not in recursos:
-        return
+    if tipo != 'abriu':
+        if alvo == 'video' and VIDEOCLIPE not in recursos:
+            return
+        if alvo == 'clipe' and ANIMACAO not in recursos:
+            return
+        if alvo == 'oferta' and (ANIMACAO in recursos or VIDEOCLIPE in recursos):
+            return
+    coluna = eventos[tipo]
     # marcar_medicao não mexe no atualizado_em: a manutenção usa para achar montagem parada
-    if tipo in _MARCA_DO_EVENTO:
-        if not musica.get(_MARCA_DO_EVENTO[tipo]):
-            s.repositorio.marcar_medicao(musica['id'], **{_MARCA_DO_EVENTO[tipo]: _agora()})
+    if tipo != 'erro':
+        if not musica.get(coluna):
+            s.repositorio.marcar_medicao(musica['id'], **{coluna: _agora()})
         return
     detalhe = ' '.join(str(detalhe or '').split())[:300] or '?'   # uma linha: vai para o log
-    if detalhe == musica.get('video_erro_navegador'):
+    if detalhe == musica.get(coluna):
         return   # o mesmo erro de novo (ela tentou outra vez): nem grava nem enche o log
-    s.repositorio.marcar_medicao(musica['id'], video_erro_navegador=detalhe)
-    logger.warning(f"[MUSICA] Vídeo da música #{musica['id']}: erro no celular dela: {detalhe}")
+    s.repositorio.marcar_medicao(musica['id'], **{coluna: detalhe})
+    nome = 'Vídeo' if alvo == 'video' else 'Clipe animado'
+    logger.warning(f"[MUSICA] {nome} da música #{musica['id']}: erro no celular dela: {detalhe}")
 
 
 def _video_falhou(s, musica, motivo, alertar_equipe=True):
@@ -1337,6 +1355,11 @@ def fazer_clipe(s, musica_id):
     motivo = 'clipe_refeito' if musica.get('clipe_pronto_em') else 'clipe'
     pasta = s.arquivos.pasta_clipe(token)
     para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
+    # Troca de fotos nesta rodada: ela começou a troca (iniciar_clipe marca clipe_fotos_trocadas e limpa o aviso), já
+    # havia um clipe pronto e as fotos novas estão na pasta (elas saem quando um clipe fica pronto; a música ajustada
+    # refaz pelo retrato). Foto que sobrou de um envio que não chegou a começar não conta.
+    troca_agora = (bool(musica.get('clipe_fotos_trocadas')) and not musica.get('clipe_troca_avisada_em')
+                   and bool(musica.get('clipe_pronto_em')) and any((pasta / 'fotos').glob('*.jpg')))
 
     # 1. retrato (referência de todas as cenas)
     retrato, arquivo_quem = pasta / 'retrato.jpg', pasta / 'personagens.txt'
@@ -1410,16 +1433,29 @@ def fazer_clipe(s, musica_id):
         _clipe_falhou(s, musica, f'montagem: {erro}')
         return
     gerador = max(usados, key=usados.get) if usados else musica.get('clipe_gerador')
+    # O 1º clipe avisa "ficou pronto"; a troca de fotos avisa uma vez "o clipe novo ficou pronto" (a tela da troca diz
+    # "pode fechar: avisamos por e-mail" — dez/2026, a música 13818 trocou e ninguém avisou). O refeito pela música
+    # ajustada não avisa: o e-mail da música atualizada já disse que o clipe estava sendo refeito.
+    qual = None
+    if not musica.get('clipe_avisado_em'):
+        qual = 'pronto'
+    elif troca_agora and not musica.get('clipe_troca_avisada_em'):
+        qual = 'troca'
+    campos = {}
+    if musica.get('clipe_fotos_trocadas') and not musica.get('clipe_troca_avisada_em') and qual != 'troca':
+        # Troca já usada sem nada a avisar dela (o "pronto" cobre, ou o refeito não tem fotos novas): fecha, senão a
+        # manutenção (trocas_sem_aviso) mandaria "o clipe novo, com as fotos novas" depois
+        campos['clipe_troca_avisada_em'] = _agora()
     s.repositorio.atualizar(musica_id, clipe_status='pronto', clipe_erro=None, clipe_gerador=gerador,
-                            clipe_pronto_em=musica.get('clipe_pronto_em') or _agora(), clipe_rodando_em=None)
+                            clipe_pronto_em=musica.get('clipe_pronto_em') or _agora(), clipe_rodando_em=None, **campos)
     # Só o mp4, a capa, o retrato e o roteiro ficam (o retrato sai aos DIAS_TROCAR_FOTOS_CLIPE: limpeza)
     shutil.rmtree(pasta / 'fotos', ignore_errors=True)
     shutil.rmtree(pasta_cenas, ignore_errors=True)
-    if not musica.get('clipe_avisado_em'):   # o clipe refeito (troca, música ajustada) não avisa de novo
+    if qual:
         try:
-            _avisar_clipe(s, musica, 'pronto')
+            _avisar_clipe(s, musica, qual)
         except Exception:
-            logger.exception(f'[MUSICA] Aviso de clipe pronto da música #{musica_id} falhou')
+            logger.exception(f'[MUSICA] Aviso de clipe pronto ({qual}) da música #{musica_id} falhou')
 
 
 def refazer_clipe(s, musica_id, manter_retrato=True) -> bool:
@@ -1525,7 +1561,8 @@ def receber_foto_clipe(s, guid, papel, arquivo, primeira):
         destino.unlink(missing_ok=True)
         if isinstance(erro, OSError) and erro.errno:
             raise   # disco cheio, permissão: problema nosso (500)
-        logger.warning(f"[MUSICA] Foto {papel} do clipe da música #{musica['id']} não abriu")
+        logger.warning(f"[MUSICA] Foto {papel} do clipe da música #{musica['id']} não abriu: "
+                       f"{type(erro).__name__}: {str(erro)[:200]}")
         raise Recusa('Não conseguimos abrir esta foto. Use uma foto em JPG ou PNG.', 422)
     return fotos_guardadas_clipe(s, musica)
 
@@ -1544,6 +1581,7 @@ def iniciar_clipe(s, guid, versao, consentimento):
               'clipe_versao': 2 if versao == 2 and len(musica.get('faixas') or []) > 1 else 1}
     if troca:
         campos['clipe_fotos_trocadas'] = 1
+        campos['clipe_troca_avisada_em'] = None   # o aviso "o clipe novo ficou pronto" sai no fim (fazer_clipe)
     if not s.repositorio.comecar_clipe(musica['id'], **campos):
         raise Recusa('O clipe já está sendo feito.', 409)
     # Fotos novas = retrato novo (e roteiro e cenas novos). "Tentar de novo com as mesmas fotos" (fotos mais velhas
@@ -1567,10 +1605,31 @@ def _fotos_mais_novas_que_o_retrato(pasta) -> bool:
     return any(f.stat().st_mtime >= feito for f in (pasta / 'fotos').glob('*.jpg'))
 
 
+def link_do_video_clipe(s, musica, link_compra, dominio, origem) -> dict | None:
+    """O vídeo explicativo de como fazer o clipe num e-mail (docs/MUSICA.md "Vídeo explicativo do clipe"):
+    {'endereco', 'id', 'capa'} — o link curto marcado `video-como-clipe-<origem>` leva à área da compra com o vídeo já
+    aberto (?como=1#clipe) e a capa é a imagem com ▶ (endereço absoluto, nunca anexo). Se o link curto falhar, o
+    link direto (id None): o e-mail nunca depende da medição. None se o idioma não tem o vídeo ou não há domínio.
+    Quem envia apaga o link se o e-mail não sair (`_apagar_link_se`)."""
+    video = idiomas.video(_idioma(musica), 'como_fazer_clipe')
+    base = links.base(dominio)
+    if not video or not base or not link_compra:
+        return None
+    destino = f"{link_compra.split('#', 1)[0]}?como=1#clipe"
+    capa = f"{base}{video['capa']}"
+    try:
+        link = s.notificador.link_video(destino, base, f'video-como-clipe-{origem}', musica['id'])
+        return {'endereco': link['endereco'], 'id': link['id'], 'capa': capa}
+    except Exception as erro:
+        logger.warning(f"[MUSICA] Link curto do vídeo do clipe ({origem}) da música #{musica['id']} falhou: {erro}")
+        return {'endereco': destino, 'id': None, 'capa': capa}
+
+
 def _avisar_clipe(s, musica, qual) -> bool:
-    """E-mail para quem comprou: 'pronto' (uma vez, clipe_avisado_em) ou 'fotos' (o clipe está esperando as fotos,
-    uma vez, clipe_lembrete_em). O link leva direto ao clipe na área da compra."""
-    marca = {'pronto': 'clipe_avisado_em', 'fotos': 'clipe_lembrete_em'}[qual]
+    """E-mail para quem comprou: 'pronto' (uma vez, clipe_avisado_em), 'troca' (o clipe com as fotos trocadas ficou
+    pronto, uma vez, clipe_troca_avisada_em) ou 'fotos' (o clipe está esperando as fotos, uma vez, clipe_lembrete_em,
+    com o vídeo de como fazer). O link leva direto ao clipe na área da compra."""
+    marca = {'pronto': 'clipe_avisado_em', 'troca': 'clipe_troca_avisada_em', 'fotos': 'clipe_lembrete_em'}[qual]
     if not s.notificador.cota_livre():
         return False
     pedido_id = musica.get('clipe_pedido_id') or musica.get('pedido_id')
@@ -1582,12 +1641,15 @@ def _avisar_clipe(s, musica, qual) -> bool:
     link = links.compra(pedido.get('guid'), pedido.get('dns_origem') or musica['dominio'], idioma) + '#clipe'
     nome = regras.primeiro_nome(pedido.get('contact_name'), respostas.get('de'))
     para = regras.para_quem(respostas, idiomas.texto(idioma, 'geral.sem_nome'))
-    convite = None
+    convite = video = None
     if qual == 'pronto':
         convite = link_outra_musica(s, musica, 'email-clipe', pedido.get('dns_origem'))
         assunto, corpo = mensagens.clipe_pronto(nome, para, link, idioma, link_outra=convite['endereco'])
+    elif qual == 'troca':
+        assunto, corpo = mensagens.clipe_trocado(nome, para, link, idioma)
     else:
-        assunto, corpo = mensagens.clipe_esperando_fotos(nome, para, link, idioma)
+        video = link_do_video_clipe(s, musica, link, pedido.get('dns_origem') or musica['dominio'], 'lembrete')
+        assunto, corpo = mensagens.clipe_esperando_fotos(nome, para, link, idioma, video=video)
     s.repositorio.atualizar(musica['id'], **{marca: _agora()})   # antes de enviar: nunca vira e-mail repetido
     try:
         s.notificador.email(musica['produto_id'], pedido.get('email') or musica['email'], assunto, corpo)
@@ -1595,20 +1657,23 @@ def _avisar_clipe(s, musica, qual) -> bool:
     except Exception:
         logger.exception(f"[MUSICA] Aviso do clipe ({qual}) da música #{musica['id']} não saiu")
         _apagar_link_se(s, convite)
+        _apagar_link_se(s, video)
         s.repositorio.atualizar(musica['id'], **{marca: None})
         return False
 
 
 def avisar_clipes_prontos(s) -> int:
-    """Manutenção: o "seu clipe ficou pronto" que não saiu na hora (cota do Gmail cheia, erro no envio) — até 2 dias."""
+    """Manutenção: o "seu clipe ficou pronto" (e o da troca de fotos) que não saiu na hora (cota do Gmail cheia, erro
+    no envio) — até 2 dias."""
     enviados = 0
-    for musica in s.repositorio.clipes_sem_aviso(2):
-        if not s.notificador.cota_livre():
-            break
-        try:
-            enviados += _avisar_clipe(s, musica, 'pronto')
-        except Exception:
-            logger.exception(f"[MUSICA] Aviso de clipe pronto da música #{musica['id']} falhou de novo")
+    for qual, musicas in (('pronto', s.repositorio.clipes_sem_aviso(2)), ('troca', s.repositorio.trocas_sem_aviso(2))):
+        for musica in musicas:
+            if not s.notificador.cota_livre():
+                return enviados
+            try:
+                enviados += _avisar_clipe(s, musica, qual)
+            except Exception:
+                logger.exception(f"[MUSICA] Aviso de clipe pronto ({qual}) da música #{musica['id']} falhou de novo")
     return enviados
 
 

@@ -159,6 +159,21 @@ class Notificador:
         link = links_curtos.criar(url_destino, 'musica_recompra', 'musica', musica_id, marca=MARCA_RECOMPRA + origem)
         return {'id': link['id'], 'endereco': links_curtos.endereco(dominio_base, link['codigo'])}
 
+    def link_video(self, url_destino, dominio_base, marca, musica_id):
+        """Link curto do vídeo explicativo num e-mail (docs/MUSICA.md "Vídeo explicativo do clipe"): a marca começa
+        por `video-`, fora dos lembretes (email-%) e da recompra (recompra-%).
+        Um link por música e marca: o reenvio do e-mail de entrega (ou outra resposta do atendimento) reaproveita o
+        que já existe — a conta é de músicas que receberam × clicaram, sem inflar com reenvios."""
+        import links_curtos
+        from database import db
+        links_curtos.endereco(dominio_base, 'teste')   # sem domínio levanta antes de gravar (o link não abriria)
+        link = db.execute_query("SELECT id, codigo FROM links_curtos WHERE ref_tipo = 'musica' AND ref_id = %s "
+                                "AND marca = %s AND url_destino = %s ORDER BY id DESC LIMIT 1",
+                                (musica_id, marca, url_destino), fetch_one=True)
+        if not link:
+            link = links_curtos.criar(url_destino, 'musica_video', 'musica', musica_id, marca=marca)
+        return {'id': link['id'], 'endereco': links_curtos.endereco(dominio_base, link['codigo'])}
+
     def apagar_link(self, link_id):
         import links_curtos
         links_curtos.apagar(link_id)

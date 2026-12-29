@@ -121,6 +121,18 @@ class RepositorioMysql:
                                   "AND clipe_pronto_em >= NOW() - INTERVAL %s DAY LIMIT 50", (dias,), fetch_all=True) or []
         return [_musica(l) for l in linhas]
 
+    def trocas_sem_aviso(self, dias):
+        """Trocas de fotos com o clipe novo pronto, começadas nos últimos `dias`, cujo e-mail "o clipe novo ficou
+        pronto" ainda não saiu. A troca que falhou volta clipe_fotos_trocadas a 0 (fica de fora). A janela é pelo
+        clipe_consentimento_em (gravado só quando ela começa o clipe ou a troca): o atualizado_em muda a cada UPDATE
+        e reabriria a janela para sempre."""
+        linhas = db.execute_query("SELECT * FROM musicas WHERE clipe_status = 'pronto' AND clipe_fotos_trocadas = 1 "
+                                  "AND clipe_avisado_em IS NOT NULL AND clipe_troca_avisada_em IS NULL "
+                                  "AND clipe_erro IS NULL AND clipe_consentimento_em >= NOW() - INTERVAL %s DAY "
+                                  "LIMIT 50",
+                                  (dias,), fetch_all=True) or []
+        return [_musica(l) for l in linhas]
+
     def clipes_esperando_fotos(self, horas):
         """Clipes animados pagos há mais de `horas` (e até 7 dias), com o e-mail da compra já enviado, que nunca
         começaram e ainda não receberam o lembrete. Pelo pedido que tem o item do clipe (o da música ou o do botão

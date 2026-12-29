@@ -82,6 +82,9 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 .clipe-foto small{display:block;color:var(--suave)}
 .clipe-autorizo{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-weight:600;cursor:pointer}
 .clipe-autorizo input{width:22px;height:22px;flex:none;accent-color:var(--cor);margin-top:2px}
+/* Vídeo explicativo (docs/MUSICA.md "Vídeo explicativo do clipe"): só um botão; o <video> nasce no toque (página leve) */
+.video-explica{margin:12px 0}
+.video-explica .botao{width:100%}
 @media (max-width:560px){ .funil{padding:0 16px 56px} .baixar{grid-template-columns:minmax(0,1fr)} .grade-agenda{grid-template-columns:minmax(0,1fr)} }
 </style>
 {% endblock %}
@@ -119,6 +122,11 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
     {% if musica.clipe_status != "pronto" or clipe_trocar %}
     <div id="clipe-form" style="display:{{ 'none' if musica.clipe_status in ('pronto', 'fazendo') else 'block' }}">
       <p>{{ t('compra.clipe_texto_para_mim') if para_mim else t('compra.clipe_texto', para=para) }}</p>
+      {% if video_como %}
+      <div class="video-explica" id="clipe-como" data-alvo="clipe" data-video="{{ video_como.video }}#t={{ video_como.inicio }}" data-poster="{{ video_como.poster }}">
+        <button class="botao secundario" type="button"><i class="ti ti-player-play" aria-hidden="true"></i> {{ t('compra.clipe_como_botao') }}</button>
+      </div>
+      {% endif %}
       {% if musica.clipe_status == "erro" %}
       <p style="color:var(--cor-forte);font-weight:600">{{ t('compra.clipe_erro') }}</p>
       {% if clipe_fotos_guardadas %}<button class="botao secundario" id="clipe-tentar" type="button"><i class="ti ti-refresh" aria-hidden="true"></i> {{ t('compra.clipe_tentar_de_novo') }}</button>{% endif %}
@@ -151,6 +159,11 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
   <section class="clipe-bloco" id="clipe-oferta">
     <h2><i class="ti ti-sparkles" aria-hidden="true"></i>{{ t('compra.clipe_oferta_titulo') }}</h2>
     <p>{{ t('compra.clipe_oferta_texto', para=para) }}</p>
+    {% if video_oferta %}
+    <div class="video-explica" id="oferta-video" data-alvo="oferta" data-video="{{ video_oferta.video }}#t={{ video_oferta.inicio }}" data-poster="{{ video_oferta.poster }}">
+      <button class="botao secundario" type="button"><i class="ti ti-player-play" aria-hidden="true"></i> {{ t('compra.oferta_video_botao') }}</button>
+    </div>
+    {% endif %}
     <a class="botao" href="{{ oferta_clipe.link }}"><i class="ti ti-movie" aria-hidden="true"></i> {{ t('compra.clipe_oferta_botao', preco=oferta_clipe.preco) }}</a>
   </section>
   {% endif %}
@@ -322,6 +335,40 @@ video{width:100%;max-height:70vh;border-radius:16px;background:#000}
 <script>
 const T = {{ textos.compra.js|tojson }};   // as frases do idioma (conteudo/<idioma>/textos.json, compra.js)
 const fmt = (texto, valores) => texto.replace(/\{(\w+)\}/g, (m, k) => k in valores ? String(valores[k]) : m);
+// Medição (o servidor não vê o que acontece no celular dela): sem await e sem nada na tela se falhar. `alvo`: video
+// (videoclipe de fotos), clipe (clipe animado) ou oferta (comprou só a música) — uc.evento_do_video.
+const URL_EVENTO = "{{ rota('api_evento_video', guid=guid) }}";
+function medir(alvo, tipo, detalhe){
+  try {
+    fetch(URL_EVENTO, {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
+                       body: JSON.stringify({alvo: alvo, tipo: tipo, detalhe: String(detalhe || "").slice(0, 280)})}).catch(() => {});
+  } catch (_) {}
+}
+medir("video", "abriu");   // no navegador: robô que só baixa o link não conta (o servidor guarda só a 1ª vez)
+// Para o erro do clipe: que aparelho e navegador (foto do iPhone, navegador do Instagram...) e que foto
+function aparelho(){
+  const ua = navigator.userAgent || "";
+  const so = (ua.match(/iPhone OS [\d_]+|iPad|Android [\d.]+|Windows NT [\d.]+|Mac OS X [\d_]+|Linux/) || ["?"])[0];
+  const nav = (ua.match(/Instagram|FBAN|FBAV|GSA|CriOS|EdgA|SamsungBrowser|Firefox|Chrome|Safari/) || ["?"])[0];
+  return `${so} · ${nav}`;
+}
+const descreverFoto = f => f ? `${f.type || "?"} · ${Math.round((f.size || 0) / 1024)} KB · ${((f.name || "").match(/\.\w+$/) || ["sem extensão"])[0]}` : "?";
+// Vídeos explicativos: o <video> só nasce no toque (os ~7 MB nunca descem com a página). `tocar` = o toque dela (o
+// navegador deixa tocar com som); sem tocar (veio do link do e-mail, ?como=1) fica parado, com a capa, sem baixar nada.
+function abrirVideo(caixa, tocar){
+  if (caixa.querySelector("video")) return;
+  const v = document.createElement("video");
+  v.controls = true; v.playsInline = true; v.setAttribute("playsinline", "");
+  v.preload = tocar ? "auto" : "none"; v.poster = caixa.dataset.poster; v.src = caixa.dataset.video;
+  v.addEventListener("play", () => medir(caixa.dataset.alvo, "como"), {once: true});
+  const b = caixa.querySelector("button"); if (b) b.remove();
+  caixa.appendChild(v);
+  if (tocar) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+}
+document.querySelectorAll(".video-explica").forEach(caixa => {
+  const b = caixa.querySelector("button");
+  if (b) b.addEventListener("click", () => abrirVideo(caixa, true));
+});
 const copiar = document.getElementById("copiar");
 if (copiar) copiar.addEventListener("click", async () => {
   const campo = document.getElementById("link-presente");
@@ -393,8 +440,11 @@ if (clipeForm) {
   const botao = document.getElementById("clipe-criar"), autorizo = document.getElementById("clipe-autorizo");
   const erroClipe = texto => { const e = document.getElementById("clipe-erro"); e.textContent = texto; e.style.display = texto ? "block" : "none"; };
   // Só mensagem nossa na tela: a do servidor (já no idioma) ou as do envio; erro cru do navegador (em inglês) vira "não deu"
-  const textoDoErro = x => x.rede ? T.clipe_sem_internet
+  // 413 = o nginx barrou a foto pelo tamanho (responde HTML, sem a nossa mensagem)
+  const textoDoErro = x => x.rede ? T.clipe_sem_internet : x.status === 413 ? T.foto_grande
     : (x.status || x.message === T.foto_grande || x.message === T.foto_nao_abre) ? x.message : T.nao_deu;
+  const comoFoi = x => x.rede ? "sem internet" : x.status ? `servidor ${x.status}` : "no celular";
+  const erroMedido = (etapa, x, f) => medir("clipe", "erro", `${etapa} · ${comoFoi(x)} · ${descreverFoto(f)} · ${aparelho()} · ${x.message || "?"}`);
   // Confere já na escolha se este aparelho abre a foto (HEIC no Chrome do computador não abre): avisa agora, em vez de
   // no "Criar". Na mesma ordem do reduzir (createImageBitmap, depois <img>); JPG/PNG pequeno que não abre ainda serve
   // (o servidor abre). `vez`: só a última escolha do espaço vale (uma foto lenta não desfaz a que veio depois).
@@ -412,6 +462,7 @@ if (clipeForm) {
     if (!abriu && !vaiComoEsta(f)) {
       delete escolhidas[papel]; campo.value = ""; espaco.classList.remove("ok");
       erroClipe(T.foto_nao_abre);
+      medir("clipe", "erro", `escolha ${papel} · não abre neste aparelho · ${descreverFoto(f)} · ${aparelho()}`);
       return;
     }
     escolhidas[papel] = f;
@@ -423,6 +474,7 @@ if (clipeForm) {
     const campo = document.getElementById("clipe-" + papel);
     campo.addEventListener("change", () => {
       const f = campo.files[0]; if (!f) return;
+      medir("clipe", "escolheu");   // o servidor guarda só a 1ª vez
       const vez = (vezes[papel] || 0) + 1; vezes[papel] = vez;
       pendentes[papel] = conferirFoto(papel, campo, f, vez).finally(() => { if (vezes[papel] === vez) delete pendentes[papel]; });
     });
@@ -440,12 +492,14 @@ if (clipeForm) {
       botao.disabled = false;
       if (document.getElementById("clipe-erro").textContent) return;   // a foto não abriu: o aviso já está na tela
     }
-    if (!escolhidas.quem_recebe) { erroClipe(T.clipe_falta_foto); return; }
-    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); return; }
+    if (!escolhidas.quem_recebe) { erroClipe(T.clipe_falta_foto); medir("clipe", "erro", `faltou a foto de quem recebe · ${aparelho()}`); return; }
+    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); medir("clipe", "erro", `faltou marcar a autorização · ${aparelho()}`); return; }
     botao.disabled = true;
     const papeis = PAPEIS.filter(p => escolhidas[p]);
+    let etapa = "envio", foto = null;
     try {
       for (const [i, papel] of papeis.entries()) {
+        etapa = `envio ${papel} ${i + 1}/${papeis.length}`; foto = escolhidas[papel];
         botao.textContent = fmt(T.clipe_enviando, {i: i + 1, n: papeis.length});
         const dados = new FormData();
         dados.append("foto", await reduzir(escolhidas[papel]), `${papel}.jpg`);
@@ -453,9 +507,11 @@ if (clipeForm) {
         dados.append("primeira", i === 0 ? "1" : "0");
         await postar(URL_FOTO_CLIPE, dados);
       }
+      etapa = "criar"; foto = null;
       await comecarClipe();
     } catch (x) {
       if (x.status === 409) { mostrarClipeFazendo(); return; }
+      erroMedido(etapa, x, foto);
       erroClipe(textoDoErro(x));
       botao.disabled = false; botao.textContent = T.clipe_criar;
     }
@@ -463,13 +519,22 @@ if (clipeForm) {
   const tentar = document.getElementById("clipe-tentar");
   if (tentar) tentar.addEventListener("click", async () => {
     erroClipe("");
-    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); autorizo.focus(); return; }
+    if (!autorizo.checked) { erroClipe(T.clipe_falta_consentimento); medir("clipe", "erro", `faltou marcar a autorização · ${aparelho()}`); autorizo.focus(); return; }
     tentar.disabled = true;
     try { await comecarClipe(); }
-    catch (x) { if (x.status === 409) { mostrarClipeFazendo(); return; } erroClipe(textoDoErro(x)); tentar.disabled = false; }
+    catch (x) { if (x.status === 409) { mostrarClipeFazendo(); return; } erroMedido("fotos guardadas", x, null); erroClipe(textoDoErro(x)); tentar.disabled = false; }
   });
   const trocar = document.getElementById("clipe-trocar");
   if (trocar) trocar.addEventListener("click", () => { clipeForm.style.display = "block"; trocar.style.display = "none"; clipeForm.scrollIntoView({behavior: "smooth", block: "start"}); });
+  {% if como_aberto %}
+  // Veio do link do e-mail (?como=1): o vídeo de como fazer já na tela, parado (na troca, o formulário abre antes)
+  const como = document.getElementById("clipe-como");
+  if (como && (clipeForm.style.display !== "none" || trocar)) {
+    if (clipeForm.style.display === "none") trocar.click();
+    abrirVideo(como, false);
+    como.scrollIntoView({block: "center"});
+  }
+  {% endif %}
 }
 function mostrarClipeFazendo(){
   const form = document.getElementById("clipe-form"); if (form) form.style.display = "none";
@@ -492,15 +557,7 @@ if (campoFotos) {
   const URL_VIDEO = "{{ rota('api_video', guid=guid) }}";
   const URL_FOTO = "{{ rota('api_foto', guid=guid) }}";
   let escolhidas = [];
-  // Medição (o servidor não vê o que acontece no celular dela): sem await e sem nada na tela se falhar.
-  const URL_EVENTO = "{{ rota('api_evento_video', guid=guid) }}";
-  function evento(tipo, detalhe){
-    try {
-      fetch(URL_EVENTO, {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
-                         body: JSON.stringify({tipo: tipo, detalhe: String(detalhe || "").slice(0, 280)})}).catch(() => {});
-    } catch (_) {}
-  }
-  evento("abriu");   // no navegador: robô que só baixa o link não conta (o servidor guarda só a 1ª vez)
+  const evento = (tipo, detalhe) => medir("video", tipo, detalhe);   // "abriu" já foi, no começo
   const caiuInternet = x => !!x.rede;   // marcado em postar: o fetch não teve resposta ("Failed to fetch", "Load failed")
   // Nada da escolha nova mexeu no servidor: as fotos guardadas de antes continuam lá, e o botão delas volta.
   function mostrarGuardadas(foiAoServidor){

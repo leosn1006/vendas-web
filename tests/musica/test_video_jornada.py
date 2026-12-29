@@ -131,7 +131,7 @@ def test_abriu_vem_do_navegador_e_a_equipe_nao_conta(cliente, s, monkeypatch):
     musica = _br(s)
     html = cliente.get('/musica/compra/g-br').get_data(as_text=True)
     assert not s.repositorio.por_id(musica['id']).get('compra_aberta_em')   # robô que só baixa o link não marca
-    assert 'evento("abriu")' in html
+    assert 'medir("video", "abriu")' in html
     monkeypatch.setattr(rotas, '_da_equipe', lambda: True)
     cliente.post('/musica/api/compra/g-br/video/evento', json={'tipo': 'abriu'})
     assert not s.repositorio.por_id(musica['id']).get('compra_aberta_em')
