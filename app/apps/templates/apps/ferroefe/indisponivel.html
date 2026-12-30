@@ -1,0 +1,14 @@
+{% extends 'apps/ferroefe/_base.html' %}
+{% block titulo %}Voltamos já · {{ app.nome }}{% endblock %}
+{% block corpo %}
+{# Catálogo vazio (musicas.json faltando ou com erro): sem as músicas o app do Bruno não abre, então avisa aqui. #}
+<section class="foto" style="min-height:100svh;--g:max(20px,5vw)">
+  <img src="{{ asset('apps/ferroefe/img/levanta-900.webp') }}" alt="">
+  <div>
+    <h1 style="font-size:clamp(32px,6vw,52px)">Estamos atualizando as músicas</h1>
+    <p style="max-width:40ch;margin-top:16px">Seu acesso continua valendo. Tente de novo em alguns minutos.</p>
+    <a class="btn" href="{{ app.prefixo }}/" style="margin-top:24px;display:inline-flex">Tentar de novo</a>
+    <p class="soft" style="margin-top:24px">Precisa de ajuda? Escreva para <a href="mailto:{{ app.email_suporte }}" style="color:inherit">{{ app.email_suporte }}</a></p>
+  </div>
+</section>
+{% endblock %}
