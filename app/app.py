@@ -457,6 +457,12 @@ def tempero():
     gravar_cookie_braco(resp, 11, contribuicao)
     return resp
 
+@app.get("/ferroefe")
+def ferroefe():
+    """Página de vendas do Ferro e Fé (docs/FERROEFE.md): produto, preço e checkout vêm do plano com o app."""
+    from apps.ferroefe.venda import landing
+    return landing()
+
 @app.get("/tempero-e")
 def tempero_e():
     from web.checkout import rastrear_visita_funil, COOKIE_MAX_AGE_FUNIL

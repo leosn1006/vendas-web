@@ -1,0 +1,15 @@
+{% extends 'apps/ferroefe/_base.html' %}
+{% block titulo %}Seu acesso venceu · {{ app.nome }}{% endblock %}
+{% block corpo %}
+<section class="foto" style="min-height:100svh;--g:max(20px,5vw)">
+  <img src="{{ asset('apps/ferroefe/img/levanta-900.webp') }}" alt="">
+  <div>
+    <h1 style="font-size:clamp(32px,6vw,52px)">Seu acesso venceu</h1>
+    <p style="max-width:40ch;margin-top:16px">Seu ano de {{ app.nome }} terminou em {{ fmt_data(expira_em) }}. Renove para voltar a treinar com as 100 músicas.</p>
+    {% if renovar %}
+    <a class="btn" href="{{ renovar }}" style="margin-top:24px;display:inline-flex">Renovar meu acesso</a>
+    {% endif %}
+    <p class="soft" style="margin-top:24px">Precisa de ajuda? Escreva para <a href="mailto:{{ app.email_suporte }}" style="color:inherit">{{ app.email_suporte }}</a></p>
+  </div>
+</section>
+{% endblock %}

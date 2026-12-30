@@ -49,9 +49,13 @@ def entrar(slug):
     auth.carregar_cliente(slug)
     if g.cliente and g.licenca:
         return redirect(_home(cfg))
+    # Cookie de sessão que não vale mais: quase sempre foi derrubada por uma entrada em outro aparelho (o cookie
+    # dura o mesmo que a sessão, e "Sair" apaga o cookie). Vale em qualquer app: a sessão é da cliente, e o
+    # limite vem dos apps de que ela tem licença (auth.limite_sessoes), não do app desta tela.
+    sessao_encerrada = bool(request.cookies.get(auth.COOKIE) and not g.cliente)
     resp = make_response(render_template(
         [f'apps/{slug}/entrar.html', 'apps/_nucleo/entrar.html'],
-        app=cfg, link_invalido=request.args.get('link') == 'invalido'))
+        app=cfg, link_invalido=request.args.get('link') == 'invalido', sessao_encerrada=sessao_encerrada))
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 
@@ -89,7 +93,7 @@ def confirmar_codigo(slug):
     if not cliente_id:
         return jsonify(ok=False, erro=msg), 400
     resp = jsonify(ok=True, destino=_home(cfg))
-    return auth.gravar_cookie(resp, auth.criar_sessao(cliente_id))
+    return auth.gravar_cookie(resp, auth.nova_sessao(cliente_id))
 
 
 @bp.get('/app/<slug>/entrar/link/<token>')
@@ -106,7 +110,11 @@ def entrar_por_link(slug, token):
             return redirect(_home(cfg))
         return redirect(f'{cfg.prefixo}/entrar?link=invalido')
     resp = redirect(_home(cfg))
-    return auth.gravar_cookie(resp, auth.criar_sessao(cliente_id))
+    return auth.gravar_cookie(resp, auth.nova_sessao(cliente_id))
+
+
+# Apps com limite de aparelhos: por quanto tempo depois do pagamento o botão da Estante entra sem código.
+ENTRADA_SEM_CODIGO_MINUTOS = 60
 
 
 @bp.get('/pedido2/<guid>/abrir-app/<slug>')
@@ -132,7 +140,15 @@ def abrir_app_da_estante(guid, slug):
     cliente = lic.buscar_cliente_por_email(pedido.get('email'))
     if not cliente or not lic.buscar_licenca(cliente['id'], slug):
         return redirect(estante)
-    if lic.pedido_criou_a_conta(cliente['id'], pedido['id'], slug):
+    sem_codigo = lic.pedido_criou_a_conta(cliente['id'], pedido['id'], slug)
+    if (sem_codigo and auth.limite_sessoes(cliente['id'])
+            and not lic.pedido_liberou_ha_pouco(pedido['id'], slug, ENTRADA_SEM_CODIGO_MINUTOS)):
+        # App com limite de aparelhos (Ferro e Fé): sem código só logo depois do pagamento (a volta do checkout).
+        # Senão, quem recebesse o e-mail de entrega ou o link da Estante num grupo entraria de novo a cada vez que
+        # fosse derrubada. Depois, aparelho novo entra pelo código, que vai para o e-mail de quem comprou. (Janela,
+        # e não "uma vez só": um antivírus de e-mail que abra o link antes dela não gasta a entrada.)
+        sem_codigo = False
+    if sem_codigo:
         # Conta nova, nascida deste pedido: entra direto (link de uso único).
         caminho = f"/entrar/link/{auth.criar_link_entrada(cliente['id'], slug)}"
     else:

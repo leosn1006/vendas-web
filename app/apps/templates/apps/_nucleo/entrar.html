@@ -18,6 +18,9 @@
 
 <h1 class="mt-8 surgir" style="--atraso:300ms">{% block chamada %}{{ app.descricao }}{% endblock %}</h1>
 
+{% if sessao_encerrada %}
+<p class="caixa-areia mt-4">Sua conta foi aberta em outro aparelho e este saiu. Para usar aqui, entre de novo com o código que mandamos no seu email.</p>
+{% endif %}
 {% if link_invalido %}
 <p class="caixa-areia mt-4">Esse link de acesso já foi usado ou venceu. Sem problema: entre com o código que mandamos no seu email.</p>
 {% endif %}

@@ -64,8 +64,7 @@ def enviar_aviso_vencimento(cfg, para: str, nome: str | None, expira_em, dias: i
         _p(saudacao, 'font-size:22px; font-weight:bold;')
         + _p(f'Passando para avisar: seu acesso ao {html.escape(cfg.nome)} vence {quando}, '
              f'no dia {datas.completa(expira_em)}.')
-        + _p('Renovando, você continua com a trilha, as receitas, a calculadora e o controle das suas vendas. '
-             'Todo o seu progresso fica guardado.')
+        + _p(html.escape(cfg.texto_renovacao))
         + _botao(cfg, 'Renovar meu acesso', link_acesso)
     )
     _enviar(cfg, para, f'Seu acesso ao {cfg.nome} vence {quando}', corpo)

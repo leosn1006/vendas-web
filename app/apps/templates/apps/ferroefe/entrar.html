@@ -1,0 +1,23 @@
+{% extends 'apps/_nucleo/entrar.html' %}
+{% block css %}
+{{ super() }}
+<style>
+  /* Tela de entrar do núcleo com o visual escuro do Ferro e Fé. */
+  :root { --fundo: #000; --cartao: #121214; --areia: #1c1c20; --linha: #2a2a30; --tinta: #fff; --suave: #a9a9b2;
+          --tomate: #3d74ff; --tomate-escuro: #2f5fd6; --tomate-claro: #1c2440; }
+  .capa-ff { position: relative; margin: -16px -16px 0; height: 260px; overflow: hidden; }
+  .capa-ff img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 40%; filter: brightness(1.4); }
+  .capa-ff::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #000 4%, transparent 70%); }
+  .capa-ff .marca { position: absolute; left: 16px; bottom: 16px; z-index: 1; display: flex; align-items: center; gap: 10px;
+                    font-weight: 800; font-size: 1.3rem; }
+  .capa-ff svg { width: 28px; height: 28px; fill: #fff; }
+  .caixa-areia { color: var(--tinta); }
+</style>
+{% endblock %}
+{% block capa %}
+<div class="capa-ff">
+  <img src="{{ asset('apps/ferroefe/img/hero-900.webp') }}" alt="">
+  <span class="marca"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M14 1h3v28h-3zM8 7h15v3H8zM2 13h3v6H2zM8 14h3v9H8zM20 14h3v9h-3zM26 13h3v6h-3z"/></svg>{{ app.nome }}</span>
+</div>
+{% endblock %}
+{% block chamada %}Treino pesado com a Palavra no fone{% endblock %}

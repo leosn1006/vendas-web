@@ -107,6 +107,18 @@ domínio oficial do app (`config.dominio`; no Fatia, `APP_FATIA_DOMINIO`) ou, va
 fica no mesmo host (o `APP_BASE_URL` do dev aponta para o site real).
 O domínio precisa estar ativo no nginx (skill `novo-dominio`) — o app é servido pelo mesmo Flask.
 
+## Limite de aparelhos (`max_sessoes`)
+
+`AppConfig.max_sessoes` (None = sem limite, como o Fatia): cada entrada nova apaga as sessões da cliente além das N
+mais novas (vencida não conta), e a tela de entrar avisa quem foi derrubada. Usado no Ferro e Fé (2,
+`docs/FERROEFE.md`). A sessão é da cliente (cookie em `/app/`), então o limite também é: `auth.limite_sessoes` usa o
+menor `max_sessoes` entre os apps de que ela tem licença (vencida conta), entre por onde entrar — senão entrar pelo
+`/app/fatia/entrar` escaparia do limite do Ferro e Fé. Com limite, a entrada sem código pela Estante só vale nos 60 min
+depois do pagamento (`ENTRADA_SEM_CODIGO_MINUTOS`), e toda entrada encerra antes a sessão que o aparelho já tinha (`auth.nova_sessao`).
+
+O token do link de entrada (`auth.token_para_url`) nunca tem trechos que o nginx bloqueia com 444 (`aws`, `wp-`,
+`dump`...; ~0,15% dos sorteados): antes, o botão "abrir meu app" desses casos não abria.
+
 ## Admin
 
 `/admin/apps` (menu "Apps das clientes", só admin): números por app, busca por e-mail, liberar

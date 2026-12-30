@@ -46,6 +46,11 @@ atribuição, nunca pago); a compra é o checkout v2 `?ref=`, vinculado a ele. V
 fora do git), servidos pelo nginx por X-Accel-Redirect (`novelas.inc` em todo bloco 443 — domínio novo precisa do
 include); publicar com `python -m novelas.publicar` dentro do container.
 
+**Ferro e Fé** (`app/apps/ferroefe/`, `docs/FERROEFE.md`): 100 músicas cristãs para treinar (estudo do Bruno), app do
+núcleo em `/app/ferroefe/` vendido por 1 ano (LB, sem NF-e), landing `/ferroefe` com 3 amostras. Músicas em
+`storage/ferroefe/` (fora do git), servidas pelo nginx por X-Accel-Redirect (`ferroefe.inc`, incluído do `novelas.inc`)
+só com sessão e licença ativa; no máximo 2 aparelhos conectados (`AppConfig.max_sessoes`).
+
 **SMS** (`app/sms/`, `docs/SMS.md`): genérico, pela Comtele; texto sem acento em 1 parte (≤ 160) com link curto
 `/m/<codigo>` (`app/links_curtos.py`, serve qualquer canal). Primeiro uso: lembretes da Música (etapas prévia e
 checkout, junto com o e-mail). No dev só envia para `SMS_DEV_PERMITIDOS`. Resultado em Admin → SMS enviados.
@@ -79,4 +84,4 @@ Hooks em `.claude/hooks/` automatizam duas dessas regras: no dev, negam por padr
 
 ## Documentação
 
-`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `PIX_CONFIRMACAO.md` (confirmação do Pix, saúde do BB, e-mail suspeito), `NOVELAS.md`, `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.
+`docs/` — `CARTAO.md` (cartão, Cielo, Silent Order Post), `CONTRIBUICAO_WEB.md`, `PLANOS.md` (produto → planos → entregáveis), `APPS.md`, `MUSICA.md`, `META_CONVERSOES.md`, `FLUXO_MENSAGENS.md`, `WEBHOOK_WHATSAPP.md`, `PLAYBOOK_SITE_VENDA_WEB.md`, `INTEGRACAO.md` (gateway WhatsApp Web), `ATENDIMENTO_EMAIL.md` (fila de e-mail, Gmail, DKIM/DMARC), `HOTMART.md` (checkout de fora do Brasil), `FERROEFE.md` (músicas cristãs para treinar), `PIX_CONFIRMACAO.md` (confirmação do Pix, saúde do BB, e-mail suspeito), `NOVELAS.md`, `SEGURANCA*.md`. SSL/certbot: `infra/certbot/README.md`.

@@ -1,0 +1,13 @@
+{% extends 'apps/ferroefe/_base.html' %}
+{% block head %}<link rel="preload" as="image" href="{{ asset('apps/ferroefe/img/hero-900.webp') }}">{% endblock %}
+{% block corpo %}
+{# Marcação da área de dentro do site do Bruno (repo gloria-play). O JS monta as telas a partir de window.FF. #}
+<div id="app" hidden><nav class="side"><button class="logo" data-sale="1"><svg viewBox="0 0 30 30"><path d="M14 1h3v28h-3zM8 7h15v3H8zM2 13h3v6H2zM8 14h3v9H8zM20 14h3v9h-3zM26 13h3v6h-3z"/></svg>{{ app.nome }}</button><div id="sn"></div><h3>Estilos</h3><div id="sl"></div></nav>
+<main class="main" id="main"></main>
+<div class="play" id="play"><button class="now" id="now"></button><div class="mid"><div class="ct"><button class="sk" data-act="prev" aria-label="Anterior"></button><button class="go" data-act="toggle"></button><button class="sk" data-act="next" aria-label="Próxima"></button></div><div class="tm"><span class="a"></span><div class="ln"><i></i></div><span class="b"></span></div></div><div class="x"><button data-act="open">Ver letra</button></div></div>
+<nav class="tabs" id="tabs"></nav></div>
+<div class="full" id="full" hidden></div><div id="say" role="status" hidden></div>
+<script>window.FF = {{ dados|tojson }}; window.FF.expira = {{ expira_em|tojson }};</script>
+<script src="{{ asset('apps/ferroefe/app.js') }}"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register({{ (app.prefixo ~ '/sw.js')|tojson }}, {scope: {{ (app.prefixo ~ '/')|tojson }}}).catch(function () {});</script>
+{% endblock %}

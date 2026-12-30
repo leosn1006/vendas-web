@@ -40,6 +40,21 @@ MSG_LICENCA_VENCIDA = 'Seu acesso venceu. Renove para continuar registrando seu 
 _EMAIL_OK = re.compile(r'^\S+@\S+\.\S+$')
 
 
+# O nginx fecha a conexão (444) de qualquer URL com estes trechos, sem diferenciar maiúscula
+# (infra/nginx/conf.d/default.conf, regras contra robôs). Token que vai em URL não pode tê-los.
+_TRECHO_BLOQUEADO_NGINX = re.compile(
+    r'wp-|wordpress|xmlrpc|wlwmanifest|config\.|aws|credentials|\.env|\.git|\.sql|\.zip|\.tar|\.gz|backup|dump',
+    re.IGNORECASE)
+
+
+def token_para_url(nbytes: int = 32) -> str:
+    """token_urlsafe que o nginx não bloqueia (~0,15% dos sorteados tinham 'aws', 'wp-'...)."""
+    while True:
+        token = secrets.token_urlsafe(nbytes)
+        if not _TRECHO_BLOQUEADO_NGINX.search(token):
+            return token
+
+
 def _segredo() -> bytes:
     return (os.getenv('SECRET_KEY') or 'troque-em-producao').encode()
 
@@ -121,11 +136,41 @@ def confirmar_codigo(email: str, codigo: str) -> tuple[int | None, str | None]:
 
 # ---------------------------------------------------------------- sessão
 
-def criar_sessao(cliente_id: int) -> str:
+def limite_sessoes(cliente_id: int) -> int | None:
+    """Aparelhos que a cliente pode ter conectados: o menor `max_sessoes` entre os apps de que ela tem licença
+    (vencida também conta). A sessão serve a todos os apps (cookie em /app/), então o limite não pode depender
+    do app pelo qual ela entrou — senão entrar pelo /app/fatia/entrar escaparia do limite do Ferro e Fé."""
+    from apps import APPS
+    limites = [APPS[l['app_slug']].max_sessoes for l in lic.listar_licencas_do_cliente(cliente_id)
+               if l['app_slug'] in APPS and APPS[l['app_slug']].max_sessoes]
+    return min(limites) if limites else None
+
+
+def criar_sessao(cliente_id: int, manter: int | None = None) -> str:
+    """Cria a sessão e devolve o token do cookie.
+
+    `manter` (AppConfig.max_sessoes): depois de criar a nova, apaga as sessões da cliente além das `manter`
+    mais novas — a nova sempre fica, e sessão vencida não ocupa vaga (sai junto). Tudo numa transação."""
     token = secrets.token_urlsafe(32)
-    db.execute_query(
-        "INSERT INTO apps_sessoes (token_hash, cliente_id, expira_em) VALUES (%s, %s, %s)",
-        (_hash(f'sessao:{token}'), cliente_id, datas.agora() + datetime.timedelta(days=SESSAO_DIAS)))
+    novo_hash = _hash(f'sessao:{token}')
+    agora = datas.agora()
+    with db.get_cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO apps_sessoes (token_hash, cliente_id, expira_em) VALUES (%s, %s, %s)",
+            (novo_hash, cliente_id, agora + datetime.timedelta(days=SESSAO_DIAS)))
+        if manter:
+            # criado_em tem resolução de segundo: a nova fica de fora da ordenação e nunca é apagada.
+            cursor.execute(
+                "SELECT token_hash FROM apps_sessoes "
+                "WHERE cliente_id = %s AND token_hash <> %s AND expira_em > %s ORDER BY criado_em DESC",
+                (cliente_id, novo_hash, agora))
+            sobram = [l['token_hash'] for l in cursor.fetchall()][max(0, manter - 1):]
+            cursor.execute("DELETE FROM apps_sessoes WHERE cliente_id = %s AND expira_em <= %s",
+                           (cliente_id, agora))
+            if sobram:
+                cursor.execute(
+                    f"DELETE FROM apps_sessoes WHERE token_hash IN ({', '.join(['%s'] * len(sobram))})",
+                    tuple(sobram))
     return token
 
 
@@ -136,6 +181,14 @@ def cliente_da_sessao(token: str | None):
         "SELECT c.id, c.email, c.nome FROM apps_sessoes s JOIN apps_clientes c ON c.id = s.cliente_id "
         "WHERE s.token_hash = %s AND s.expira_em > %s",
         (_hash(f'sessao:{token}'), datas.agora()), fetch_one=True)
+
+
+def nova_sessao(cliente_id: int) -> str:
+    """Entrada (código ou link): encerra a sessão que este aparelho já tinha e cria a nova, dentro do limite de
+    aparelhos da cliente. Sem encerrar, entrar de novo no mesmo celular deixaria a sessão antiga ocupando uma vaga
+    e derrubaria o outro aparelho dela."""
+    encerrar_sessao(request.cookies.get(COOKIE))
+    return criar_sessao(cliente_id, manter=limite_sessoes(cliente_id))
 
 
 def encerrar_sessao(token: str | None) -> None:
@@ -158,7 +211,7 @@ def apagar_cookie(resp):
 
 def criar_link_entrada(cliente_id: int, slug: str, minutos: int = LINK_MINUTOS_PADRAO) -> str:
     """Token de uso único para entrar já logada (Estante 2, checkout, link mandado pelo atendimento)."""
-    token = secrets.token_urlsafe(32)
+    token = token_para_url(32)
     db.execute_query(
         "INSERT INTO apps_links_entrada (token_hash, cliente_id, app_slug, expira_em) VALUES (%s, %s, %s, %s)",
         (_hash(f'link:{token}'), cliente_id, slug, datas.agora() + datetime.timedelta(minutes=minutos)))
@@ -208,6 +261,38 @@ def carregar_cliente(slug: str) -> None:
     g.cliente = cliente_da_sessao(request.cookies.get(COOKIE))
     g.licenca = lic.buscar_licenca(g.cliente['id'], slug) if g.cliente else None
     g.ativa = lic.licenca_ativa(g.licenca)
+
+
+# Mídia (áudio, letra): o player pede o mesmo arquivo em vários pedaços (Range). Conferir sessão + licença no
+# banco a cada pedaço é desperdício: a resposta fica 60 s na memória do processo. Sessão derrubada ou licença
+# vencida passam a valer em até 60 s. Sem escrita (não chama registrar_acesso) e sem redirect.
+MIDIA_CACHE_SEGUNDOS = 60
+_CACHE_MIDIA: dict = {}   # (hash da sessão, slug) → (status, quando)
+
+
+def status_midia(slug: str) -> int:
+    """200 = pode tocar; 401 = sem sessão (entrar de novo); 403 = sem licença ou vencida."""
+    import time
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return 401
+    chave = (_hash(f'sessao:{token}'), slug)
+    agora = time.monotonic()
+    guardado = _CACHE_MIDIA.get(chave)
+    if guardado and agora - guardado[1] < MIDIA_CACHE_SEGUNDOS:
+        return guardado[0]
+    cliente = cliente_da_sessao(token)
+    if not cliente:
+        status = 401
+    else:
+        status = 200 if lic.licenca_ativa(lic.buscar_licenca(cliente['id'], slug)) else 403
+    # Só o "pode" fica guardado: um 401/403 guardado faria quem acabou de renovar (ou de entrar de novo)
+    # ficar sem som por até um minuto, e o player recarregaria a tela em laço.
+    if status == 200:
+        if len(_CACHE_MIDIA) > 5000:
+            _CACHE_MIDIA.clear()
+        _CACHE_MIDIA[chave] = (status, agora)
+    return status
 
 
 def pagina(cfg):

@@ -765,6 +765,8 @@ services:
       - ./static:/usr/share/nginx/static:ro
       # Capítulos das novelas: só por X-Accel-Redirect do app (location interna /_novelas/, docs/NOVELAS.md)
       - ./storage/novelas:/usr/share/nginx/novelas:ro
+      # Músicas do Ferro e Fé: só por X-Accel-Redirect do app (location interna /_ferroefe/, docs/FERROEFE.md)
+      - ./storage/ferroefe:/usr/share/nginx/ferroefe:ro
       - ./infra/certbot/www:/var/www/certbot:ro
       - ./infra/certbot/conf:/etc/letsencrypt:ro
     networks:

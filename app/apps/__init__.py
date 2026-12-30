@@ -10,7 +10,7 @@ import logging
 from apps._nucleo.config_base import AppConfig
 
 # Módulos dos apps ativos (apps.<nome>).
-_MODULOS = ['fatia']
+_MODULOS = ['fatia', 'ferroefe']
 
 APPS: dict[str, AppConfig] = {}
 for _nome in _MODULOS:

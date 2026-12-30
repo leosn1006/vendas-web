@@ -185,6 +185,14 @@ def produto_de_origem(cliente_id: int, slug: str) -> int | None:
     return linha['produto_id'] if linha else None
 
 
+def pedido_liberou_ha_pouco(pedido_id: int, slug: str, minutos: int) -> bool:
+    """Se a licença deste app foi liberada por este pedido há no máximo `minutos` (a hora vem do banco nos dois
+    lados da conta, sem depender do fuso do app)."""
+    return bool(db.execute_query(
+        "SELECT 1 FROM apps_licenca_pedidos WHERE pedido_id = %s AND app_slug = %s "
+        "AND criado_em >= NOW() - INTERVAL %s MINUTE", (pedido_id, slug, int(minutos)), fetch_one=True))
+
+
 def pedido_criou_a_conta(cliente_id: int, pedido_id: int, slug: str) -> bool:
     """True se este pedido foi o que CRIOU a conta da cliente: liberou a primeira licença dela (neste
     app, sem licença anterior), ela não tem licença de outro app nem ajuste manual.

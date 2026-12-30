@@ -12,3 +12,6 @@ location /_novelas/ {
     charset_types text/vtt;
     add_header Cache-Control "private, max-age=3600";
 }
+
+# Ferro e Fé: mesma ideia, incluída daqui para valer em todo bloco 443 sem include novo.
+include /etc/nginx/conf.d/ferroefe.inc;

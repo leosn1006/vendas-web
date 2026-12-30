@@ -30,6 +30,15 @@ class AppConfig:
     # Ícones do PWA, relativos a /static/ (192 e 512 px).
     icone_192: str = ''
     icone_512: str = ''
+    # Aparelhos conectados ao mesmo tempo (None = sem limite, como o Fatia). Cada entrada nova derruba as
+    # sessões mais antigas da cliente além deste número; para voltar, a derrubada pede o código, que vai para
+    # o e-mail de quem comprou — o acesso não circula num grupo. A sessão é da cliente, não do app (o cookie
+    # vale para /app/): o limite aplicado é o menor entre os apps de que ela tem licença, entre por onde entrar.
+    max_sessoes: int | None = None
+    # Frase do e-mail de aviso de vencimento (7 dias e 1 dia antes), depois de "seu acesso vence em...".
+    # O botão do aviso leva para <prefixo>/acesso: todo app precisa dessa rota.
+    texto_renovacao: str = ('Renovando, você continua com a trilha, as receitas, a calculadora e o controle das '
+                            'suas vendas. Todo o seu progresso fica guardado.')
 
     @property
     def prefixo(self) -> str:
