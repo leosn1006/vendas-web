@@ -450,6 +450,7 @@ function desenhar(){
   passo.classList.remove("entrar"); void passo.offsetWidth; passo.classList.add("entrar");
   ligar(p, passo);
   guardar();
+  avisarFolha(p.chave);
 }
 
 function ligar(p, passo){
@@ -591,15 +592,17 @@ async function enviar(){
   const corpo = {...respostas, de: contato.de, pessoas, lembrancas: lembrancas.trim()};
   el("tituloEnviando").textContent = ehEu() ? T.escrevendo_eu : personalizar(T.escrevendo_de);
   el("quiz").style.display = "none"; el("enviando").style.display = "block"; window.scrollTo({top: 0});
+  avisarFolha("escrevendo");
   try {
     const r = await fetch(URL_CRIAR, {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({respostas: corpo, email: contato.email, whatsapp: contato.whatsapp, turnstile: tokenRobo})});
     const dados = await r.json();
     if (!r.ok) throw new Error(dados.erro || T.erro_generico);
     esquecer();
-    location.href = dados.link;
+    location.href = dados.link + (NA_FOLHA ? "?video=1" : "");
   } catch (e) {
     el("enviando").style.display = "none"; el("quiz").style.display = "block";
+    avisarFolha("contato");
     mostrarErro(e.message || T.sem_conexao);
   }
 }

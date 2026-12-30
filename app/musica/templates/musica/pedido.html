@@ -84,8 +84,10 @@ details.letra-dobra summary{cursor:pointer;font-weight:700}
 {% block script %}
 <script>
 const BASE = "{{ rota('api_ver', token=token) }}";
-const URL_CRIAR = "{{ rota('criar') }}";
+const URL_CRIAR = "{{ rota('criar') }}" + (NA_FOLHA ? "?video=1" : "");
 const T = {{ textos.previa.js|tojson }};   // as frases do idioma (conteudo/<idioma>/textos.json, previa.js)
+// Na folha do vídeo, o aviso repete a promessa que a apresentadora acabou de fazer (vídeo 7).
+const AVISO_NA_FOLHA = "A prévia é de graça. Se você amar, a música completa sai por <strong>R$ 19,90</strong>. Só paga se gostar.";
 // Troca as {marcas} de uma frase de T (por função: um "$" no nome ou no título não vira padrão do replace).
 // "fmt", não "f": um loop com uma variável f tapava a função (bug pego no code review de 18/11/2026).
 const fmt = (texto, valores) => texto.replace(/\{(\w+)\}/g, (m, k) => k in valores ? String(valores[k]) : m);
@@ -130,7 +132,7 @@ function telaEspera(p){
 }
 
 function desenhar(p){
-  if (p.link_musica) { location.href = p.link_musica; return; }
+  if (p.link_musica) { (NA_FOLHA ? window.parent : window).location.href = p.link_musica; return; }
   const tela = el("tela");
   tela.classList.remove("entrar"); void tela.offsetWidth; tela.classList.add("entrar");
 
@@ -151,7 +153,7 @@ function desenhar(p){
       </article>
       ${T.aviso_preco ? `<div class="aviso-preco">
         <p class="titulo-aviso"><i class="ti ti-gift" aria-hidden="true"></i>${T.aviso_preco_titulo}</p>
-        <p>${T.aviso_preco}</p>
+        <p>${NA_FOLHA ? AVISO_NA_FOLHA : T.aviso_preco}</p>
       </div>` : ""}
       <div class="botoes">
         <button class="botao" id="gerar">${T.criar_musica} <i class="ti ti-arrow-right" aria-hidden="true"></i></button>
@@ -216,7 +218,7 @@ function desenhar(p){
     tela.innerHTML = `<div class="aviso"><i class="ti ti-mood-sad" aria-hidden="true"></i>
       <h1>${T.erro_letra}</h1>
       <p class="suave">${T.erro_letra_sub}</p>
-      <a class="botao" href="${URL_CRIAR}">${T.tentar_de_novo}</a></div>`;
+      <a class="botao" href="${URL_CRIAR}" target="_self">${T.tentar_de_novo}</a></div>`;
 
   } else if (p.status === "erro") {
     etapa(2, T.etapa_musica);
@@ -224,6 +226,7 @@ function desenhar(p){
       <h1>${T.erro_musica}</h1>
       <p class="suave">${T.erro_musica_sub}</p></div>`;
   }
+  avisarFolha(p.status, {token: "{{ token }}", para: p.para, titulo: p.titulo, letra: p.letra});
 }
 
 // Exemplo do clipe animado no cartão do plano: o vídeo (sem som, em loop) só baixa quando o cartão aparece na tela e

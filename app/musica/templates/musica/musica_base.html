@@ -16,6 +16,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+{# ?video=1: esta página está na folha que sobe por cima do vídeo (video.html). Links saem da folha, não ficam nela. #}
+{% set na_folha = request.args.get('video') == '1' %}
+{% if na_folha %}<base target="_top">{% endif %}
 {# Conversão do Google Ads: pelo fluxo do sistema (GCLID do pedido → planilha), não por tag na página. #}
 <style>
 /* Tokens (tema escuro sempre). Cantos: botões = pílula; fotos e blocos = 20px; campos = 14px. */
@@ -76,9 +79,14 @@ audio{width:100%;margin:8px 0}
 // viu 41, recusou e foi ao checkout 42, aceitou 43, fechou e depois foi ao checkout 44. No quiz, a etapa é a posição
 // fixa da pergunta (desde 25/10/2026).
 // sendBeacon sobrevive à troca de página; falha aqui nunca atrapalha o funil.
+// Na folha do vídeo (video.html): avisa a página de fora qual tela apareceu; ela toca o vídeo daquela tela antes.
+const NA_FOLHA = {{ 'true' if na_folha else 'false' }} && window.parent !== window;
+function avisarFolha(tela, dados){ try { if (NA_FOLHA) window.parent.telaDoFunil(tela, dados); } catch (e) {} }
 function etapaFunil(n, nome){
+  // Na folha, quem registra é a página do vídeo (na hora em que a tela aparece de verdade para a pessoa).
+  if (NA_FOLHA) { try { window.parent.etapaDaFolha(n, nome); } catch (e) {} return; }
   try {
-    const body = JSON.stringify({produto_id: {{ produto_id|int }}, pagina: "{{ idioma_cfg.pagina_analytics }}", etapa: n, nome: nome});
+    const body = JSON.stringify({produto_id: {{ produto_id|int }}, pagina: "{{ pagina_analytics or idioma_cfg.pagina_analytics }}", etapa: n, nome: nome});
     if (!(navigator.sendBeacon && navigator.sendBeacon("/api/v1/quiz/progresso", new Blob([body], {type: "application/json"}))))
       fetch("/api/v1/quiz/progresso", {method: "POST", headers: {"Content-Type": "application/json"}, body, keepalive: true}).catch(() => {});
   } catch (e) {}
@@ -86,6 +94,27 @@ function etapaFunil(n, nome){
 </script>
 <script src="{{ url_for('musica.static', filename='player.js') }}" defer></script>
 {% block estilo %}{% endblock %}
+{% if na_folha %}<style>
+/* Dentro da folha do vídeo: sem o topo da página, e as perguntas mais juntas (a altura é menor). */
+html{scroll-behavior:auto}
+body{background:var(--fundo)}
+.funil-topo,.trilha{display:none}
+.funil{padding-top:6px;padding-bottom:32px}
+.status{margin:8px 0 8px}
+.progresso{margin-bottom:22px}
+.passo h2{font-size:1.65rem}
+.opcoes{margin-top:18px}
+.espera{padding:8px 0}.disco{width:130px;height:130px;margin:4px auto 22px}
+.tela h1{font-size:1.75rem}
+.ultima{padding:10px}.ultima .oferta{padding:14px 16px;max-height:calc(100dvh - 20px)}
+.ultima .selo{padding:4px 12px;margin-bottom:6px}.ultima .fechar{top:2px;right:2px}
+.ultima h2{font-size:1.25rem;padding:0 26px}.ultima .preco{font-size:2.1rem;margin:2px 0}.ultima .inclui{margin:10px 0 12px;font-size:.98rem}
+.ultima p.suave{margin-bottom:0!important}.ultima .botao{min-height:52px;padding:12px 18px}.ultima .botao.secundario{margin-top:8px!important}
+.escrita .status,.escrita .progresso{display:none}
+.escrita .espera{padding:0}.escrita .disco{width:130px;height:130px;margin:-22px auto -16px;scale:.58}
+.escrita .enviando{padding:14px 0 0}
+.escrita .espera h1,.escrita .enviando h2{font-size:1.5rem;margin-bottom:6px}
+</style>{% endif %}
 </head>
 <body>
 {% block pagina %}

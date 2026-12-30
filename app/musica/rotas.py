@@ -399,6 +399,23 @@ def criar():
     return _com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id))
 
 
+@bp.get('/v2')
+def video():
+    """O funil em vídeo (só no Brasil): a apresentadora fala e, quando ela termina, a pergunta sobe por cima do vídeo.
+    O quiz e a prévia são os mesmos de sempre (/criar e /p/<token> com ?video=1, dentro da folha); aqui só muda a
+    casca. ?m=<token>: volta para a música já começada (a página recarregou). docs/MUSICA_VIDEO.md."""
+    if not _produto() or _idioma() != idiomas.IDIOMA_PADRAO:
+        return _nao_encontrada()
+    token = request.args.get('m') or ''
+    musica = _musica_do_token(token) if re.fullmatch(r'[0-9a-f]{32}', token) else None
+    if musica and musica['liberada_em']:
+        return redirect(_rota('pagina_presente', token=token))
+    pedido_id = _rascunho_do_funil()
+    resposta = make_response(render_template('musica/video.html', token=token if musica else '',
+                                             pagina_analytics='musica-video'))
+    return _com_cookie_do_funil(resposta, pedido_id)
+
+
 @bp.get('/p/<token>')
 def pagina_previa(token):
     """Letra, espera e prévia (o funil depois do quiz). Música já comprada vai para a página do presente."""

@@ -2029,9 +2029,19 @@ _DEPOIS_DA_PREVIA = {
     },
 }
 _DEPOIS_DA_PREVIA['musica-mx'] = _DEPOIS_DA_PREVIA['musica-v2']   # a Música do México: as mesmas etapas
+_DEPOIS_DA_PREVIA['musica-video'] = _DEPOIS_DA_PREVIA['musica-v2']   # o funil em vídeo (/musica/v2)
+# Funil em vídeo: as etapas do vídeo de abertura vêm antes do quiz, que por isso vai de 11 a 19 (10 + a posição).
+_ETAPAS_MUSICA_VIDEO = {
+    0: 'Abriu a página', 1: 'Deu o play', 2: 'Viu metade da abertura', 3: 'Viu a abertura inteira',
+    4: 'Tocou em "Quero ver como é fácil"',
+    **{10 + n: nome for n, nome in _ETAPAS_MUSICA.items() if n <= 9},
+    20: 'Vídeo do preço (letra pronta)', 21: 'Viu a letra', 29: 'Vídeo "ficou pronta"', 30: 'Ouviu a prévia',
+    **{n: nome for n, nome in _ETAPAS_MUSICA.items() if n >= 40},
+}
 _ETAPAS_QUIZ = {
     'musica-v2': _ETAPAS_MUSICA,
     'musica-mx': _ETAPAS_MUSICA,
+    'musica-video': _ETAPAS_MUSICA_VIDEO,
     'fatia2-e': [
         'Abriu a página', 'Sua situação', 'Seu sonho', 'Dias por semana',
         'O que você já tentou', 'O que te trava', 'Sua experiência', 'Uma possibilidade',
@@ -2053,7 +2063,8 @@ _ETAPAS_QUIZ = {
 # Música: 40 = checkout direto; 42 = recusou o popup e foi; 43 = aceitou; 44 = fechou o popup e depois foi
 # (41 = viu o popup e saiu: abandono).
 _ETAPAS_CHECKOUT_QUIZ = {'fatia2-e': {17, 19, 20, 21}, 'fatia1-e': {2, 4, 5, 6},
-                         'musica-v2': {40, 42, 43, 44}, 'musica-mx': {40, 42, 43, 44}}
+                         'musica-v2': {40, 42, 43, 44}, 'musica-mx': {40, 42, 43, 44},
+                         'musica-video': {40, 42, 43, 44}}
 
 # Teste A/B das landings: por página, visitas, quem foi ao checkout, pagos e receita, com os pagos
 # separados por plano (pedido sem plano = de antes dos planos = plano padrão).
