@@ -6,6 +6,7 @@ A visita entra no funil do site como as outras landings (rascunho 1004 + cookie 
 checkout v1 (/pay/<produto>?plano=) leva o clique do anúncio até a venda.
 """
 import logging
+import unicodedata
 
 from flask import make_response, render_template, request
 
@@ -24,8 +25,33 @@ ESTILOS = [
     ('Rock', 'Guitarra pesada e refrão forte', 'barra'),
     ('Épico de guerra', 'Tambor de guerra e coral', 'leao2'),
 ]
-# Capas das 3 amostras (as mesmas que o app usa para essas músicas).
-_CAPA_AMOSTRA = {'inabalavel': 'boxe', 'asas-de-aguia': 'aguia', 'debora': 'perfil'}
+# Capas das amostras (as músicas dos anúncios no ar; no app, Cadeia Quebrada também usa 'fumaca'). Amostra nova sem
+# capa aqui fica com a capa do estilo dela: trocar conteudo.AMOSTRAS basta para a página continuar inteira.
+_CAPA_AMOSTRA = {'mil-cairao': 'culto', 'quem-contra-nos': 'fumaca', 'cadeia-quebrada': 'boxe'}
+_CAPA_ESTILO = {nome: capa for nome, _, capa in ESTILOS}
+
+
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize('NFKD', texto or '').encode('ascii', 'ignore').decode().lower()
+
+
+def _trecho(k: str, titulo: str) -> list[str]:
+    """3 linhas da letra para o celular desenhado: a 1ª linha com o nome da música (o refrão) e as 2 seguintes;
+    sem ela, as 3 primeiras."""
+    linhas = [l[1] for l in conteudo.letra(k) if len(l) > 1 and l[1]]
+    nome = _sem_acento(titulo)
+    i = next((j for j, l in enumerate(linhas) if nome and nome in _sem_acento(l)), 0)
+    return linhas[i:i + 3] if len(linhas) >= i + 3 else linhas[:3]
+
+
+def _destaque(amostras: list[dict]) -> dict | None:
+    """A amostra da seção "Toda letra nasce de um versículo": a primeira que tem versículo no palavras.json."""
+    versiculos = {p.get('t'): p for p in conteudo.palavras() if isinstance(p, dict)}
+    for m in amostras:
+        p = versiculos.get(m['t'])
+        if p and p.get('v'):
+            return {**m, 'versiculo': p['v'], 'trecho': _trecho(m['k'], m['t'])}
+    return None
 
 
 def _preco_br(valor) -> str:
@@ -64,7 +90,7 @@ def landing():
     for m in musicas:
         contagem[m['e']] = contagem.get(m['e'], 0) + 1
     estilos = [{'nome': n, 'frase': f, 'capa': c, 'total': contagem.get(n, 0)} for n, f, c in ESTILOS]
-    amostras = [{**m, 'capa': _CAPA_AMOSTRA.get(m['k'], 'boxe')} for m in conteudo.amostras()]
+    amostras = [{**m, 'capa': _CAPA_AMOSTRA.get(m['k']) or _CAPA_ESTILO.get(m['e'], 'boxe')} for m in conteudo.amostras()]
 
     pedido_id = None
     if plano:
@@ -75,7 +101,7 @@ def landing():
             logger.error(f"[FERROEFE] Erro ao registrar a visita no funil: {e}")
 
     resp = make_response(render_template(
-        'ferroefe.html', app=CONFIG, plano=plano, estilos=estilos, amostras=amostras,
+        'ferroefe.html', app=CONFIG, plano=plano, estilos=estilos, amostras=amostras, destaque=_destaque(amostras),
         total_musicas=len(musicas) or 100, link_entrar=_link_entrar()))
     if pedido_id:
         from web.checkout import COOKIE_MAX_AGE_FUNIL

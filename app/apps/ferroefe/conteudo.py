@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 PASTA = Path(os.getenv('FERROEFE_PASTA', '/app/storage/ferroefe'))
 
 # As 3 músicas grátis da página de vendas (README do Bruno).
-AMOSTRAS = ('inabalavel', 'asas-de-aguia', 'debora')
+AMOSTRAS = ('mil-cairao', 'quem-contra-nos', 'cadeia-quebrada')
 
 # Nome de estilo que não combina com o público cristão (decisão de 30/12/2026): o som fica, o nome muda.
 _ESTILO_RENOMEADO = {'Épico viking': 'Épico de guerra'}

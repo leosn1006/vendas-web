@@ -11,7 +11,7 @@ lsnlivros.com.br).
 ## Caminho da cliente
 
 1. **Landing** `/ferroefe` (`apps/ferroefe/venda.py`, template `ferroefe.html`): 3 músicas grátis tocam na própria
-   página (Inabalável, Asas de Águia, Débora), o preço e o botão saem do plano à venda que tem o app como item. A
+   página (Mil Cairão, Quem Contra Nós, Cadeia Quebrada: as dos anúncios; trocar só em `conteudo.AMOSTRAS` — a seção do versículo usa a primeira amostra com versículo no `palavras.json`, e amostra sem capa em `venda._CAPA_AMOSTRA` fica com a capa do estilo), o preço e o botão saem do plano à venda que tem o app como item. A
    visita entra no funil do site (rascunho 1004 + cookie `pedido_web_<produto>`), e o checkout leva o clique do anúncio.
    Sem plano cadastrado, a página abre sem preço nem botão.
 2. **Checkout** `/pay/<produto>` (plano padrão) → pagou → `/pedido2/<guid>/abrir-app/ferroefe` → entra **já logada**

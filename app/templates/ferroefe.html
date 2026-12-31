@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 {#- Página de vendas do Ferro e Fé: a parte "venda" do site do Bruno (repo gloria-play), visual aprovado por ele.
     Mudanças: nome, "épico de guerra", preço e checkout do plano, 1 ano de acesso, 3 amostras tocando aqui
-    mesmo (sem as 100 letras na página). Lógica em apps/ferroefe/venda.py. -#}
+    mesmo (sem as 100 letras na página). Lógica em apps/ferroefe/venda.py.
+    31/12/2026 (Bruno): poucas visitas chegavam ao checkout. Título igual ao do anúncio, músicas dos
+    anúncios na 1ª tela, preço logo depois dos estilos e barra de compra sempre visível. -#}
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{{ app.nome }}: música cristã para treinar</title>
 <meta name="description" content="{{ total_musicas }} músicas cristãs de trap, eletrônico, louvor animado, rock e épico de guerra, feitas para a academia. Cada letra vem de um versículo.">
@@ -14,7 +16,11 @@
 <link rel="stylesheet" href="{{ asset('apps/ferroefe/ff.css') }}">
 <style>
   /* Player das amostras (só nesta página). */
-  .amostra-bar{position:fixed;left:12px;right:12px;bottom:12px;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:#1c1c20;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+  /* Barra de baixo: a oferta, sempre visível; tocando uma amostra, a oferta dá lugar à música e o botão fica. */
+  .amostra-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:12px;padding:12px max(18px,5vw) max(12px,env(safe-area-inset-bottom));background:#17171a;border-top:1px solid #2a2a30}
+  .amostra-bar .oferta{flex:1;min-width:0}
+  body.tocando .amostra-bar .oferta,body:not(.tocando) .amostra-bar .som{display:none}
+  .compra{background:#39ff6a;color:#04140a}
   .amostra-bar[hidden]{display:none}
   .amostra-bar img{width:48px;height:48px;border-radius:6px;object-fit:cover;flex:none}
   .amostra-bar .ti{flex:1;min-width:0}
@@ -26,40 +32,51 @@
   .amostra-bar .pb svg,.row .pb svg{width:22px;height:22px;fill:#fff}
   .amostra-bar .btn{flex:none}
   .row .pb{width:40px;height:40px;border:0;cursor:pointer}
-  .amostra-bar .curto{display:none}
-  @media(max-width:620px){.amostra-bar .btn{padding:9px 16px}.amostra-bar .longo{display:none}.amostra-bar .curto{display:inline}}
+  .amostra-bar .btn{padding:12px 20px}
   /* A barra da amostra não pode cobrir o fim da página (FAQ, rodapé). */
-  body.tocando footer{padding-bottom:120px}
+  footer{padding-bottom:130px}
+  /* Abertura com as amostras dentro. */
+  .hero{min-height:0;padding-bottom:28px}
+  .ouvir{width:100%;background:rgba(20,20,23,.94);border-radius:16px;padding:14px 14px 8px;display:grid;gap:2px;scroll-margin:90px}
+  .ouvir .cab{font-size:16px;letter-spacing:0;padding:0 0 6px}
+  .ouvir .row{grid-template-columns:46px minmax(0,1fr) 44px;padding:6px 0;gap:12px}
+  .ouvir .row .ti small{display:block}
+  .ouvir .row .pb{width:44px;height:44px}
+  .tem{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:18px}
+  .tem li{padding-left:28px;position:relative}
+  .tem li::before{content:"";position:absolute;left:3px;top:6px;width:13px;height:7px;border:solid #39ff6a;border-width:0 0 3px 3px;rotate:-45deg}
+  .sec{padding-top:44px;padding-bottom:44px}
+  @media(min-width:821px){.hero{min-height:min(820px,94svh);padding-bottom:110px}}
+  @media(max-width:820px){.hero{padding-top:min(250px,29svh)}.hero>img{height:62%;object-position:50% 30%}.hero::after{background:linear-gradient(0deg,#000 40%,rgba(0,0,0,.35) 66%,transparent 84%)}}
   a.btn{display:inline-flex;align-items:center;text-decoration:none}
 </style>
 </head><body>
 <div id="venda">
 <header class="top"><div class="logo"><svg viewBox="0 0 30 30"><path d="M14 1h3v28h-3zM8 7h15v3H8zM2 13h3v6H2zM8 14h3v9H8zM20 14h3v9h-3zM26 13h3v6h-3z"/></svg>{{ app.nome }}</div><a class="btn g" href="{{ link_entrar }}">Entrar</a></header>
-<section class="hero"><img src="{{ asset('apps/ferroefe/img/hero-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/hero-900.webp') }} 900w, {{ asset('apps/ferroefe/img/hero-1800.webp') }} 1800w" sizes="100vw" fetchpriority="high" alt="Homem forte segurando uma barra carregada, em academia escura"><div><h1>Treino pesado com a Palavra no fone</h1><p>{{ total_musicas }} músicas cristãs de trap, eletrônico, louvor animado, rock e épico de guerra, feitas para a academia. Cada letra vem de um versículo.</p><div class="acts"><button class="btn" data-to="amostras">Ouvir 3 músicas grátis</button>{% if plano %}<button class="btn g" data-to="preco">Ver o preço</button>{% endif %}</div></div></section>
+<section class="hero"><img src="{{ asset('apps/ferroefe/img/hero-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/hero-900.webp') }} 900w, {{ asset('apps/ferroefe/img/hero-1800.webp') }} 1800w" sizes="100vw" fetchpriority="high" alt="Homem forte segurando uma barra carregada, em academia escura"><div><h1>Músicas gospel para treinar</h1><p>{{ total_musicas }} músicas de trap, eletrônico, rock e louvor animado. Toda letra vem da Bíblia.</p>
+{%- if amostras %}<div class="ouvir" id="amostras"><h2 class="cab">Ouça agora, é grátis</h2>
+{%- for m in amostras %}
+<div class="row" data-amostra="{{ m.k }}" data-v="{{ m.ver }}" role="button" tabindex="0" data-t="{{ m.t }}" data-r="{{ m.r }}" data-capa="{{ asset('apps/ferroefe/img/' ~ m.capa ~ '.webp') }}"><div class="cv"><img src="{{ asset('apps/ferroefe/img/' ~ m.capa ~ '.webp') }}" alt=""></div><div class="ti"><b class="cut">{{ m.t }}</b><small class="cut">{{ m.e }} · {{ m.r }}</small></div><span class="pb" aria-label="Tocar {{ m.t }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></span></div>
+{%- endfor %}
+</div>{% endif %}</div></section>
 <section class="sec"><h2>Tem o seu estilo</h2><p>Você escolhe o som. A letra é sempre com base na Bíblia.</p><div class="wall" id="wall">
 {%- for e in estilos %}<button class="card" data-to="amostras"><div class="cv t"><img src="{{ asset('apps/ferroefe/img/' ~ e.capa ~ '.webp') }}" alt="" loading="lazy"><span>{{ e.nome }}</span><div class="pb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></div></div><small style="margin-top:10px">{{ e.frase }}{% if e.total %}. {{ e.total }} músicas{% endif %}</small></button>{% endfor -%}
 </div></section>
-{% if amostras %}
-<section class="sec" id="amostras"><h2>Ouça 3 músicas grátis</h2><p>Coloque o fone e escute como ficou. As outras {{ total_musicas - amostras|length }} estão lá dentro.</p>
-{%- for m in amostras %}
-<div class="row" data-amostra="{{ m.k }}" data-v="{{ m.ver }}" role="button" tabindex="0" data-t="{{ m.t }}" data-r="{{ m.r }}" data-capa="{{ asset('apps/ferroefe/img/' ~ m.capa ~ '.webp') }}"><span class="n">{{ loop.index }}</span><div class="cv"><img src="{{ asset('apps/ferroefe/img/' ~ m.capa ~ '.webp') }}" alt="" loading="lazy"></div><div class="ti"><b class="cut">{{ m.t }}</b><small class="cut">{{ m.e }} · {{ m.r }}</small></div><span class="r cut">{{ m.e }} · {{ m.r }}</span><span class="pb" aria-label="Tocar {{ m.t }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></span><span class="d">{{ (m.d // 60) }}:{{ '%02d' % (m.d % 60) }}</span></div>
-{%- endfor %}
-</section>
-{% endif %}
-<section class="foto bib"><img src="{{ asset('apps/ferroefe/img/palavra-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/palavra-900.webp') }} 900w, {{ asset('apps/ferroefe/img/palavra-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Bíblia aberta com uma corrente de cruz, um fone e um halter sobre o banco da academia"><div><h2>Toda letra nasce de um versículo</h2><blockquote>Só ele é a minha rocha e a minha salvação; é a minha defesa; não serei abalado.</blockquote><p class="soft">Salmo 62:6, que virou a música Inabalável</p><button class="btn" data-amostra="inabalavel">Ouvir como ficou</button></div></section>
-<section class="sec split"><div class="tx"><h2>Escolha o estilo, o tempo e só treine</h2><p>Diga o som que você gosta e se tem 30, 45 ou 60 minutos. A sequência sai pronta: aquece, pesa, acelera e termina calma. Você não pega no celular entre uma série e outra.</p><p>A letra acompanha a música, com o versículo que inspirou cada uma.</p><button class="btn" data-to="amostras">Ouvir as músicas grátis</button></div><div class="phone"><div class="cv"><img src="{{ asset('apps/ferroefe/img/boxe.webp') }}" alt="" loading="lazy"></div><div><b style="font-size:20px">Inabalável</b><br><span class="soft">Salmo 62:6</span></div><div class="ln"><i style="width:38%"></i></div><div class="ly">Pode cair o mundo ao meu redor<br><b>Eu tô de pé, e não tô só</b><br>Inabalável</div></div></section>
-<section class="foto mul"><img src="{{ asset('apps/ferroefe/img/corrida-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/corrida-900.webp') }} 900w, {{ asset('apps/ferroefe/img/corrida-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Mulher correndo na esteira com fone e corrente de cruz"><div><h2>Correr e não se cansar</h2><p class="soft">“Correrão, e não se cansarão.” Está em Isaías 40:31, o versículo da música Asas de Águia.</p><button class="btn" data-amostra="asas-de-aguia">Ouvir Asas de Águia</button></div></section>
 {% if plano %}
-<section class="foto" id="preco"><img src="{{ asset('apps/ferroefe/img/levanta-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/levanta-900.webp') }} 900w, {{ asset('apps/ferroefe/img/levanta-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Homem forte com fone e cruz na camiseta levantando uma barra carregada"><div><h2 style="font-size:clamp(28px,4vw,42px)">Pague uma vez. 1 ano de acesso.</h2><div class="price">{{ plano.preco }}</div><p style="max-width:40ch">As {{ total_musicas }} músicas, no celular e no computador, por 1 ano. Pix ou cartão, com 7 dias de garantia.</p><a class="btn" href="{{ plano.href }}">Quero meu acesso</a></div></section>
+<section class="foto" id="preco"><img src="{{ asset('apps/ferroefe/img/levanta-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/levanta-900.webp') }} 900w, {{ asset('apps/ferroefe/img/levanta-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Homem forte com fone e cruz na camiseta levantando uma barra carregada"><div><h2 style="font-size:clamp(28px,4vw,42px)">Pague uma vez. 1 ano de acesso.</h2><div class="price">{{ plano.preco }}</div><p>Nada é cobrado depois.</p><ul class="tem"><li>{{ total_musicas }} músicas, de {{ estilos|length }} estilos</li><li>Treino pronto de 30, 45 ou 60 minutos</li><li>Funciona no celular e no computador</li><li>7 dias de garantia</li></ul><a class="btn compra" href="{{ plano.href }}">Quero as {{ total_musicas }} músicas</a><small class="soft">Pix ou cartão</small></div></section>
 {% endif %}
+<section class="foto bib"><img src="{{ asset('apps/ferroefe/img/palavra-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/palavra-900.webp') }} 900w, {{ asset('apps/ferroefe/img/palavra-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Bíblia aberta com uma corrente de cruz, um fone e um halter sobre o banco da academia"><div><h2>Toda letra nasce de um versículo</h2>{% if destaque %}<blockquote>{{ destaque.versiculo }}</blockquote><p class="soft">{{ destaque.r }}, que virou a música {{ destaque.t }}</p><button class="btn" data-amostra="{{ destaque.k }}">Ouvir como ficou</button>{% endif %}</div></section>
+<section class="sec split"><div class="tx"><h2>Escolha o estilo, o tempo e só treine</h2><p>Diga o som que você gosta e se tem 30, 45 ou 60 minutos. A sequência sai pronta: aquece, pesa, acelera e termina calma. Você não pega no celular entre uma série e outra.</p><p>A letra acompanha a música, com o versículo que inspirou cada uma.</p>{% if plano %}<a class="btn compra" href="{{ plano.href }}">Quero as {{ total_musicas }} músicas</a>{% endif %}</div>{% if destaque %}<div class="phone"><div class="cv"><img src="{{ asset('apps/ferroefe/img/' ~ destaque.capa ~ '.webp') }}" alt="" loading="lazy"></div><div><b style="font-size:20px">{{ destaque.t }}</b><br><span class="soft">{{ destaque.r }}</span></div><div class="ln"><i style="width:38%"></i></div><div class="ly">{% for l in destaque.trecho %}{% if loop.index == 2 %}<b>{{ l }}</b>{% else %}{{ l }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</div></div>{% endif %}</section>
+<section class="foto mul"><img src="{{ asset('apps/ferroefe/img/corrida-900.webp') }}" srcset="{{ asset('apps/ferroefe/img/corrida-900.webp') }} 900w, {{ asset('apps/ferroefe/img/corrida-1800.webp') }} 1800w" sizes="100vw" loading="lazy" alt="Mulher correndo na esteira com fone e corrente de cruz"><div><h2>Correr e não se cansar</h2><p class="soft">“Correrão, e não se cansarão.” Está em Isaías 40:31, o versículo da música Asas de Águia.</p>{% if plano %}<a class="btn compra" href="{{ plano.href }}">Quero as {{ total_musicas }} músicas</a>{% endif %}</div></section>
 <section class="sec"><h2 style="margin-bottom:28px">Perguntas frequentes</h2><details open><summary>Vou pagar todo mês?</summary><p>Não. É um pagamento só, que dá 1 ano de acesso. Nada é cobrado depois: no fim do ano, você decide se quer renovar.</p></details><details><summary>Preciso baixar aplicativo?</summary><p>Não. Abre direto no navegador, e dá para colocar o ícone na tela do celular.</p></details><details><summary>Posso usar no celular e no computador?</summary><p>Sim. O acesso fica aberto em até 2 aparelhos ao mesmo tempo.</p></details><details><summary>É louvor calmo?</summary><p>A maior parte é forte, para musculação e cardio. Só a lista Volta à calma é tranquila.</p></details><details><summary>As músicas são feitas com inteligência artificial?</summary><p>Sim. As letras são inspiradas na Bíblia e revisadas por nós, e o som é criado com inteligência artificial.</p></details></section>
 <footer>{{ app.nome }} · Dúvidas: <a href="mailto:{{ app.email_suporte }}" style="color:inherit">{{ app.email_suporte }}</a></footer></div>
 
-<div class="amostra-bar" id="amostra-bar" hidden role="region" aria-label="Música tocando">
-  <img id="ab-capa" src="" alt="">
-  <div class="ti"><b id="ab-t"></b><small id="ab-r"></small><div class="ln"><i id="ab-ln"></i></div></div>
-  <button class="pb" id="ab-toggle" aria-label="Pausar"></button>
-  {% if plano %}<a class="btn" href="{{ plano.href }}"><span class="longo">Quero meu acesso</span><span class="curto">Comprar</span></a>{% endif %}
+<div class="amostra-bar" id="amostra-bar"{% if not plano %} hidden{% endif %} role="region" aria-label="Comprar e música tocando">
+  {% if plano %}<div class="oferta"><b>{{ total_musicas }} músicas por 1 ano</b><small>{{ plano.preco }}, pagamento único</small></div>{% endif %}
+  <img class="som" id="ab-capa" src="data:," alt="">
+  <div class="ti som"><b id="ab-t"></b><small id="ab-r"></small><div class="ln"><i id="ab-ln"></i></div></div>
+  <button class="pb som" id="ab-toggle" aria-label="Pausar"></button>
+  {% if plano %}<a class="btn compra" href="{{ plano.href }}">Quero agora</a>{% endif %}
 </div>
 <script>
 (function () {
