@@ -1,7 +1,10 @@
 # Música: funil em vídeo (`/musica/v2`)
 
-Versão 2 da página de vendas (30/12/2026), só no Brasil. **O site atual não muda**: `/musica/`, `/musica/criar` e
-`/musica/p/<token>` continuam iguais; `/musica/v2` é um endereço novo, para teste A/B.
+Versão 2 da página de vendas (30/12/2026), só no Brasil. Endereço próprio, `/musica/v2`, e desde 31/12/2026 também
+servida em `/musica/` para o grupo "Vídeo" do **teste A/B** (abaixo). `/musica/criar` e `/musica/p/<token>` não mudam.
+
+Atenção ao nome: a URL `/musica/v2` é o **vídeo**, mas a página de analytics `musica-v2` é o **site de sempre** (o
+vídeo grava em `musica-video`). No admin, os grupos se chamam "Atual" e "Vídeo".
 
 ## Como funciona para a pessoa
 
@@ -42,13 +45,62 @@ Cada vídeo toca uma vez por visita. Voltar uma pergunta não repete vídeo.
 0 abriu · 1 deu o play · 2 metade da abertura · 3 abertura inteira · 4 tocou no botão · 11–19 quiz (10 + a posição) ·
 20 vídeo do preço · 21 viu a letra · 29 vídeo "ficou pronta" · 30 prévia · 40–44 compra (iguais às do site atual).
 
-## Antes de publicar
+## Teste A/B (31/12/2026, migration 129)
 
-- Conferir no nginx se `static/video/*.mp4` sai com cache longo e aceita `Range` (sem isso o iPhone não toca).
-- Subir `static/vitrine/clipe-exemplo.mp4` e `.jpg`: em 30/12/2026 o endereço deles dava 404 em produção, então o cartão
-  do clipe aparece sem o vídeo de exemplo, nos dois sites.
-- Testar em iPhone de verdade (Safari e o navegador do Instagram/YouTube) e num Android simples.
-- `X-Frame-Options: SAMEORIGIN` já permite o iframe (mesmo domínio). O checkout abre na página inteira.
+**Onde:** na própria `/musica/` (o destino dos anúncios), sem redirecionar: `rotas.inicio` renderiza `video.html` no
+lugar de `inicio.html` (o GCLID do rascunho e o cookie de origem continuam iguais). O México não entra.
+
+**Quem entra:** só visita de anúncio (`gclid`/`gbraid`/`wbraid`), sem convite (`?origem=`). Orgânico e recompra veem
+a de sempre, fora da conta. Robô (`links_curtos.eh_robo`, ex.: AdsBot) **cai no sorteio como gente**, mas não é
+gravado: mostrar ao revisor do Google Ads sempre a página de sempre seria cloaking ("Circumventing systems", risco de
+suspensão da conta).
+
+**O grupo nunca troca** (`musica/teste_video.py`, ordem no docstring): a variante fica no rascunho da visita
+(`pedidos.variante_landing`) e no cookie `musica_ab_<produto>` (30 dias). Volta por F5, lembrete, outro clique ou
+rascunho novo depois de 24 h: mesmo grupo.
+
+**Ligar/desligar:** Admin → Analytics Web do produto da Música → "Teste: página em vídeo × página de sempre" (botões
+50/50 e Desligar; tabela `teste_landing.percentual_video`). Vale na hora. Desligado = todo mundo na de sempre, até quem
+já foi sorteado (a variante gravada fica, para a análise).
+
+**QA:** `/musica/?ab=video` ou `?ab=atual` (vale até com o teste desligado) e `/musica/v2` direto marcam o rascunho
+`*-forcado`: aparecem em linhas separadas no admin, fora do resultado.
+
+**A conta** (`database.busca_teste_landing`): por visita sorteada no período. A compra é a da VISITA: pedido pago
+(Pix/cartão) de música criada no rascunho (`musicas.pedido_origem_id` → `musica_pedidos`/`musicas.pedido_id`), inclusive
+o clipe avulso depois. Por isso quem volta por lembrete para a página de sempre (o `quiz_progresso` passa para
+`musica-v2`, "a última página vence") continua contando para o Vídeo. **Não use** o quadro "Teste A/B das landings"
+para este teste: a landing de sempre não grava a etapa 0 e o vídeo grava, as bases são diferentes.
+
+**Métrica principal: margem por visita** = (receita − gerador da música − SMS) ÷ visitas. O anúncio custa igual para
+os dois grupos; o clipe animado fica de fora (centavos por compra).
+
+**Regra de decisão** (combinada antes de ver os números):
+- Corte no 1º dia (desligar e investigar): no Vídeo, deu o play abaixo de 60% das visitas, ou começou o quiz abaixo
+  da metade da taxa do Atual, ou erro visível no iPhone/Android.
+- Decisão: com 40 compras ou mais em cada grupo (ou 7 dias, o que vier depois), olhando as visitas até 3 dias antes da
+  leitura (compras por lembrete chegam depois).
+
+**Desempenho:** os vídeos (43 MB no caminho inteiro; 16 MB antes da 1ª pergunta) saem pelo **nginx**
+(`infra/nginx/conf.d/musica-video.inc`, incluído do `novelas.inc`; volume `./app/musica/static/video` →
+`/usr/share/nginx/musica-video`), com Range e cache de 30 dias `immutable` (a URL leva `?v=`). Pelo Flask, ocupariam
+os 4 workers do Gunicorn. Os mp4 já têm o `moov` no começo (tocam antes de baixar tudo).
+
+**Deploy:** migration 129 antes do código → `git pull` → rebuild do app → **recriar o nginx**
+(`docker compose up -d nginx`: o volume é novo; só o reload não monta a pasta e os vídeos dão 404) →
+`make reload-nginx`. Conferir: `curl -sI -H "Range: bytes=0-1" https://<domínio>/musica/static/video/v1.mp4?v=2` →
+`206` e `Cache-Control: public, immutable`.
+
+## Pendências
+
+- Testar em iPhone de verdade (Safari e o navegador do Instagram/YouTube) e num Android simples, com `?ab=video`,
+  antes de ligar.
+- Origem do vídeo da reação no carro (v1) e o texto do v7 ("esse projeto existe… abençoa outra família"): o Leo vai
+  confirmar com o Bruno; trocar se a reação não for nossa com autorização ou se o texto for questionado.
+- Próxima fase: persona (mulher amável × cantora profissional), vídeos mais leves (~1 Mbps, 540×960), prefetch sem
+  blob, botão de pular a abertura, e os mp4 fora do git (o repositório é público) em `storage/`.
+- Subir `static/vitrine/clipe-exemplo.mp4` e `.jpg`: em 30/12/2026 o endereço deles dava 404 em produção, então o
+  cartão do clipe aparece sem o vídeo de exemplo, nos dois sites.
 
 ## Ver no computador, sem banco
 

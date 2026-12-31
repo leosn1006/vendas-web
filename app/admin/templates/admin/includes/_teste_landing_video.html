@@ -1,0 +1,68 @@
+{# A/B da página em vídeo da Música (docs/MUSICA_VIDEO.md "Teste A/B"): quem chega do anúncio em /musica/ é sorteado
+   entre a página de sempre ("Atual") e a da apresentadora ("Vídeo"). Conta pela variante gravada no rascunho da visita:
+   a compra que volta por lembrete conta para o grupo em que ela foi sorteada. As visitas de QA (?ab= e /musica/v2
+   direto) ficam em linhas separadas. #}
+{% if mostrar_teste_video %}
+{% set pct_video = config_teste_landing.percentual_video if config_teste_landing else 0 %}
+<div class="card" id="teste-video">
+    <p style="font-weight:700;margin-bottom:4px">Teste: página em vídeo × página de sempre <span style="font-weight:400;color:var(--muted);font-size:13px">— visitas do anúncio no período, sorteadas em /musica/</span></p>
+    <form method="post" action="{{ url_for('admin.teste_video_produto', produto_id=produto.id) }}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;margin-bottom:8px">
+        <input type="hidden" name="data_ini" value="{{ data_ini }}">
+        <input type="hidden" name="data_fim" value="{{ data_fim }}">
+        <span>{% if pct_video %}🟢 Teste ligado: <strong>{{ pct_video }}%</strong> veem o vídeo{% if config_teste_landing.inicio %} (desde {{ config_teste_landing.inicio.strftime('%d/%m %H:%M') }}){% endif %}.
+              {% else %}⚪ Teste desligado: todo mundo vê a página de sempre.{% endif %}</span>
+        {% if pct_video != 50 %}<button class="btn btn-sm btn-primary" name="percentual_video" value="50">Ligar 50/50</button>{% endif %}
+        {% if pct_video %}<button class="btn btn-sm btn-danger" name="percentual_video" value="0">Desligar</button>{% endif %}
+        <span style="color:var(--muted)">QA: <code>/musica/?ab=video</code> ou <code>?ab=atual</code> (fica fora do resultado)</span>
+    </form>
+    {% if not teste_landing %}
+    <p style="font-size:13px;color:var(--muted)">Nenhuma visita sorteada no período.</p>
+    {% else %}
+    {% macro pct(n, total) %}{{ n }} <span style="color:var(--muted)">({{ '%.0f'|format(100 * n / total) if total else 0 }}%)</span>{% endmacro %}
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Grupo</th>
+                    <th style="text-align:right;">Visitas</th>
+                    <th>Funil (% das visitas)</th>
+                    <th style="text-align:right;">Compraram</th>
+                    <th style="text-align:right;">Receita</th>
+                    <th style="text-align:right;">Receita / visita</th>
+                    <th style="text-align:right;">Custo variável</th>
+                    <th style="text-align:right;">Margem / visita</th>
+                    <th style="text-align:right;">Ticket</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for t in teste_landing %}
+                {% if t.teste and (loop.first or not loop.previtem.teste) %}
+                <tr><td colspan="9" style="font-size:12px;font-weight:700;color:var(--muted);padding-top:14px">QA (<code>?ab=</code> e <code>/musica/v2</code> direto) — fora do resultado do teste</td></tr>
+                {% endif %}
+                <tr{% if t.teste %} style="color:var(--muted)"{% endif %}>
+                    <td><strong>{{ 'Vídeo' if t.variante == 'video' else 'Atual' }}</strong>{% if t.teste %} <span style="font-size:11px">· QA</span>{% endif %}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ t.visitas }}</td>
+                    <td style="font-size:12px;line-height:1.6;">
+                        {% if t.variante == 'video' %}deu o play {{ pct(t.play, t.visitas) }} · viu a abertura {{ pct(t.abertura, t.visitas) }} · tocou em "Quero ver" {{ pct(t.quero_ver, t.visitas) }}<br>{% endif %}
+                        começou o quiz {{ pct(t.quiz, t.visitas) }} · terminou {{ pct(t.terminou_quiz, t.visitas) }} · prévia pronta {{ pct(t.previa, t.visitas) }} · checkout {{ pct(t.checkout, t.visitas) }}
+                        {% if t.compraram %}<br>levou clipe ou videoclipe {{ pct(t.clipe, t.compraram) }} das compras · {{ t.geracoes }} gerações de música{% elif t.geracoes %}<br>{{ t.geracoes }} gerações de música{% endif %}
+                    </td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ pct(t.compraram, t.visitas) }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ t.receita|brl }}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ t.receita_visita|brl }}</td>
+                    <td style="text-align:right;font-family:var(--mono);" title="Gerador {{ t.custo_gerador|brl }} + SMS {{ t.custo_sms|brl }}">{{ t.custo|brl }}</td>
+                    <td style="text-align:right;font-family:var(--mono);"><strong>{{ t.margem_visita|brl }}</strong></td>
+                    <td style="text-align:right;font-family:var(--mono);">{{ t.ticket|brl if t.compraram else '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    <p style="font-size:12px;color:var(--muted);margin-top:8px">
+        <strong>Como decidir</strong> (combinado antes do teste): a métrica é a <strong>margem por visita</strong> (receita − gerador da música − SMS, sem o anúncio, que é o mesmo nos dois). Decidir só com <strong>40 compras ou mais em cada grupo</strong> (ou 7 dias, o que vier depois), olhando as visitas até 3 dias antes de hoje: compras por lembrete chegam dias depois.
+        <strong>Corte no 1º dia</strong> (desligar e investigar): no Vídeo, deu o play abaixo de 60% das visitas, ou começou o quiz abaixo da metade da taxa do Atual.
+        Visita = rascunho sorteado (só quem veio do anúncio: gclid/gbraid/wbraid, sem convite, sem robô). Compra = pedido pago (Pix/cartão) de uma música criada na visita, inclusive o clipe avulso depois. O custo do clipe animado fica de fora (centavos por compra).
+    </p>
+</div>
+{% endif %}

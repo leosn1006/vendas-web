@@ -18,7 +18,7 @@ from markupsafe import Markup, escape
 
 from apps._nucleo.formato import reais
 from musica import casos_de_uso as uc
-from musica import config, idiomas
+from musica import config, idiomas, teste_video
 from musica.casos_de_uso import Recusa
 from musica.dominio import quiz as _quiz
 from musica.dominio import regras
@@ -378,13 +378,19 @@ def inicio():
     if not _produto():
         return _nao_encontrada()
     pedido_id = _rascunho_do_funil()
+    if _idioma() == idiomas.IDIOMA_PADRAO:   # teste A/B da página em vídeo (só Brasil; teste_video.py)
+        variante, cookie_ab = _variante_do_teste(pedido_id)
+        if variante == 'video':
+            return _pagina_video(pedido_id, cookie_ab)
+    else:
+        cookie_ab = None
     planos = _planos_a_venda()
     preco_texto = reais(planos[0]['preco']) if planos else ''
     # ?ocasiao= (Brasil) ou ?ocasion= (anúncios em espanhol): a página de ocasião da landing
     ocasiao = request.args.get('ocasiao') or request.args.get('ocasion') or ''
     resposta = make_response(render_template('musica/inicio.html', ocasiao=ocasiao,
                                              preco_texto=preco_texto, **_quem_da_landing()))
-    return _com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id))
+    return _com_cookie_do_teste(_com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id)), cookie_ab)
 
 
 @bp.get('/criar')
@@ -403,17 +409,82 @@ def criar():
 def video():
     """O funil em vídeo (só no Brasil): a apresentadora fala e, quando ela termina, a pergunta sobe por cima do vídeo.
     O quiz e a prévia são os mesmos de sempre (/criar e /p/<token> com ?video=1, dentro da folha); aqui só muda a
-    casca. ?m=<token>: volta para a música já começada (a página recarregou). docs/MUSICA_VIDEO.md."""
+    casca. ?m=<token>: volta para a música já começada (a página recarregou). docs/MUSICA_VIDEO.md.
+    Endereço direto (equipe, demonstração): a visita fica marcada 'video-forcado', fora do resultado do teste A/B —
+    o teste em si é sorteado em /musica/ (inicio)."""
     if not _produto() or _idioma() != idiomas.IDIOMA_PADRAO:
         return _nao_encontrada()
+    pedido_id = _rascunho_do_funil()
+    if pedido_id and not _variante_do_pedido(pedido_id):   # quem já foi sorteada em /musica/ continua no grupo dela
+        _gravar_variante(pedido_id, 'video' + teste_video.SUFIXO_QA)
+    return _pagina_video(pedido_id, None)
+
+
+def _pagina_video(pedido_id, cookie_ab):
+    """A casca do vídeo (video.html), servida em /musica/v2 e em /musica/ para quem caiu no grupo do vídeo."""
     token = request.args.get('m') or ''
     musica = _musica_do_token(token) if re.fullmatch(r'[0-9a-f]{32}', token) else None
     if musica and musica['liberada_em']:
         return redirect(_rota('pagina_presente', token=token))
-    pedido_id = _rascunho_do_funil()
     resposta = make_response(render_template('musica/video.html', token=token if musica else '',
                                              pagina_analytics='musica-video'))
-    return _com_cookie_do_funil(resposta, pedido_id)
+    return _com_cookie_do_teste(_com_cookie_da_origem(_com_cookie_do_funil(resposta, pedido_id)), cookie_ab)
+
+
+def _teste_ligado_pct():
+    """Percentual do teste da página em vídeo (0 = desligado). Lido do banco a cada visita da landing (1 linha pela
+    chave): o botão do admin vale na hora. Erro = desligado (a landing de sempre nunca cai por causa do teste)."""
+    try:
+        from database import get_teste_landing
+        config_teste = get_teste_landing(_pid())
+        return int(config_teste['percentual_video'] or 0) if config_teste else 0
+    except Exception as e:
+        logger.error(f'[MUSICA] Erro ao ler o teste da página em vídeo: {e}')
+        return 0
+
+
+def _gravar_variante(pedido_id, variante):
+    try:
+        from database import gravar_variante_landing
+        gravar_variante_landing(pedido_id, variante)
+    except Exception as e:
+        logger.error(f'[MUSICA] Erro ao gravar a variante {variante} no pedido #{pedido_id}: {e}')
+
+
+def _variante_do_pedido(pedido_id):
+    try:
+        from database import get_variante_landing
+        return get_variante_landing(pedido_id)
+    except Exception as e:
+        logger.error(f'[MUSICA] Erro ao ler a variante do pedido #{pedido_id}: {e}')
+        return None
+
+
+def _variante_do_teste(pedido_id):
+    """('atual'|'video', valor do cookie a gravar ou None) desta visita da landing (teste_video.decidir)."""
+    from links_curtos import eh_robo
+    percentual = _teste_ligado_pct()
+    forcado = request.args.get('ab')
+    cookie = request.cookies.get(teste_video.nome_cookie(_pid()))
+    if not percentual and forcado not in teste_video.VARIANTES and not (cookie or '').endswith(teste_video.SUFIXO_QA):
+        return 'atual', None   # desligado: nem consulta o pedido
+    do_pedido = _variante_do_pedido(pedido_id) if pedido_id else None
+    ip = request.headers.get('X-Real-IP') or request.remote_addr or ''
+    decisao = teste_video.decidir(
+        percentual=percentual, forcado=forcado, cookie=cookie, do_pedido=do_pedido,
+        campanha=any(request.args.get(p) for p in ('gclid', 'gbraid', 'wbraid')),
+        convite=bool(regras.origem_valida(request.args.get('origem'))),
+        robo=eh_robo(request.headers.get('User-Agent'), 'GET', ip))
+    if decisao['gravar'] and pedido_id and (not do_pedido or decisao['gravar'].endswith(teste_video.SUFIXO_QA)):
+        _gravar_variante(pedido_id, decisao['gravar'])
+    return decisao['mostrar'], decisao['cookie']
+
+
+def _com_cookie_do_teste(resposta, valor):
+    if valor:
+        resposta.set_cookie(teste_video.nome_cookie(_pid()), valor, max_age=teste_video.COOKIE_DIAS * 86400,
+                            samesite='Lax')
+    return resposta
 
 
 @bp.get('/p/<token>')

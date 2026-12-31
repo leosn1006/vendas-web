@@ -2708,6 +2708,33 @@ def analytics_produto(produto_id):
     )
 
 
+@admin_bp.route('/produto/<int:produto_id>/teste-video', methods=['POST'])
+@requer_admin
+def teste_video_produto(produto_id):
+    """Liga/desliga o teste A/B da página em vídeo da Música (percentual das visitas do anúncio que veem o vídeo).
+    Vale na hora: a landing lê o percentual a cada visita. 0 = todo mundo na página de sempre."""
+    from database import salvar_teste_landing
+    try:
+        percentual = int(request.form.get('percentual_video', '0'))
+        if not 0 <= percentual <= 100:
+            raise ValueError
+    except ValueError:
+        flash('Percentual inválido (0 a 100).', 'danger')
+    else:
+        try:
+            salvar_teste_landing(produto_id, percentual)
+            logger.info(f"[ADMIN] ✅ Teste da página em vídeo do produto #{produto_id}: {percentual}% "
+                        f"por {current_user.email}")
+            flash(f'Teste da página em vídeo: {percentual}% das visitas do anúncio veem o vídeo.' if percentual
+                  else 'Teste da página em vídeo desligado: todo mundo vê a página de sempre.', 'success')
+        except Exception as e:
+            logger.error(f"[ADMIN] ❌ Erro ao salvar o teste da página em vídeo do produto #{produto_id}: {e}")
+            flash('Erro ao salvar o teste.', 'danger')
+    return redirect(url_for('admin.analytics_web_produto', produto_id=produto_id,
+                            data_ini=request.form.get('data_ini') or None,
+                            data_fim=request.form.get('data_fim') or None) + '#teste-video')
+
+
 @admin_bp.route('/produto/<int:produto_id>/analytics-web')
 @requer_acesso_produto
 def analytics_web_produto(produto_id):
@@ -2768,6 +2795,20 @@ def analytics_web_produto(produto_id):
     except Exception as e:
         logger.error(f"[ADMIN] ❌ Erro no teste de contribuição do produto #{produto_id}: {e}")
         config_contribuicao, teste_contribuicao = None, []
+
+    # A/B da página em vídeo da Música (docs/MUSICA_VIDEO.md "Teste A/B"): funil, compras e margem por variante das
+    # visitas do período, pela variante gravada no rascunho. Separado: um erro aqui não apaga o resto da tela.
+    try:
+        from database import busca_teste_landing, get_teste_landing
+        from musica.integracao import produto_da_musica
+        from musica.idiomas import IDIOMA_PADRAO
+        musica_br = produto_da_musica(IDIOMA_PADRAO)
+        mostrar_teste_video = bool(musica_br and musica_br.get('id') == produto_id)   # o teste é só da Música do Brasil
+        config_teste_landing = get_teste_landing(produto_id) if mostrar_teste_video else None
+        teste_landing = busca_teste_landing(produto_id, data_ini, data_fim) if config_teste_landing else []
+    except Exception as e:
+        logger.error(f"[ADMIN] ❌ Erro no teste da página em vídeo do produto #{produto_id}: {e}")
+        mostrar_teste_video, config_teste_landing, teste_landing = False, None, []
 
     # De onde veio a compra (Música: site × lembrete, por canal, etapa, nº e horário — docs/MUSICA.md). Separado: um
     # erro aqui não apaga o resto da tela.
@@ -2833,6 +2874,9 @@ def analytics_web_produto(produto_id):
         ab_desde              = ab_desde,
         config_contribuicao   = config_contribuicao,
         teste_contribuicao    = teste_contribuicao,
+        mostrar_teste_video   = mostrar_teste_video,
+        config_teste_landing  = config_teste_landing,
+        teste_landing         = teste_landing,
         cliques_google_ads    = cliques_google_ads,
         conv_landing_checkout = conv_landing_checkout,
         origem_compra         = origem_compra,

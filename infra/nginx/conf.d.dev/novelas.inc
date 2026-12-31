@@ -15,3 +15,6 @@ location /_novelas/ {
 
 # Ferro e Fé: mesma ideia, incluída daqui para valer em todo bloco 443 sem include novo.
 include /etc/nginx/conf.d/ferroefe.inc;
+
+# Vídeos da página em vídeo da Música: mesma ideia (todo bloco 443), arquivos públicos com cache longo.
+include /etc/nginx/conf.d/musica-video.inc;

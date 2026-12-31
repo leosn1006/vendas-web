@@ -2757,6 +2757,158 @@ def busca_teste_contribuicao(produto_id: int, data_ini, data_fim) -> list:
     return [por_braco[k] for k in ordem if k in por_braco]
 
 
+# --- Teste A/B da página em vídeo da Música (docs/MUSICA_VIDEO.md "Teste A/B", migration 129) ---------------------
+
+def get_teste_landing(produto_id: int):
+    """{'percentual_video', 'inicio', ...} do produto, ou None (teste nunca configurado = desligado)."""
+    return db.execute_query("SELECT * FROM teste_landing WHERE produto_id = %s", (produto_id,), fetch_one=True)
+
+
+def salvar_teste_landing(produto_id: int, percentual_video: int) -> None:
+    """Grava o percentual (0-100). `inicio` marca a última vez que o teste saiu do 0 (o admin compara dali)."""
+    percentual_video = max(0, min(100, int(percentual_video)))
+    db.execute_query(
+        """INSERT INTO teste_landing (produto_id, percentual_video, inicio)
+           VALUES (%s, %s, IF(%s > 0, NOW(), NULL))
+           ON DUPLICATE KEY UPDATE
+             inicio = IF(VALUES(percentual_video) > 0 AND percentual_video = 0, NOW(), inicio),
+             percentual_video = VALUES(percentual_video)""",
+        (produto_id, percentual_video, percentual_video))
+
+
+def get_variante_landing(pedido_id: int):
+    linha = db.execute_query("SELECT variante_landing FROM pedidos WHERE id = %s", (pedido_id,), fetch_one=True)
+    return linha['variante_landing'] if linha else None
+
+
+def gravar_variante_landing(pedido_id: int, variante: str) -> None:
+    """Grava a variante no rascunho só se ele ainda não tem (a do sorteio nunca troca); a de QA ('-forcado') sempre
+    grava, para tirar o pedido do resultado. Só em rascunho (1003/1004): um pedido pago não muda de grupo."""
+    db.execute_query(
+        """UPDATE pedidos SET variante_landing = %s
+           WHERE id = %s AND estado_id IN (1003, 1004)
+             AND (variante_landing IS NULL OR %s LIKE '%%-forcado')""",
+        (variante, pedido_id, variante))
+
+
+def _nivel_quiz_teste(pagina, etapa) -> dict:
+    """Até onde a visita foi, igual para as duas páginas. No vídeo (musica-video) 0–4 são da abertura e o quiz é
+    10 + a posição; na de sempre (musica-v2) o quiz é 1–9. Letra (20/21), prévia (29/30) e compra (40+) iguais.
+    Quem voltou por lembrete para a página de sempre (a linha passou para musica-v2) já tinha feito o quiz."""
+    etapa = int(etapa) if etapa is not None else -1
+    if pagina == 'musica-video':
+        return {'play': etapa >= 1, 'abertura': etapa >= 3, 'quero_ver': etapa >= 4, 'quiz': etapa >= 11}
+    passou = etapa >= 1   # na página de sempre não há abertura: chegar ao quiz já é ter passado por ela
+    return {'play': passou, 'abertura': passou, 'quero_ver': passou, 'quiz': passou}
+
+
+def busca_teste_landing(produto_id: int, data_ini, data_fim) -> list:
+    """Resultado do A/B da página em vídeo (admin, Analytics Web): uma linha por variante com o funil, as compras e os
+    custos variáveis das visitas do período (rascunhos com variante_landing, por data_contato_site). As de QA
+    ('-forcado') vêm em linhas separadas, depois (`teste` = True).
+
+    A compra é da VISITA, não da última página: música criada no rascunho (musicas.pedido_origem_id) e pedidos pagos
+    dela (musica_pedidos + musicas.pedido_id) — quem voltou por lembrete conta para a variante em que foi sorteada.
+    Custos: gerador da música (musica_geracoes, sem as devolvidas) e SMS (ref_tipo 'musica') das músicas da visita,
+    convertidos na hora como no ROI (custos_variaveis). O clipe animado fica de fora (centavos por compra)."""
+    from custos_variaveis import (CREDITOS_KIE_SQL, GERACAO_DEVOLVIDA, cotacao_apiframe, usd_dos_creditos)
+    from sms import config as config_sms
+    filtro = ("FROM pedidos o WHERE o.produto_id = %s AND o.data_contato_site BETWEEN %s AND %s "
+              "AND o.variante_landing IS NOT NULL")
+    params = (produto_id, data_ini, data_fim)
+    visitas = db.execute_query(
+        f"""SELECT o.id, o.variante_landing AS variante, q.pagina, q.etapa
+            FROM pedidos o LEFT JOIN quiz_progresso q ON q.pedido_id = o.id
+            WHERE o.produto_id = %s AND o.data_contato_site BETWEEN %s AND %s AND o.variante_landing IS NOT NULL""",
+        params, fetch_all=True) or []
+    musicas = db.execute_query(
+        f"""SELECT m.id, m.pedido_origem_id AS origem, m.status, m.liberada_em
+            FROM musicas m WHERE m.pedido_origem_id IN (SELECT o.id {filtro})""",
+        params, fetch_all=True) or []
+    pagos = db.execute_query(
+        f"""SELECT DISTINCT x.origem, pg.id, pg.valor_pago, pp.slug
+            FROM (SELECT m.pedido_origem_id AS origem, mp.pedido_id
+                  FROM musicas m JOIN musica_pedidos mp ON mp.musica_id = m.id
+                  WHERE m.pedido_origem_id IN (SELECT o.id {filtro})
+                  UNION
+                  SELECT m.pedido_origem_id, m.pedido_id FROM musicas m
+                  WHERE m.pedido_id IS NOT NULL AND m.pedido_origem_id IN (SELECT o.id {filtro})) x
+            JOIN pedidos pg ON pg.id = x.pedido_id AND pg.estado_id = 1000
+            LEFT JOIN produto_planos pp ON pp.id = pg.plano_id""",
+        params + params, fetch_all=True) or []
+    geracoes = db.execute_query(
+        # Subconsulta: GERACAO_DEVOLVIDA e CREDITOS_KIE_SQL usam gerador/resultado sem tabela, e musicas também tem
+        # uma coluna gerador (ambígua no JOIN direto).
+        f"""SELECT origem, COUNT(*) AS geracoes,
+                   SUM(IF({GERACAO_DEVOLVIDA}, 0, creditos)) AS creditos, {CREDITOS_KIE_SQL} AS creditos_kie
+            FROM (SELECT g.gerador, g.resultado, g.creditos, m.pedido_origem_id AS origem
+                  FROM musica_geracoes g JOIN musicas m ON m.id = g.musica_id
+                  WHERE g.etapa = 'musica' AND m.pedido_origem_id IN (SELECT o.id {filtro})) x
+            GROUP BY origem""",
+        params, fetch_all=True) or []
+    sms = db.execute_query(
+        f"""SELECT m.pedido_origem_id AS origem, SUM(s.partes) AS partes
+            FROM sms_envios s JOIN musicas m ON m.id = s.ref_id
+            WHERE s.ref_tipo = 'musica' AND s.enviado_em IS NOT NULL
+              AND m.pedido_origem_id IN (SELECT o.id {filtro})
+            GROUP BY m.pedido_origem_id""",
+        params, fetch_all=True) or []
+
+    grupo_de = {}   # rascunho → (variante, teste)
+    grupos = {}
+    for v in visitas:
+        variante = v['variante'] or ''
+        teste = variante.endswith('-forcado')
+        chave = (variante.replace('-forcado', ''), teste)
+        grupo_de[v['id']] = chave
+        t = grupos.setdefault(chave, {
+            'variante': chave[0], 'teste': teste, 'visitas': 0, 'play': 0, 'abertura': 0, 'quero_ver': 0, 'quiz': 0,
+            'terminou_quiz': 0, 'previa': 0, 'checkout': 0, 'compraram': 0, 'pedidos_pagos': 0, 'clipe': 0,
+            'receita': 0.0, 'geracoes': 0, 'custo_gerador': 0.0, 'custo_sms': 0.0})
+        t['visitas'] += 1
+        nivel = _nivel_quiz_teste(v['pagina'], v['etapa'])
+        for k in ('play', 'abertura', 'quero_ver', 'quiz'):
+            t[k] += 1 if nivel[k] else 0
+        t['checkout'] += 1 if v['etapa'] is not None and int(v['etapa']) >= 40 and int(v['etapa']) != 41 else 0
+
+    def por_visita(linhas):
+        vistos = {}
+        for l in linhas:
+            if l['origem'] in grupo_de:
+                vistos.setdefault(l['origem'], []).append(l)
+        return vistos
+
+    for origem, ms in por_visita(musicas).items():
+        t = grupos[grupo_de[origem]]
+        t['terminou_quiz'] += 1
+        t['previa'] += 1 if any(m['status'] == 'previa_pronta' or m['liberada_em'] for m in ms) else 0
+    for origem, ps in por_visita(pagos).items():
+        t = grupos[grupo_de[origem]]
+        t['compraram'] += 1
+        t['pedidos_pagos'] += len(ps)
+        # planos com vídeo: clipe animado (junto ou avulso depois) ou o videoclipe de fotos
+        t['clipe'] += 1 if any((p['slug'] or '').startswith('clipe') or p['slug'] == 'videoclipe' for p in ps) else 0
+        t['receita'] += sum(float(p['valor_pago'] or 0) for p in ps)
+    fator = cotacao_apiframe()['fator'] if geracoes else 0.0
+    for origem, gs in por_visita(geracoes).items():
+        t = grupos[grupo_de[origem]]
+        for g in gs:
+            t['geracoes'] += int(g['geracoes'] or 0)
+            t['custo_gerador'] += usd_dos_creditos(int(g['creditos'] or 0), int(g['creditos_kie'] or 0)) * fator
+    for origem, ss in por_visita(sms).items():
+        grupos[grupo_de[origem]]['custo_sms'] += sum(int(s['partes'] or 0) for s in ss) * config_sms.CUSTO_UNITARIO
+
+    for t in grupos.values():
+        t['custo'] = t['custo_gerador'] + t['custo_sms']
+        t['margem'] = t['receita'] - t['custo']
+        n = t['visitas']
+        t['receita_visita'] = t['receita'] / n if n else 0.0
+        t['margem_visita'] = t['margem'] / n if n else 0.0
+        t['ticket'] = t['receita'] / t['compraram'] if t['compraram'] else 0.0
+    ordem = [(v, teste) for teste in (False, True) for v in ('atual', 'video')]
+    return [grupos[k] for k in ordem if k in grupos]
+
+
 def busca_comparativo_variante_checkout(data_ini, data_fim) -> dict:
     """Compara v1 x v2 no período, pro piloto de cross-sell na estante (ver plano
     peaceful-seeking-pizza.md). A v1 é o controle do A/B — não tem seção de cross-sell — por

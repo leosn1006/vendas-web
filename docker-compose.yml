@@ -767,6 +767,8 @@ services:
       - ./storage/novelas:/usr/share/nginx/novelas:ro
       # Músicas do Ferro e Fé: só por X-Accel-Redirect do app (location interna /_ferroefe/, docs/FERROEFE.md)
       - ./storage/ferroefe:/usr/share/nginx/ferroefe:ro
+      # Vídeos da página em vídeo da Música (públicos, cache longo; musica-video.inc, docs/MUSICA_VIDEO.md)
+      - ./app/musica/static/video:/usr/share/nginx/musica-video:ro
       - ./infra/certbot/www:/var/www/certbot:ro
       - ./infra/certbot/conf:/etc/letsencrypt:ro
     networks:
