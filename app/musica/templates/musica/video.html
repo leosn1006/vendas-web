@@ -134,9 +134,15 @@ let tocando = 0, vistos = new Set(), telaAtual = null, comecou = false, musica =
 // Quiz = 10 + a posição (as etapas 0–4 são do vídeo de abertura); letra 21; prévia 30 e compra 40+ iguais ao site de hoje.
 const numeroDaEtapa = n => n < 10 ? 10 + n : n === 20 ? 21 : n;
 // Chamada pelas páginas da folha. O registro só sai quando a tela aparece de verdade (depois do vídeo dela).
+// Sempre entra na fila e só sai no próximo giro: o quiz e a prévia gravam a etapa ANTES de avisar a tela
+// (avisarFolha, no fim do mesmo desenhar), e é esse aviso que começa o vídeo da tela. Sem esperar, a etapa sairia com
+// a folha ainda aberta e contaria uma tela que a pessoa não viu se saísse durante o vídeo (code review de 31/12/2026).
+// Etapa dentro da tela já aberta (ex.: começou a escrever) sai no giro seguinte; a da tela nova, em abrirFolha.
 window.etapaDaFolha = (n, nome) => {
-  if (folha.classList.contains("aberta") && !tocando) etapaFunil(numeroDaEtapa(n), nome);
-  else etapasNaEspera.push([numeroDaEtapa(n), nome]);
+  etapasNaEspera.push([numeroDaEtapa(n), nome]);
+  setTimeout(() => {
+    if (folha.classList.contains("aberta") && !tocando) etapasNaEspera.splice(0).forEach(([e, nm]) => etapaFunil(e, nm));
+  }, 0);
 };
 const registradas = new Set();
 function etapaVideo(n, nome){ if (!registradas.has(n)) { registradas.add(n); etapaFunil(n, nome); } }
@@ -170,7 +176,9 @@ function continuar(){
   const p = fala.play();
   if (p) p.catch(e => { if (e.name !== "AbortError" && tocando) pausado(); });
 }
-fala.addEventListener("playing", () => { balao(""); descongelar(); adiantar(); });
+// Só com uma fala tocando: o play mudo de destravar() (só libera o som no iPhone) não pode soltar a apresentadora
+// "ouvindo" nem baixar o próximo vídeo (com tocando = 0, seria o v1 inteiro à toa).
+fala.addEventListener("playing", () => { balao(""); if (!tocando) return; descongelar(); adiantar(); });
 fala.addEventListener("waiting", () => { clearTimeout(relogioBalao); relogioBalao = setTimeout(() => { if (tocando && !fala.paused) balao("Carregando…"); }, 650); });
 let tentativas = 0;
 fala.addEventListener("error", () => {   // internet falhou: tenta de novo; na 3ª, segue sem o vídeo (a pergunta nunca fica presa)
