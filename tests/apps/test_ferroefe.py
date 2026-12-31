@@ -415,3 +415,38 @@ def test_landing_compra_sempre_visivel_so_com_plano(cliente_http, monkeypatch, c
     assert ('Quero agora' in html) is com_plano and ('id="preco"' in html) is com_plano
     assert ('id="amostra-bar" hidden' in html) is not com_plano
     assert ('pedido_web_99=5' in resp.headers.get('Set-Cookie', '')) is com_plano
+
+
+def test_trecho_do_celular_comeca_no_refrao(pasta, monkeypatch):
+    from apps.ferroefe import venda
+    letra = [[1, 'Mil ao meu lado'], [2, 'Eu sigo na linha'], [3, 'Mil cairão, mil cairão'], [4, 'Dez mil à direita'],
+             [5, 'Firme, firme'], [6, 'Leão no caminho']]
+    monkeypatch.setattr(conteudo, 'letra', lambda k: letra)
+    assert venda._trecho('mil-cairao', 'Mil Cairão') == ['Mil cairão, mil cairão', 'Dez mil à direita', 'Firme, firme']
+    assert venda._trecho('x', 'Outra') == ['Mil ao meu lado', 'Eu sigo na linha', 'Mil cairão, mil cairão']
+
+
+def test_destaque_e_a_primeira_amostra_com_versiculo(pasta, monkeypatch):
+    # Trocar conteudo.AMOSTRAS basta: o botão "Ouvir como ficou" e o celular desenhado seguem a lista.
+    from apps.ferroefe import venda
+    monkeypatch.setattr(conteudo, 'palavras', lambda: [{'t': 'Inabalável', 'r': 'Salmo 62:6', 'v': 'Só ele é a rocha'}])
+    amostras = [{'k': 'trezentos', 't': 'Trezentos', 'r': 'Juízes 7', 'e': 'Rock', 'capa': 'barra'},
+                {'k': 'inabalavel', 't': 'Inabalável', 'r': 'Salmo 62:6', 'e': 'Rock', 'capa': 'boxe'}]
+    d = venda._destaque(amostras)
+    assert d['k'] == 'inabalavel' and d['versiculo'] == 'Só ele é a rocha'
+    assert d['trecho'] == ['Já contaram minha queda']
+    assert venda._destaque(amostras[:1]) is None
+
+
+def test_landing_segue_as_amostras_da_lista(cliente_http, monkeypatch):
+    from apps.ferroefe import venda
+    monkeypatch.setattr(venda, '_plano', lambda: None)
+    monkeypatch.setattr(conteudo, 'AMOSTRAS', ('trezentos', 'inabalavel'))
+    flask_app = Flask(__name__, template_folder=os.path.join(os.path.dirname(venda.__file__), '../../templates'))
+    flask_app.jinja_env.globals['asset'] = lambda caminho: f'/static/{caminho}'
+    with flask_app.test_request_context('/ferroefe'):
+        html = venda.landing().get_data(as_text=True)
+    assert 'data-amostra="inabalavel">Ouvir como ficou' in html and 'mil-cairao' not in html
+    assert 'Salmo 62:6, que virou a música Inabalável' in html and '<b style="font-size:20px">Inabalável</b>' in html
+    # Trezentos não tem capa própria: fica com a do estilo (Épico de guerra → leao2), não com a genérica.
+    assert 'data-t="Trezentos" data-r="Juízes 7" data-capa="/static/apps/ferroefe/img/leao2.webp"' in html
