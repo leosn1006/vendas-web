@@ -24,8 +24,8 @@ ESTILOS = [
     ('Rock', 'Guitarra pesada e refrão forte', 'barra'),
     ('Épico de guerra', 'Tambor de guerra e coral', 'leao2'),
 ]
-# Capas das 3 amostras (as mesmas que o app usa para essas músicas).
-_CAPA_AMOSTRA = {'inabalavel': 'boxe', 'asas-de-aguia': 'aguia', 'debora': 'perfil'}
+# Capas das 3 amostras, que são as músicas dos anúncios no ar (no app, Cadeia Quebrada também usa 'fumaca').
+_CAPA_AMOSTRA = {'mil-cairao': 'culto', 'quem-contra-nos': 'fumaca', 'cadeia-quebrada': 'boxe'}
 
 
 def _preco_br(valor) -> str:

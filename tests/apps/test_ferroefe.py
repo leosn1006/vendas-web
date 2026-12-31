@@ -134,6 +134,7 @@ def pasta(tmp_path, monkeypatch):
         (tmp_path / 'audio' / f'{k}.mp3').write_bytes(b'ID3')
     os.utime(tmp_path / 'audio' / 'inabalavel.mp3', (1_800_000_000, 1_800_000_000))
     monkeypatch.setattr(conteudo, 'PASTA', tmp_path)
+    monkeypatch.setattr(conteudo, 'AMOSTRAS', ('inabalavel',))   # as de verdade mudam com os anúncios
     conteudo._carregar.cache_clear()
     yield tmp_path
     conteudo._carregar.cache_clear()
@@ -393,3 +394,24 @@ def test_entrar_da_landing_vai_para_o_dominio_do_app(monkeypatch):
     assert venda._link_entrar() == 'https://lsnlivros.com.br/app/ferroefe/entrar'
     monkeypatch.setattr(venda.config, 'EH_PRODUCAO', False)
     assert venda._link_entrar() == '/app/ferroefe/entrar'
+
+
+# ---------------------------------------------------------------- landing
+
+@pytest.mark.parametrize('com_plano', [True, False])
+def test_landing_compra_sempre_visivel_so_com_plano(cliente_http, monkeypatch, com_plano):
+    from apps.ferroefe import venda
+    plano = {'produto_id': 99, 'preco': 'R$ 37', 'href': '/pay/99'} if com_plano else None
+    monkeypatch.setattr(venda, '_plano', lambda: plano)
+    import web.checkout
+    monkeypatch.setattr(web.checkout, 'rastrear_visita_funil', lambda *a, **k: 5)
+    flask_app = Flask(__name__, template_folder=os.path.join(os.path.dirname(venda.__file__), '../../templates'))
+    flask_app.jinja_env.globals['asset'] = lambda caminho: f'/static/{caminho}'
+    with flask_app.test_request_context('/ferroefe'):
+        resp = venda.landing()
+    html = resp.get_data(as_text=True)
+    assert 'Músicas gospel para treinar' in html and html.count('class="row"') == 1
+    assert ('href="/pay/99"' in html) is com_plano
+    assert ('Quero agora' in html) is com_plano and ('id="preco"' in html) is com_plano
+    assert ('id="amostra-bar" hidden' in html) is not com_plano
+    assert ('pedido_web_99=5' in resp.headers.get('Set-Cookie', '')) is com_plano
