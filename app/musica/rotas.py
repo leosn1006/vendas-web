@@ -214,7 +214,8 @@ def _oferta_clipe(musica, recursos):
                 continue
             plano = get_plano_venda(produto_id, p['slug'])
             if plano_vende_complemento(plano):
-                return {'preco': reais(preco_cobrado_plano(produto_id, plano)),
+                valor = preco_cobrado_plano(produto_id, plano)
+                return {'preco': reais(valor), 'valor': valor,
                         'link': link_checkout(produto_id, plano, musica=musica['token'],
                                               compra=uc.codigo_compra(musica['token']))}
     except Exception:
@@ -657,7 +658,9 @@ def pagina_compra(guid):
                            # vídeos explicativos (docs/MUSICA.md "Vídeo explicativo do clipe"): None = idioma sem vídeo;
                            # ?como=1 (o link dos e-mails) abre o de como fazer já na tela
                            video_como=idiomas.video(_idioma(), 'como_fazer_clipe') if tem_clipe else None,
-                           video_oferta=idiomas.video(_idioma(), 'oferta_clipe') if oferta_clipe else None,
+                           # o vídeo da oferta fala o preço: só com o avulso nesse preço (regras.preco_do_video_oferta)
+                           video_oferta=idiomas.video(_idioma(), 'oferta_clipe')
+                           if oferta_clipe and regras.preco_do_video_oferta(oferta_clipe.get('valor')) else None,
                            como_aberto=request.args.get('como') == '1',
                            papeis_clipe=uc.papeis_do_clipe(musica) if tem_clipe else (),
                            clipe_trocar=tem_clipe and uc.pode_trocar_fotos_clipe(musica),

@@ -235,12 +235,23 @@ def test_area_da_compra_no_mexico_sem_o_botao(s, cliente):  # noqa: F811
 
 def test_oferta_do_clipe_com_o_video_da_oferta(s, cliente, monkeypatch):  # noqa: F811
     _paga(s, idioma='pt-BR', recursos=('musica',), guid='g-so')
-    monkeypatch.setattr(rotas, '_oferta_clipe', lambda musica, recursos: {'preco': 'R$ 19,90', 'link': '/pay/1?x'})
+    monkeypatch.setattr(rotas, '_oferta_clipe',
+                        lambda musica, recursos: {'preco': 'R$ 19,90', 'valor': 19.9, 'link': '/pay/1?x'})
     html = cliente.get('/musica/compra/g-so').get_data(as_text=True)
     bloco = html[html.index('id="clipe-oferta"'):]
     assert bloco.index('id="oferta-video"') < bloco.index('Quero o clipe por R$ 19,90')
     assert 'data-video="/static/musica/whatsapp-oferta-clipe.mp4#t=32"' in html and 'data-alvo="oferta"' in html
     assert 'Veja como fica o clipe' in html and 'id="clipe-como"' not in html
+
+
+def test_oferta_em_outro_preco_sem_o_video_que_fala_19_90(s, cliente, monkeypatch):  # noqa: F811
+    # 31/12/2026: o avulso voltou a R$ 14,90 — o botão fica (com o preço do plano), o vídeo que fala R$ 19,90 sai
+    _paga(s, idioma='pt-BR', recursos=('musica',), guid='g-so')
+    monkeypatch.setattr(rotas, '_oferta_clipe',
+                        lambda musica, recursos: {'preco': 'R$ 14,90', 'valor': 14.9, 'link': '/pay/1?x'})
+    html = cliente.get('/musica/compra/g-so').get_data(as_text=True)
+    assert 'Quero o clipe por R$ 14,90' in html
+    assert 'oferta-video' not in html and 'whatsapp-oferta-clipe' not in html
 
 
 def test_sem_oferta_sem_o_video_da_oferta(s, cliente, monkeypatch):  # noqa: F811

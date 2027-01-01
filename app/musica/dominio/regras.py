@@ -435,7 +435,13 @@ def origem_valida(valor) -> str | None:
 MUSICA_PRONTA = 'musica_pronta'                     # só texto, com o link (utilidade; o reserva de todos)
 MUSICA_PRONTA_OFERTA = 'musica_pronta_oferta_v2'    # vídeo + oferta do clipe (marketing)
 MUSICA_PRONTA_CLIPE = 'musica_pronta_clipe_v2'      # vídeo + como criar o clipe já comprado (utilidade)
-PRECO_CLIPE_NO_WHATSAPP = 19.90   # escrito no texto aprovado do _oferta_v2: outro preço = sem a oferta
+PRECO_CLIPE_NO_WHATSAPP = 19.90   # falado no vídeo e escrito no texto aprovado do _oferta_v2: outro preço = sem a oferta
+
+
+def preco_do_video_oferta(preco_clipe_avulso) -> bool:
+    """O vídeo da oferta do clipe (whatsapp-oferta-clipe.mp4, no WhatsApp e na área da compra) fala o preço do clipe
+    avulso: só vale enquanto o plano cobra esse preço (31/12/2026: o avulso voltou a R$ 14,90 e o vídeo sai)."""
+    return preco_clipe_avulso is not None and round(float(preco_clipe_avulso), 2) == PRECO_CLIPE_NO_WHATSAPP
 
 
 def modelo_musica_pronta(recursos: set, ja_tem_clipe: bool, preco_clipe_avulso: float | None) -> str:
@@ -448,6 +454,6 @@ def modelo_musica_pronta(recursos: set, ja_tem_clipe: bool, preco_clipe_avulso: 
         return MUSICA_PRONTA_CLIPE
     if VIDEOCLIPE in recursos or ja_tem_clipe:
         return MUSICA_PRONTA
-    if preco_clipe_avulso is not None and round(float(preco_clipe_avulso), 2) == PRECO_CLIPE_NO_WHATSAPP:
+    if preco_do_video_oferta(preco_clipe_avulso):
         return MUSICA_PRONTA_OFERTA
     return MUSICA_PRONTA
