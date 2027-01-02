@@ -18,8 +18,16 @@ Ordem (a primeira que decide vale):
   9. o resto (orgânico sem cookie)     → atual, fora do teste
 """
 import random
+from datetime import datetime
 
 VARIANTES = ('atual', 'video')
+# Quando cada canal entrou no sorteio, além do `teste_landing.inicio` (vale o mais recente): a Meta ficou fora por
+# engano até o deploy de 01/01/2027 23h41 (horário de Brasília, como todos os containers). O custo do anúncio só
+# entra em dia INTEIRO de teste do canal (database.busca_teste_landing).
+CANAL_ENTROU_EM = {'meta': datetime(2027, 1, 1, 23, 41)}
+# O começo do teste (31/12/2026 19h57) fica fixo aqui: o teste_landing.inicio é sobrescrito a cada religada, e o
+# 1º dia voltaria a ter o custo do dia inteiro sobre as visitas da noite.
+TESTE_COMECOU_EM = datetime(2026, 12, 31, 19, 57)
 SUFIXO_QA = '-forcado'
 COOKIE_DIAS = 30
 

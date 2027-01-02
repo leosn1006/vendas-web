@@ -295,3 +295,76 @@ def test_admin_separa_google_e_meta_e_calcula_o_lucro_com_o_anuncio(monkeypatch)
     assert 'variante_landing IS NOT NULL' in divisor and "NOT LIKE '%%-forcado'" in divisor
     todos = grupos[('todos', 'atual')]
     assert todos['visitas'] == 2 and todos['custo_anuncio'] == pytest.approx(7.0) and todos['receita'] == 100.0
+
+
+def test_dia_em_que_o_canal_ou_o_teste_entrou_fica_sem_anuncio(monkeypatch):
+    """01/01/2027: a Meta entrou às 23h41 e o gasto do dia inteiro (R$ 399) caiu sobre as 2 visitas sorteadas. No dia
+    em que o canal (teste_video.CANAL_ENTROU_EM) ou o teste (teste_landing.inicio) entrou, as visitas ficam "em dia
+    parcial", sem anúncio; do dia seguinte em diante, custo normal."""
+    import datetime as dt
+    respostas = {
+        'q.pagina': [
+            {'id': 1, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': '', 'fbc': 'fb.1.1.a',
+             'campaignid': 'M', 'dia': dt.date(2027, 1, 1)},
+            {'id': 2, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': '', 'fbc': 'fb.1.1.b',
+             'campaignid': 'M', 'dia': dt.date(2027, 1, 2)},
+            {'id': 3, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 1, 'gclid': 'g', 'campaignid': 'G',
+             'dia': dt.date(2027, 1, 5)},
+            {'id': 4, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 1, 'gclid': 'g', 'campaignid': 'G',
+             'dia': dt.date(2027, 1, 6)}],
+        'm.status': [], 'DISTINCT x.origem': [], 'musica_geracoes': [], 'sms_envios': [],
+        'GROUP BY o.campaignid': [{'campaignid': 'M', 'dia': dt.date(2027, 1, 1), 'n': 1},
+                                  {'campaignid': 'M', 'dia': dt.date(2027, 1, 2), 'n': 1},
+                                  {'campaignid': 'G', 'dia': dt.date(2027, 1, 5), 'n': 1},
+                                  {'campaignid': 'G', 'dia': dt.date(2027, 1, 6), 'n': 1}],
+        'orcamento_campanha': [{'campaignid': 'M', 'data': dt.date(2027, 1, 1), 'valor_investido': 399.0},
+                               {'campaignid': 'M', 'data': dt.date(2027, 1, 2), 'valor_investido': 0.6},
+                               {'campaignid': 'G', 'data': dt.date(2027, 1, 5), 'valor_investido': 300.0},
+                               {'campaignid': 'G', 'data': dt.date(2027, 1, 6), 'valor_investido': 0.5}],
+    }
+    monkeypatch.setattr(database.db, 'execute_query',
+                        lambda sql, params=None, **k: next(v for c, v in respostas.items() if c in sql))
+    # o teste foi desligado e religado em 05/01 às 15h: 05/01 é parcial para todos os canais
+    grupos = {(g['canal'], g['variante']): g for g in database.busca_teste_landing(
+        17, '2027-01-01', '2027-01-06 23:59:59', inicio_teste=dt.datetime(2027, 1, 5, 15, 0))}
+    meta = grupos[('meta', 'video')]
+    assert meta['visitas'] == 2 and meta['visitas_dia_parcial'] == 1 and meta['custo_anuncio'] == pytest.approx(0.6)
+    google = grupos[('google', 'atual')]
+    assert google['visitas_dia_parcial'] == 1 and google['custo_anuncio'] == pytest.approx(0.5)
+    assert google['visitas_sem_custo'] == 0
+
+
+def test_visita_da_meta_sem_fbc_tambem_fica_em_dia_parcial(monkeypatch):
+    """No dia em que a Meta entrou, a visita da campanha M sem fbc (canal 'outro') não pode ficar com o gasto do dia."""
+    import datetime as dt
+    d = dt.date(2027, 1, 1)
+    respostas = {
+        'q.pagina': [
+            {'id': 1, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': '', 'fbc': 'fb.1.1.a',
+             'campaignid': 'M', 'dia': d},
+            {'id': 2, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': '', 'fbc': None,
+             'campaignid': 'M', 'dia': d}],
+        'm.status': [], 'DISTINCT x.origem': [], 'musica_geracoes': [], 'sms_envios': [],
+        'GROUP BY o.campaignid': [{'campaignid': 'M', 'dia': d, 'n': 2}],
+        'orcamento_campanha': [{'campaignid': 'M', 'data': d, 'valor_investido': 399.0}],
+    }
+    monkeypatch.setattr(database.db, 'execute_query',
+                        lambda sql, params=None, **k: next(v for c, v in respostas.items() if c in sql))
+    grupos = {(g['canal'], g['variante']): g for g in database.busca_teste_landing(17, '2027-01-01', '2027-01-01 23:59:59')}
+    assert grupos[('outro', 'video')]['visitas_dia_parcial'] == 1
+    assert grupos[('todos', 'video')]['custo_anuncio'] == 0.0
+
+
+def test_dia_inteiro_de_teste():
+    import datetime as dt
+    entrou = dt.datetime(2026, 12, 31, 19, 57)
+    assert not database._dia_inteiro_de_teste('google', dt.date(2026, 12, 31), entrou)
+    assert database._dia_inteiro_de_teste('google', dt.date(2027, 1, 1), entrou)
+    assert not database._dia_inteiro_de_teste('meta', dt.date(2027, 1, 1), entrou)   # a Meta entrou às 23h41
+    assert database._dia_inteiro_de_teste('meta', '2027-01-02', entrou)
+    assert database._dia_inteiro_de_teste('outro', dt.date(2027, 1, 1), None)
+    # religado em 06/01: 31/12 (começo do teste) continua parcial, 01/01 a 05/01 inteiros, 06/01 parcial
+    religado = dt.datetime(2027, 1, 6, 10, 0)
+    assert not database._dia_inteiro_de_teste('google', dt.date(2026, 12, 31), religado)
+    assert database._dia_inteiro_de_teste('google', dt.date(2027, 1, 3), religado)
+    assert not database._dia_inteiro_de_teste('google', dt.date(2027, 1, 6), religado)

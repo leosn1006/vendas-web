@@ -88,8 +88,13 @@ anúncio de cada visita = investimento do dia da campanha dela (`orcamento_campa
 campanha no dia (robô, pré-carregamento do app — `Sec-Purpose`/`Purpose`/`X-Purpose` prefetch —, QA e pedido do
 checkout não contam; com o teste ligado, toda visita de anúncio humana em `/musica/` é sorteada). Campanha do último
 clique, dia da criação do rascunho. Visita sem campanha (voltou pelo cookie) custa 0 ("N sem anúncio"). Campanha sem investimento gravado no
-dia (ainda não sincronizou) não vira custo zero: a tela avisa "N sem custo". Fica alto demais em dia com o teste
-desligado no meio ou com anúncio que leva direto ao quiz (`/musica/criar`, sem sorteio).
+dia (ainda não sincronizou) não vira custo zero: a tela avisa "N sem custo". **Só dia inteiro de teste tem custo de
+anúncio:** no dia em que o teste começou (`teste_video.TESTE_COMECOU_EM`, 31/12/2026 19h57, fixo: o
+`teste_landing.inicio` é sobrescrito a cada religada), foi religado (`teste_landing.inicio`) ou o canal entrou
+(`teste_video.CANAL_ENTROU_EM`: a Meta em 01/01/2027 23h41; o canal é o da campanha), parte das visitas da campanha não foi sorteada e o gasto do dia inteiro cairia sobre
+poucas visitas (foi R$ 399 em 2 visitas da Meta) — essas visitas aparecem como "N em dia parcial", sem anúncio. Ainda
+sai alto: o dia em que o teste foi desligado no meio (o fim não é guardado) e anúncio que leva direto ao quiz
+(`/musica/criar`, sem sorteio).
 
 **Regra de decisão** (combinada antes de ver os números):
 - Corte no 1º dia (desligar e investigar): no Vídeo, deu o play abaixo de 60% das visitas, ou começou o quiz abaixo

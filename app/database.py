@@ -2815,7 +2815,29 @@ def _canal_da_visita(v: dict) -> str:
     return 'outro'
 
 
-def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float = 7.3) -> list:
+def _dia_inteiro_de_teste(canal: str, dia, inicio_teste) -> bool:
+    """O teste rodou o dia inteiro para este canal? Só então o custo do anúncio do dia se divide pelas visitas
+    sorteadas: no dia em que o teste (ou o canal) entrou, parte das visitas da campanha não foi sorteada e o gasto do
+    dia inteiro cairia sobre poucas visitas (a Meta entrou às 23h41 de 01/01: R$ 399 em 2 visitas)."""
+    import datetime as _dt
+    from musica.teste_video import CANAL_ENTROU_EM, TESTE_COMECOU_EM
+    def data(valor):
+        if isinstance(valor, _dt.datetime):
+            return valor.date()
+        if isinstance(valor, _dt.date):
+            return valor
+        return _dt.date.fromisoformat(str(valor)[:10])
+    if dia is None:
+        return True
+    dia = data(dia)
+    canal_entrou = CANAL_ENTROU_EM.get(canal) or TESTE_COMECOU_EM
+    if dia <= data(canal_entrou):
+        return False
+    # o dia em que o teste foi (re)ligado; os dias antes dele com visitas sorteadas são de um período ligado anterior
+    return not (inicio_teste and dia == data(inicio_teste))
+
+
+def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float = 7.3, inicio_teste=None) -> list:
     """Resultado do A/B da página em vídeo (admin, Analytics Web): uma linha por variante com o funil, as compras, os
     custos e o lucro das visitas do período (rascunhos com variante_landing, por data_contato_site). As linhas vêm
     por canal (`canal`: 'todos', 'google', 'meta', 'outro') — desde 01/2027 a Meta também é sorteada, e os públicos
@@ -2832,8 +2854,10 @@ def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float
     rascunho: vale a campanha do último clique, mas o dia é o da criação do rascunho (o reaproveitado em 24 h por outro
     anúncio no dia seguinte fica no dia de antes — raro, aceito). Visita sem campanha (voltou pelo cookie) custa 0 e
     conta em `visitas_sem_campanha`. Visita de campanha sem investimento gravado no dia entra em `visitas_sem_custo` (a
-    tela avisa) em vez de custo zero. Dia com o teste desligado no meio, ou anúncio que leva direto ao quiz
-    (/musica/criar, sem sorteio): o custo por visita sai alto.
+    tela avisa) em vez de custo zero. Dia em que o teste (`inicio_teste`, o teste_landing.inicio) ou o canal
+    (teste_video.CANAL_ENTROU_EM) entrou: sem custo de anúncio, em `visitas_dia_parcial` (o gasto do dia inteiro
+    cairia sobre poucas visitas). Ainda saem altos: o dia em que o teste foi desligado no meio (não guardamos o fim)
+    e anúncio que leva direto ao quiz (/musica/criar, sem sorteio).
     Lucro = receita − custos − anúncio − imposto (`taxa_imposto`% da receita, como no ROI)."""
     from custos_variaveis import (CREDITOS_KIE_SQL, GERACAO_DEVOLVIDA, cotacao_apiframe, usd_dos_creditos)
     from sms import config as config_sms
@@ -2896,12 +2920,23 @@ def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float
     total_visitas_dia = {(l['campaignid'], str(l['dia'])): int(l['n'] or 0) for l in visitas_campanha}
     investido_dia = {(l['campaignid'], str(l['data'])): float(l['valor_investido'] or 0) for l in investimentos}
 
-    def custo_da_visita(v):
+    # o canal de cada campanha, pelas visitas dela que têm o sinal (uma visita da Meta sem fbc e sem o cadastro fica
+    # 'outro', mas o gasto e o divisor são da campanha: o dia parcial também tem que ser)
+    canal_da_campanha = {}
+    for v in visitas:
+        canal_v = _canal_da_visita(v)
+        if canal_v != 'outro' and (v.get('campaignid') or '').strip():
+            canal_da_campanha.setdefault(v['campaignid'].strip(), canal_v)
+
+    def custo_da_visita(v, canal):
         """Custo do anúncio desta visita: 0.0 sem campanha (voltou pelo cookie do sorteio, sem clique — não há anúncio a
-        cobrar); None se tem campanha e ela ainda não tem investimento gravado no dia (a tela avisa)."""
+        cobrar); 'parcial' no dia em que o teste ou o canal entrou; None se tem campanha e ela ainda não tem
+        investimento gravado no dia (a tela avisa)."""
         chave = ((v.get('campaignid') or '').strip(), str(v.get('dia')))
         if not chave[0]:
             return 0.0
+        if not _dia_inteiro_de_teste(canal_da_campanha.get(chave[0], canal), v.get('dia'), inicio_teste):
+            return 'parcial'
         if chave not in investido_dia or not total_visitas_dia.get(chave):
             return None
         return investido_dia[chave] / total_visitas_dia[chave]
@@ -2912,16 +2947,18 @@ def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float
         variante = v['variante'] or ''
         teste = variante.endswith('-forcado')
         base = variante.replace('-forcado', '')
-        chaves = [(base, teste, 'todos')] + ([] if teste else [(base, teste, _canal_da_visita(v))])
+        canal = _canal_da_visita(v)
+        chaves = [(base, teste, 'todos')] + ([] if teste else [(base, teste, canal)])
         grupos_de[v['id']] = chaves
         nivel = _nivel_quiz_teste(v['pagina'], v['etapa'])
-        anuncio = None if teste else custo_da_visita(v)
+        anuncio = None if teste else custo_da_visita(v, canal)
         for chave in chaves:
             t = grupos.setdefault(chave, {
                 'variante': chave[0], 'teste': teste, 'canal': chave[2], 'visitas': 0, 'play': 0, 'abertura': 0,
                 'quero_ver': 0, 'quiz': 0, 'terminou_quiz': 0, 'previa': 0, 'checkout': 0, 'compraram': 0,
                 'pedidos_pagos': 0, 'clipe': 0, 'receita': 0.0, 'geracoes': 0, 'custo_gerador': 0.0,
-                'custo_sms': 0.0, 'custo_anuncio': 0.0, 'visitas_sem_custo': 0, 'visitas_sem_campanha': 0})
+                'custo_sms': 0.0, 'custo_anuncio': 0.0, 'visitas_sem_custo': 0, 'visitas_sem_campanha': 0,
+                'visitas_dia_parcial': 0})
             t['visitas'] += 1
             for k in ('play', 'abertura', 'quero_ver', 'quiz'):
                 t[k] += 1 if nivel[k] else 0
@@ -2929,6 +2966,8 @@ def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float
             if not teste:
                 if anuncio is None:
                     t['visitas_sem_custo'] += 1
+                elif anuncio == 'parcial':
+                    t['visitas_dia_parcial'] += 1
                 else:
                     t['custo_anuncio'] += anuncio
                 if not (v.get('campaignid') or '').strip():
