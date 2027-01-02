@@ -13,7 +13,8 @@ Ordem (a primeira que decide vale):
   5. convite (recompra/indicação)      → atual, fora do teste (mesmo com cookie: quem já comprou não é visita de anúncio)
   6. variante já gravada no rascunho   → a mesma
   7. cookie do sorteio                 → a mesma (rascunho novo depois de 24 h, outro F5, voltou digitando o endereço)
-  8. visita de anúncio                 → sorteio pelo percentual
+  8. visita de anúncio                 → sorteio pelo percentual (Google: gclid/gbraid/wbraid; Meta: utm_source=meta
+                                         + campanha, meta_clique.clique_meta — a Meta entrou em 01/2027)
   9. o resto (orgânico sem cookie)     → atual, fora do teste
 """
 import random

@@ -50,10 +50,12 @@ Cada vídeo toca uma vez por visita. Voltar uma pergunta não repete vídeo.
 **Onde:** na própria `/musica/` (o destino dos anúncios), sem redirecionar: `rotas.inicio` renderiza `video.html` no
 lugar de `inicio.html` (o GCLID do rascunho e o cookie de origem continuam iguais). O México não entra.
 
-**Quem entra:** só visita de anúncio (`gclid`/`gbraid`/`wbraid`), sem convite (`?origem=`). Orgânico e recompra veem
-a de sempre, fora da conta. Robô (`links_curtos.eh_robo`, ex.: AdsBot) **cai no sorteio como gente**, mas não é
-gravado: mostrar ao revisor do Google Ads sempre a página de sempre seria cloaking ("Circumventing systems", risco de
-suspensão da conta).
+**Quem entra:** só visita de anúncio, sem convite (`?origem=`): Google (`gclid`/`gbraid`/`wbraid`) e, desde 02/01/2027,
+Meta (`utm_source=meta` com a campanha, a mesma regra de `meta_clique.clique_meta` que grava a campanha e o `fbc` no
+rascunho; até então a Meta ficava fora por engano — a regra só conhecia o clique do Google). Orgânico e recompra veem a
+de sempre, fora da conta. Robô (`links_curtos.eh_robo`, ex.: AdsBot, `facebookexternalhit`) **cai no sorteio como
+gente**, mas não é gravado: mostrar ao revisor de anúncios sempre a página de sempre seria cloaking ("Circumventing
+systems" no Google, risco de suspensão da conta).
 
 **O grupo nunca troca** (`musica/teste_video.py`, ordem no docstring): a variante fica no rascunho da visita
 (`pedidos.variante_landing`) e no cookie `musica_ab_<produto>` (30 dias). Volta por F5, lembrete, outro clique ou
@@ -72,14 +74,29 @@ o clipe avulso depois. Por isso quem volta por lembrete para a página de sempre
 `musica-v2`, "a última página vence") continua contando para o Vídeo. **Não use** o quadro "Teste A/B das landings"
 para este teste: a landing de sempre não grava a etapa 0 e o vídeo grava, as bases são diferentes.
 
+**Por canal:** a tabela vem em blocos — todos, Google, Meta (e "sem canal", se houver). O canal sai do próprio
+rascunho, não do cadastro da campanha: clique do Google (o rascunho grava `''`, não NULL) → Google; `fbc` ou campanha
+cadastrada como `meta` → Meta. **Cada canal decide separado** (públicos diferentes: no Meta o clipe junto sai menos,
+19% × 27% em dez/2026). **Ler a Meta a partir de 02/01/2027** (antes disso, quem estava no meio do funil e voltou pelo
+anúncio pode ter caído no sorteio com o quiz andado).
+
 **Métrica principal: margem por visita** = (receita − gerador da música − SMS) ÷ visitas. O anúncio custa igual para
-os dois grupos; o clipe animado fica de fora (centavos por compra).
+os dois grupos do mesmo canal; o clipe animado fica de fora (~R$ 2 por clipe).
+
+**Lucro por visita** (o dinheiro de verdade) = margem − anúncio − imposto (o `?imposto=` do ROI, 7,3% padrão). O
+anúncio de cada visita = investimento do dia da campanha dela (`orcamento_campanha`) ÷ as visitas **sorteadas** da
+campanha no dia (robô, pré-carregamento do app — `Sec-Purpose`/`Purpose`/`X-Purpose` prefetch —, QA e pedido do
+checkout não contam; com o teste ligado, toda visita de anúncio humana em `/musica/` é sorteada). Campanha do último
+clique, dia da criação do rascunho. Visita sem campanha (voltou pelo cookie) custa 0 ("N sem anúncio"). Campanha sem investimento gravado no
+dia (ainda não sincronizou) não vira custo zero: a tela avisa "N sem custo". Fica alto demais em dia com o teste
+desligado no meio ou com anúncio que leva direto ao quiz (`/musica/criar`, sem sorteio).
 
 **Regra de decisão** (combinada antes de ver os números):
 - Corte no 1º dia (desligar e investigar): no Vídeo, deu o play abaixo de 60% das visitas, ou começou o quiz abaixo
   da metade da taxa do Atual, ou erro visível no iPhone/Android.
-- Decisão: com 40 compras ou mais em cada grupo (ou 7 dias, o que vier depois), olhando as visitas até 3 dias antes da
-  leitura (compras por lembrete chegam depois).
+- Decisão: com 40 compras ou mais em cada grupo **do canal** (ou 7 dias, o que vier depois), olhando as visitas até 3
+  dias antes da leitura (compras por lembrete chegam depois). Se o vídeo ganhar num canal e perder no outro, o passo
+  seguinte é um percentual por canal (hoje é um só para o produto).
 
 **Desempenho:** os vídeos (43 MB no caminho inteiro; 16 MB antes da 1ª pergunta) saem pelo **nginx**
 (`infra/nginx/conf.d/musica-video.inc`, incluído do `novelas.inc`; volume `./app/musica/static/video` →

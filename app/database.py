@@ -2802,23 +2802,49 @@ def _nivel_quiz_teste(pagina, etapa) -> dict:
     return {'play': passou, 'abertura': passou, 'quero_ver': passou, 'quiz': passou}
 
 
-def busca_teste_landing(produto_id: int, data_ini, data_fim) -> list:
-    """Resultado do A/B da página em vídeo (admin, Analytics Web): uma linha por variante com o funil, as compras e os
-    custos variáveis das visitas do período (rascunhos com variante_landing, por data_contato_site). As de QA
-    ('-forcado') vêm em linhas separadas, depois (`teste` = True).
+CANAIS_TESTE_LANDING = ('google', 'meta')   # a ordem das linhas na tela; 'todos' vem antes, 'outro' depois
+
+
+def _canal_da_visita(v: dict) -> str:
+    """De onde veio a visita sorteada, pelo próprio rascunho (não pelo cadastro da campanha): clique do Google
+    (gclid/wbraid/gbraid) ou da Meta (fbc, ou campanha cadastrada como meta). O rascunho grava '' e não NULL."""
+    if any((v.get(c) or '').strip() for c in ('gclid', 'wbraid', 'gbraid')):
+        return 'google'
+    if v.get('fbc') or v.get('plataforma') == 'meta':
+        return 'meta'
+    return 'outro'
+
+
+def busca_teste_landing(produto_id: int, data_ini, data_fim, taxa_imposto: float = 7.3) -> list:
+    """Resultado do A/B da página em vídeo (admin, Analytics Web): uma linha por variante com o funil, as compras, os
+    custos e o lucro das visitas do período (rascunhos com variante_landing, por data_contato_site). As linhas vêm
+    por canal (`canal`: 'todos', 'google', 'meta', 'outro') — desde 01/2027 a Meta também é sorteada, e os públicos
+    reagem diferente. As de QA ('-forcado') vêm no fim, só em 'todos' (`teste` = True).
 
     A compra é da VISITA, não da última página: música criada no rascunho (musicas.pedido_origem_id) e pedidos pagos
     dela (musica_pedidos + musicas.pedido_id) — quem voltou por lembrete conta para a variante em que foi sorteada.
     Custos: gerador da música (musica_geracoes, sem as devolvidas) e SMS (ref_tipo 'musica') das músicas da visita,
-    convertidos na hora como no ROI (custos_variaveis). O clipe animado fica de fora (centavos por compra)."""
+    convertidos na hora como no ROI (custos_variaveis). O clipe animado fica de fora (~R$ 2 por clipe).
+
+    Anúncio (para o lucro): cada visita carrega o custo por visita da campanha dela NAQUELE dia = investimento do dia
+    (orcamento_campanha) ÷ as visitas sorteadas da campanha no dia (com o teste ligado, toda visita de anúncio humana
+    em /musica/ é sorteada; robô, pré-carregamento, QA e pedido do checkout ficam fora). Campanha e dia são os do
+    rascunho: vale a campanha do último clique, mas o dia é o da criação do rascunho (o reaproveitado em 24 h por outro
+    anúncio no dia seguinte fica no dia de antes — raro, aceito). Visita sem campanha (voltou pelo cookie) custa 0 e
+    conta em `visitas_sem_campanha`. Visita de campanha sem investimento gravado no dia entra em `visitas_sem_custo` (a
+    tela avisa) em vez de custo zero. Dia com o teste desligado no meio, ou anúncio que leva direto ao quiz
+    (/musica/criar, sem sorteio): o custo por visita sai alto.
+    Lucro = receita − custos − anúncio − imposto (`taxa_imposto`% da receita, como no ROI)."""
     from custos_variaveis import (CREDITOS_KIE_SQL, GERACAO_DEVOLVIDA, cotacao_apiframe, usd_dos_creditos)
     from sms import config as config_sms
     filtro = ("FROM pedidos o WHERE o.produto_id = %s AND o.data_contato_site BETWEEN %s AND %s "
               "AND o.variante_landing IS NOT NULL")
     params = (produto_id, data_ini, data_fim)
     visitas = db.execute_query(
-        f"""SELECT o.id, o.variante_landing AS variante, q.pagina, q.etapa
+        f"""SELECT o.id, o.variante_landing AS variante, q.pagina, q.etapa, o.gclid, o.wbraid, o.gbraid, o.fbc,
+                   o.campaignid, DATE(o.data_contato_site) AS dia, c.plataforma
             FROM pedidos o LEFT JOIN quiz_progresso q ON q.pedido_id = o.id
+            LEFT JOIN campanhas c ON c.produto_id = o.produto_id AND c.campaignid = o.campaignid
             WHERE o.produto_id = %s AND o.data_contato_site BETWEEN %s AND %s AND o.variante_landing IS NOT NULL""",
         params, fetch_all=True) or []
     musicas = db.execute_query(
@@ -2853,59 +2879,105 @@ def busca_teste_landing(produto_id: int, data_ini, data_fim) -> list:
               AND m.pedido_origem_id IN (SELECT o.id {filtro})
             GROUP BY m.pedido_origem_id""",
         params, fetch_all=True) or []
+    # anúncio: visitas sorteadas de cada campanha por dia (as dos dois grupos; sem QA) e o investimento do dia. Só as
+    # sorteadas: robô (o pré-visualizador da Meta sem cookie abre um rascunho a cada acesso) e pedido aberto no
+    # checkout também têm a campanha e baixariam o custo por visita.
+    visitas_campanha = db.execute_query(
+        """SELECT o.campaignid, DATE(o.data_contato_site) AS dia, COUNT(*) AS n
+           FROM pedidos o WHERE o.produto_id = %s AND o.data_contato_site BETWEEN %s AND %s
+             AND o.campaignid IS NOT NULL AND o.campaignid <> ''
+             AND o.variante_landing IS NOT NULL AND o.variante_landing NOT LIKE '%%-forcado'
+           GROUP BY o.campaignid, DATE(o.data_contato_site)""",
+        params, fetch_all=True) or []
+    investimentos = db.execute_query(
+        """SELECT campaignid, data, valor_investido FROM orcamento_campanha
+           WHERE produto_id = %s AND data BETWEEN DATE(%s) AND DATE(%s)""",
+        params, fetch_all=True) or []
+    total_visitas_dia = {(l['campaignid'], str(l['dia'])): int(l['n'] or 0) for l in visitas_campanha}
+    investido_dia = {(l['campaignid'], str(l['data'])): float(l['valor_investido'] or 0) for l in investimentos}
 
-    grupo_de = {}   # rascunho → (variante, teste)
+    def custo_da_visita(v):
+        """Custo do anúncio desta visita: 0.0 sem campanha (voltou pelo cookie do sorteio, sem clique — não há anúncio a
+        cobrar); None se tem campanha e ela ainda não tem investimento gravado no dia (a tela avisa)."""
+        chave = ((v.get('campaignid') or '').strip(), str(v.get('dia')))
+        if not chave[0]:
+            return 0.0
+        if chave not in investido_dia or not total_visitas_dia.get(chave):
+            return None
+        return investido_dia[chave] / total_visitas_dia[chave]
+
+    grupos_de = {}   # rascunho → chaves (variante, teste, canal) em que a visita conta
     grupos = {}
     for v in visitas:
         variante = v['variante'] or ''
         teste = variante.endswith('-forcado')
-        chave = (variante.replace('-forcado', ''), teste)
-        grupo_de[v['id']] = chave
-        t = grupos.setdefault(chave, {
-            'variante': chave[0], 'teste': teste, 'visitas': 0, 'play': 0, 'abertura': 0, 'quero_ver': 0, 'quiz': 0,
-            'terminou_quiz': 0, 'previa': 0, 'checkout': 0, 'compraram': 0, 'pedidos_pagos': 0, 'clipe': 0,
-            'receita': 0.0, 'geracoes': 0, 'custo_gerador': 0.0, 'custo_sms': 0.0})
-        t['visitas'] += 1
+        base = variante.replace('-forcado', '')
+        chaves = [(base, teste, 'todos')] + ([] if teste else [(base, teste, _canal_da_visita(v))])
+        grupos_de[v['id']] = chaves
         nivel = _nivel_quiz_teste(v['pagina'], v['etapa'])
-        for k in ('play', 'abertura', 'quero_ver', 'quiz'):
-            t[k] += 1 if nivel[k] else 0
-        t['checkout'] += 1 if v['etapa'] is not None and int(v['etapa']) >= 40 and int(v['etapa']) != 41 else 0
+        anuncio = None if teste else custo_da_visita(v)
+        for chave in chaves:
+            t = grupos.setdefault(chave, {
+                'variante': chave[0], 'teste': teste, 'canal': chave[2], 'visitas': 0, 'play': 0, 'abertura': 0,
+                'quero_ver': 0, 'quiz': 0, 'terminou_quiz': 0, 'previa': 0, 'checkout': 0, 'compraram': 0,
+                'pedidos_pagos': 0, 'clipe': 0, 'receita': 0.0, 'geracoes': 0, 'custo_gerador': 0.0,
+                'custo_sms': 0.0, 'custo_anuncio': 0.0, 'visitas_sem_custo': 0, 'visitas_sem_campanha': 0})
+            t['visitas'] += 1
+            for k in ('play', 'abertura', 'quero_ver', 'quiz'):
+                t[k] += 1 if nivel[k] else 0
+            t['checkout'] += 1 if v['etapa'] is not None and int(v['etapa']) >= 40 and int(v['etapa']) != 41 else 0
+            if not teste:
+                if anuncio is None:
+                    t['visitas_sem_custo'] += 1
+                else:
+                    t['custo_anuncio'] += anuncio
+                if not (v.get('campaignid') or '').strip():
+                    t['visitas_sem_campanha'] += 1
 
     def por_visita(linhas):
         vistos = {}
         for l in linhas:
-            if l['origem'] in grupo_de:
+            if l['origem'] in grupos_de:
                 vistos.setdefault(l['origem'], []).append(l)
         return vistos
 
+    def grupos_da(origem):
+        return [grupos[c] for c in grupos_de[origem]]
+
     for origem, ms in por_visita(musicas).items():
-        t = grupos[grupo_de[origem]]
-        t['terminou_quiz'] += 1
-        t['previa'] += 1 if any(m['status'] == 'previa_pronta' or m['liberada_em'] for m in ms) else 0
+        for t in grupos_da(origem):
+            t['terminou_quiz'] += 1
+            t['previa'] += 1 if any(m['status'] == 'previa_pronta' or m['liberada_em'] for m in ms) else 0
     for origem, ps in por_visita(pagos).items():
-        t = grupos[grupo_de[origem]]
-        t['compraram'] += 1
-        t['pedidos_pagos'] += len(ps)
-        # planos com vídeo: clipe animado (junto ou avulso depois) ou o videoclipe de fotos
-        t['clipe'] += 1 if any((p['slug'] or '').startswith('clipe') or p['slug'] == 'videoclipe' for p in ps) else 0
-        t['receita'] += sum(float(p['valor_pago'] or 0) for p in ps)
+        for t in grupos_da(origem):
+            t['compraram'] += 1
+            t['pedidos_pagos'] += len(ps)
+            # planos com vídeo: clipe animado (junto ou avulso depois) ou o videoclipe de fotos
+            t['clipe'] += 1 if any((p['slug'] or '').startswith('clipe') or p['slug'] == 'videoclipe' for p in ps) else 0
+            t['receita'] += sum(float(p['valor_pago'] or 0) for p in ps)
     fator = cotacao_apiframe()['fator'] if geracoes else 0.0
     for origem, gs in por_visita(geracoes).items():
-        t = grupos[grupo_de[origem]]
-        for g in gs:
-            t['geracoes'] += int(g['geracoes'] or 0)
-            t['custo_gerador'] += usd_dos_creditos(int(g['creditos'] or 0), int(g['creditos_kie'] or 0)) * fator
+        for t in grupos_da(origem):
+            for g in gs:
+                t['geracoes'] += int(g['geracoes'] or 0)
+                t['custo_gerador'] += usd_dos_creditos(int(g['creditos'] or 0), int(g['creditos_kie'] or 0)) * fator
     for origem, ss in por_visita(sms).items():
-        grupos[grupo_de[origem]]['custo_sms'] += sum(int(s['partes'] or 0) for s in ss) * config_sms.CUSTO_UNITARIO
+        for t in grupos_da(origem):
+            t['custo_sms'] += sum(int(s['partes'] or 0) for s in ss) * config_sms.CUSTO_UNITARIO
 
     for t in grupos.values():
         t['custo'] = t['custo_gerador'] + t['custo_sms']
         t['margem'] = t['receita'] - t['custo']
+        t['imposto'] = t['receita'] * float(taxa_imposto or 0) / 100
+        t['lucro'] = t['margem'] - t['custo_anuncio'] - t['imposto']
         n = t['visitas']
         t['receita_visita'] = t['receita'] / n if n else 0.0
         t['margem_visita'] = t['margem'] / n if n else 0.0
+        t['lucro_visita'] = t['lucro'] / n if n else 0.0
         t['ticket'] = t['receita'] / t['compraram'] if t['compraram'] else 0.0
-    ordem = [(v, teste) for teste in (False, True) for v in ('atual', 'video')]
+    canais = ('todos',) + CANAIS_TESTE_LANDING + ('outro',)
+    ordem = [(v, False, c) for c in canais for v in ('atual', 'video')] + \
+            [(v, True, 'todos') for v in ('atual', 'video')]
     return [grupos[k] for k in ordem if k in grupos]
 
 

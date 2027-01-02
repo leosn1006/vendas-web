@@ -469,16 +469,28 @@ def _variante_do_teste(pedido_id):
     cookie = request.cookies.get(teste_video.nome_cookie(_pid()))
     if not percentual and forcado not in teste_video.VARIANTES and not (cookie or '').endswith(teste_video.SUFIXO_QA):
         return 'atual', None   # desligado: nem consulta o pedido
+    from meta_clique import clique_meta
     do_pedido = _variante_do_pedido(pedido_id) if pedido_id else None
     ip = request.headers.get('X-Real-IP') or request.remote_addr or ''
     decisao = teste_video.decidir(
         percentual=percentual, forcado=forcado, cookie=cookie, do_pedido=do_pedido,
-        campanha=any(request.args.get(p) for p in ('gclid', 'gbraid', 'wbraid')),
+        # visita de anúncio: clique do Google ou da Meta (a mesma regra que grava a campanha da Meta no rascunho)
+        campanha=any(request.args.get(p) for p in ('gclid', 'gbraid', 'wbraid')) or clique_meta(request.args) is not None,
         convite=bool(regras.origem_valida(request.args.get('origem'))),
-        robo=eh_robo(request.headers.get('User-Agent'), 'GET', ip))
+        robo=eh_robo(request.headers.get('User-Agent'), 'GET', ip) or _eh_pre_carregamento())
     if decisao['gravar'] and pedido_id and (not do_pedido or decisao['gravar'].endswith(teste_video.SUFIXO_QA)):
         _gravar_variante(pedido_id, decisao['gravar'])
     return decisao['mostrar'], decisao['cookie']
+
+
+def _eh_pre_carregamento():
+    """O navegador (ou o app do Instagram/Facebook) abrindo a página ANTES do clique, para ela aparecer mais rápido:
+    no teste A/B conta como robô (vê o sorteio, não é gravado) — senão cada pré-carregamento vira uma visita que nunca
+    deu o play e derruba a conversão do grupo."""
+    h = request.headers
+    pedidos = ' '.join((h.get('Sec-Purpose') or '', h.get('Purpose') or '', h.get('X-Purpose') or '',
+                        h.get('X-Moz') or '')).lower()
+    return 'prefetch' in pedidos or 'preview' in pedidos or 'prerender' in pedidos
 
 
 def _com_cookie_do_teste(resposta, valor):

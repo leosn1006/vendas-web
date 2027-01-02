@@ -1,7 +1,8 @@
 {# A/B da página em vídeo da Música (docs/MUSICA_VIDEO.md "Teste A/B"): quem chega do anúncio em /musica/ é sorteado
    entre a página de sempre ("Atual") e a da apresentadora ("Vídeo"). Conta pela variante gravada no rascunho da visita:
-   a compra que volta por lembrete conta para o grupo em que ela foi sorteada. As visitas de QA (?ab= e /musica/v2
-   direto) ficam em linhas separadas. #}
+   a compra que volta por lembrete conta para o grupo em que ela foi sorteada. Linhas por canal (todos, Google, Meta:
+   a Meta entrou em 01/2027 — ler a Meta a partir do dia em que entrou). As visitas de QA (?ab= e /musica/v2 direto)
+   ficam em linhas separadas, no fim. #}
 {% if mostrar_teste_video %}
 {% set pct_video = config_teste_landing.percentual_video if config_teste_landing else 0 %}
 <div class="card" id="teste-video">
@@ -31,13 +32,18 @@
                     <th style="text-align:right;">Receita / visita</th>
                     <th style="text-align:right;">Custo variável</th>
                     <th style="text-align:right;">Margem / visita</th>
+                    <th style="text-align:right;" title="Investimento do dia da campanha ÷ visitas dela no dia">Anúncio</th>
+                    <th style="text-align:right;" title="Receita − custo variável − anúncio − imposto ({{ '%.1f'|format(taxa_imposto_teste) }}%), por visita">Lucro / visita</th>
                     <th style="text-align:right;">Ticket</th>
                 </tr>
             </thead>
             <tbody>
+                {% set nomes_canal = {'todos': 'Todos os canais', 'google': 'Google', 'meta': 'Meta (Instagram/Facebook) — desde 01/2027', 'outro': 'Sem canal identificado'} %}
                 {% for t in teste_landing %}
                 {% if t.teste and (loop.first or not loop.previtem.teste) %}
-                <tr><td colspan="9" style="font-size:12px;font-weight:700;color:var(--muted);padding-top:14px">QA (<code>?ab=</code> e <code>/musica/v2</code> direto) — fora do resultado do teste</td></tr>
+                <tr><td colspan="11" style="font-size:12px;font-weight:700;color:var(--muted);padding-top:14px">QA (<code>?ab=</code> e <code>/musica/v2</code> direto) — fora do resultado do teste</td></tr>
+                {% elif not t.teste and (loop.first or loop.previtem.canal != t.canal) %}
+                <tr><td colspan="11" style="font-size:12px;font-weight:700;padding-top:14px">{{ nomes_canal.get(t.canal, t.canal) }}</td></tr>
                 {% endif %}
                 <tr{% if t.teste %} style="color:var(--muted)"{% endif %}>
                     <td><strong>{{ 'Vídeo' if t.variante == 'video' else 'Atual' }}</strong>{% if t.teste %} <span style="font-size:11px">· QA</span>{% endif %}</td>
@@ -52,6 +58,8 @@
                     <td style="text-align:right;font-family:var(--mono);">{{ t.receita_visita|brl }}</td>
                     <td style="text-align:right;font-family:var(--mono);" title="Gerador {{ t.custo_gerador|brl }} + SMS {{ t.custo_sms|brl }}">{{ t.custo|brl }}</td>
                     <td style="text-align:right;font-family:var(--mono);"><strong>{{ t.margem_visita|brl }}</strong></td>
+                    <td style="text-align:right;font-family:var(--mono);">{% if t.teste %}—{% else %}{{ t.custo_anuncio|brl }}{% if t.visitas_sem_campanha %}<br><span style="font-size:11px;color:var(--muted)" title="Voltou pelo cookie do sorteio, sem clique de anúncio: sem custo de anúncio">{{ t.visitas_sem_campanha }} sem anúncio</span>{% endif %}{% if t.visitas_sem_custo %}<br><span style="font-size:11px;color:var(--warning, #b45309)" title="Campanha sem investimento gravado no dia (ainda não sincronizou?): essas visitas entram sem custo de anúncio">⚠️ {{ t.visitas_sem_custo }} sem custo</span>{% endif %}{% endif %}</td>
+                    <td style="text-align:right;font-family:var(--mono);">{% if t.teste %}—{% else %}<strong>{{ t.lucro_visita|brl }}</strong>{% endif %}</td>
                     <td style="text-align:right;font-family:var(--mono);">{{ t.ticket|brl if t.compraram else '—' }}</td>
                 </tr>
                 {% endfor %}
@@ -60,9 +68,9 @@
     </div>
     {% endif %}
     <p style="font-size:12px;color:var(--muted);margin-top:8px">
-        <strong>Como decidir</strong> (combinado antes do teste): a métrica é a <strong>margem por visita</strong> (receita − gerador da música − SMS, sem o anúncio, que é o mesmo nos dois). Decidir só com <strong>40 compras ou mais em cada grupo</strong> (ou 7 dias, o que vier depois), olhando as visitas até 3 dias antes de hoje: compras por lembrete chegam dias depois.
+        <strong>Como decidir</strong> (combinado antes do teste): a métrica é a <strong>margem por visita</strong> (receita − gerador da música − SMS; o anúncio é o mesmo nos dois grupos do mesmo canal) e, para o dinheiro de verdade, o <strong>lucro por visita</strong> (− anúncio − imposto). <strong>Cada canal decide separado</strong> (Google e Meta são públicos diferentes). Decidir só com <strong>40 compras ou mais em cada grupo do canal</strong> (ou 7 dias, o que vier depois), olhando as visitas até 3 dias antes de hoje: compras por lembrete chegam dias depois. A Meta entrou no teste em 01/2027: ler a Meta a partir desse dia.
         <strong>Corte no 1º dia</strong> (desligar e investigar): no Vídeo, deu o play abaixo de 60% das visitas, ou começou o quiz abaixo da metade da taxa do Atual.
-        Visita = rascunho sorteado (só quem veio do anúncio: gclid/gbraid/wbraid, sem convite, sem robô). Compra = pedido pago (Pix/cartão) de uma música criada na visita, inclusive o clipe avulso depois. O custo do clipe animado fica de fora (centavos por compra).
+        Visita = rascunho sorteado (só quem veio do anúncio — Google: gclid/gbraid/wbraid; Meta: utm_source=meta com a campanha —, sem convite, sem robô). Anúncio da visita = investimento do dia da campanha ÷ todas as visitas dela no dia. Compra = pedido pago (Pix/cartão) de uma música criada na visita, inclusive o clipe avulso depois. O custo do clipe animado fica de fora (centavos por compra).
     </p>
 </div>
 {% endif %}

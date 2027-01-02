@@ -159,21 +159,60 @@ def test_erro_no_banco_do_teste_mostra_a_landing_de_sempre(cliente, monkeypatch)
     assert r.status_code == 200 and not _eh_video(r)
 
 
+META = '/musica/?utm_source=meta&gad_campaignid=120231&fbclid=IwAR0abc'
+
+
+@pytest.mark.parametrize('caminho', [META, '/musica/?utm_source=meta&gad_campaignid=120231'])
+def test_visita_da_meta_e_sorteada_e_usa_o_mesmo_rascunho(cliente, banco, monkeypatch, caminho):  # noqa: F811
+    """A Meta entrou no teste em 01/2027 (com ou sem fbclid, como meta_clique.clique_meta). O vídeo usa o rascunho da
+    chegada (o que guarda a campanha e o fbc), então a venda continua indo para a API de Conversões da Meta."""
+    monkeypatch.setattr(teste_video.random, 'random', lambda: 0.1)
+    r = cliente.get(caminho, headers={'User-Agent': CHROME})
+    assert _eh_video(r) and banco['gravadas'] == ['video']
+    assert any(c.startswith('pedido_web_17=77;') for c in r.headers.getlist('Set-Cookie'))
+
+
+@pytest.mark.parametrize('caminho', ['/musica/?utm_source=meta', '/musica/?utm_source=meta&gad_campaignid=abc',
+                                     '/musica/?fbclid=IwAR0abc'])
+def test_meta_sem_campanha_valida_fica_fora(cliente, banco, monkeypatch, caminho):  # noqa: F811
+    monkeypatch.setattr(teste_video.random, 'random', lambda: 0.1)
+    assert not _eh_video(cliente.get(caminho, headers={'User-Agent': CHROME}))
+    assert banco['gravadas'] == []
+
+
+@pytest.mark.parametrize('cabecalho', [{'Sec-Purpose': 'prefetch'}, {'Sec-Purpose': 'prefetch;prerender'},
+                                       {'Purpose': 'prefetch'}, {'X-Purpose': 'preview'}])
+def test_pre_carregamento_do_app_cai_no_sorteio_sem_entrar_na_conta(cliente, banco, monkeypatch, cabecalho):  # noqa: F811
+    """O app do Instagram/Facebook pode abrir a página antes do clique: não é visita (nunca daria o play)."""
+    monkeypatch.setattr(teste_video.random, 'random', lambda: 0.1)
+    r = cliente.get(META, headers={'User-Agent': CHROME, **cabecalho})
+    assert _eh_video(r) and banco['gravadas'] == []
+
+
+def test_robo_da_meta_cai_no_sorteio_sem_entrar_na_conta(cliente, banco, monkeypatch):  # noqa: F811
+    """O revisor de anúncios da Meta vê o que as pessoas veem (nada de cloaking), sem virar visita."""
+    monkeypatch.setattr(teste_video.random, 'random', lambda: 0.1)
+    r = cliente.get(META, headers={'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'})
+    assert _eh_video(r) and banco['gravadas'] == []
+    assert not any(c.startswith('musica_ab_') for c in r.headers.getlist('Set-Cookie'))
+
+
 # --- a conta do admin ----------------------------------------------------------------------------------------------
 
 def test_admin_conta_pela_variante_do_rascunho_e_a_compra_por_lembrete_fica_no_video(monkeypatch):
     """Visita 1 (vídeo) voltou por lembrete para a página de sempre (quiz_progresso passou para musica-v2) e comprou
     a música e depois o clipe avulso: conta no Vídeo. Visita 2 (atual) parou no quiz. Visita 3 é QA."""
     respostas = {
-        'q.pagina': [{'id': 1, 'variante': 'video', 'pagina': 'musica-v2', 'etapa': 30},
-                     {'id': 2, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 3},
+        'q.pagina': [{'id': 1, 'variante': 'video', 'pagina': 'musica-v2', 'etapa': 30, 'gclid': 'g1'},
+                     {'id': 2, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 3, 'gclid': 'g2'},
                      {'id': 3, 'variante': 'video-forcado', 'pagina': 'musica-video', 'etapa': 1},
-                     {'id': 4, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 4}],
+                     {'id': 4, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 4, 'gclid': 'g4'}],
         'm.status': [{'id': 10, 'origem': 1, 'status': 'previa_pronta', 'liberada_em': '2026-12-31'}],
         'DISTINCT x.origem': [{'origem': 1, 'id': 500, 'valor_pago': 19.9, 'slug': 'musica'},
                               {'origem': 1, 'id': 501, 'valor_pago': 19.9, 'slug': 'clipe-avulso'}],
         'musica_geracoes': [{'origem': 1, 'geracoes': 2, 'creditos': 22, 'creditos_kie': 0}],
         'sms_envios': [{'origem': 1, 'partes': 3}],
+        'GROUP BY o.campaignid': [], 'orcamento_campanha': [],
     }
 
     def consulta(sql, params=None, **k):
@@ -183,8 +222,12 @@ def test_admin_conta_pela_variante_do_rascunho_e_a_compra_por_lembrete_fica_no_v
     monkeypatch.setattr(custos_variaveis, 'cotacao_apiframe', lambda: {'fator': 5.0})
 
     grupos = database.busca_teste_landing(17, '2026-12-31', '2026-12-31 23:59:59')
-    assert [(g['variante'], g['teste']) for g in grupos] == [('atual', False), ('video', False), ('video', True)]
-    atual, video, qa = grupos
+    assert [(g['variante'], g['teste'], g['canal']) for g in grupos] == [
+        ('atual', False, 'todos'), ('video', False, 'todos'), ('atual', False, 'google'), ('video', False, 'google'),
+        ('video', True, 'todos')]
+    atual, video, atual_google, video_google, qa = grupos
+    assert {k: video[k] for k in ('visitas', 'compraram', 'receita')} == \
+        {k: video_google[k] for k in ('visitas', 'compraram', 'receita')}
     assert (atual['visitas'], atual['quiz'], atual['compraram'], atual['receita']) == (2 - 1, 1, 0, 0.0)
     assert video['visitas'] == 2 and video['quiz'] == 1 and video['quero_ver'] == 2 and video['play'] == 2
     assert video['terminou_quiz'] == 1 and video['previa'] == 1 and video['compraram'] == 1
@@ -193,3 +236,62 @@ def test_admin_conta_pela_variante_do_rascunho_e_a_compra_por_lembrete_fica_no_v
     assert video['custo_sms'] > 0
     assert video['margem_visita'] == pytest.approx((39.8 - video['custo']) / 2)
     assert qa['visitas'] == 1 and qa['compraram'] == 0
+
+
+def test_admin_separa_google_e_meta_e_calcula_o_lucro_com_o_anuncio(monkeypatch):
+    """Google e Meta em linhas próprias (o canal sai do rascunho, não do cadastro: 'meta' pelo fbc ou pela campanha
+    cadastrada como meta; o rascunho grava '' e não NULL no gclid). Anúncio da visita = investimento do dia da
+    campanha ÷ todas as visitas dela no dia; campanha sem investimento no dia vira aviso, não custo zero."""
+    respostas = {
+        'q.pagina': [
+            {'id': 1, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 30, 'gclid': 'g1', 'campaignid': 'G',
+             'dia': '2027-01-02'},
+            {'id': 2, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 4, 'gclid': '', 'fbc': 'fb.1.1.x',
+             'campaignid': 'M', 'dia': '2027-01-02'},
+            {'id': 3, 'variante': 'atual', 'pagina': 'musica-v2', 'etapa': 1, 'gclid': '', 'fbc': None,
+             'campaignid': 'M2', 'plataforma': 'meta', 'dia': '2027-01-02'},
+            {'id': 4, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': 'g4', 'campaignid': 'SEM',
+             'dia': '2027-01-02'},
+            # voltou pelo cookie do sorteio, sem clique: sem anúncio a cobrar e fora do aviso "sem custo"
+            {'id': 5, 'variante': 'video', 'pagina': 'musica-video', 'etapa': 1, 'gclid': '', 'campaignid': '',
+             'dia': '2027-01-02'}],
+        'm.status': [{'id': 10, 'origem': 1, 'status': 'previa_pronta', 'liberada_em': '2027-01-02'}],
+        'DISTINCT x.origem': [{'origem': 1, 'id': 500, 'valor_pago': 100.0, 'slug': 'musica'}],
+        'musica_geracoes': [],
+        'sms_envios': [],
+        'GROUP BY o.campaignid': [{'campaignid': 'G', 'dia': '2027-01-02', 'n': 4},
+                                  {'campaignid': 'M', 'dia': '2027-01-02', 'n': 2},
+                                  {'campaignid': 'M2', 'dia': '2027-01-02', 'n': 5},
+                                  {'campaignid': 'SEM', 'dia': '2027-01-02', 'n': 3}],
+        'orcamento_campanha': [{'campaignid': 'G', 'data': '2027-01-02', 'valor_investido': 20.0},
+                               {'campaignid': 'M', 'data': '2027-01-02', 'valor_investido': 3.0},
+                               {'campaignid': 'M2', 'data': '2027-01-02', 'valor_investido': 10.0}],
+    }
+
+    sqls = []
+
+    def consulta(sql, params=None, **k):
+        sqls.append(sql)
+        return next(v for chave, v in respostas.items() if chave in sql)
+    monkeypatch.setattr(database.db, 'execute_query', consulta)
+
+    grupos = {(g['canal'], g['variante']): g for g in database.busca_teste_landing(17, '2027-01-02', '2027-01-02 23:59:59',
+                                                                                   taxa_imposto=10)}
+    assert set(grupos) == {('todos', 'atual'), ('todos', 'video'), ('google', 'atual'), ('google', 'video'),
+                           ('meta', 'atual'), ('meta', 'video'), ('outro', 'video')}
+    g_atual = grupos[('google', 'atual')]
+    assert g_atual['custo_anuncio'] == pytest.approx(5.0)            # 20 ÷ 4 visitas da campanha no dia
+    assert g_atual['lucro'] == pytest.approx(100.0 - 5.0 - 10.0)     # receita − anúncio − imposto de 10%
+    assert g_atual['lucro_visita'] == pytest.approx(85.0)
+    assert grupos[('meta', 'video')]['custo_anuncio'] == pytest.approx(1.5)   # pelo fbc
+    assert grupos[('meta', 'atual')]['custo_anuncio'] == pytest.approx(2.0)   # pelo cadastro (sem fbc)
+    sem = grupos[('google', 'video')]
+    assert sem['visitas_sem_custo'] == 1 and sem['custo_anuncio'] == 0.0
+    volta = grupos[('outro', 'video')]
+    assert volta['visitas_sem_custo'] == 0 and volta['visitas_sem_campanha'] == 1 and volta['custo_anuncio'] == 0.0
+    assert grupos[('todos', 'video')]['visitas_sem_custo'] == 1
+    # o divisor do anúncio só conta visitas sorteadas (robô e pedido do checkout também têm a campanha)
+    divisor = next(q for q in sqls if 'GROUP BY o.campaignid' in q)
+    assert 'variante_landing IS NOT NULL' in divisor and "NOT LIKE '%%-forcado'" in divisor
+    todos = grupos[('todos', 'atual')]
+    assert todos['visitas'] == 2 and todos['custo_anuncio'] == pytest.approx(7.0) and todos['receita'] == 100.0

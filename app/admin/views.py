@@ -2805,7 +2805,8 @@ def analytics_web_produto(produto_id):
         musica_br = produto_da_musica(IDIOMA_PADRAO)
         mostrar_teste_video = bool(musica_br and musica_br.get('id') == produto_id)   # o teste é só da Música do Brasil
         config_teste_landing = get_teste_landing(produto_id) if mostrar_teste_video else None
-        teste_landing = busca_teste_landing(produto_id, data_ini, data_fim) if config_teste_landing else []
+        teste_landing = (busca_teste_landing(produto_id, data_ini, data_fim, taxa_imposto=_parse_taxa_imposto())
+                         if config_teste_landing else [])
     except Exception as e:
         logger.error(f"[ADMIN] ❌ Erro no teste da página em vídeo do produto #{produto_id}: {e}")
         mostrar_teste_video, config_teste_landing, teste_landing = False, None, []
@@ -2875,6 +2876,7 @@ def analytics_web_produto(produto_id):
         config_contribuicao   = config_contribuicao,
         teste_contribuicao    = teste_contribuicao,
         mostrar_teste_video   = mostrar_teste_video,
+        taxa_imposto_teste    = _parse_taxa_imposto(),
         config_teste_landing  = config_teste_landing,
         teste_landing         = teste_landing,
         cliques_google_ads    = cliques_google_ads,
